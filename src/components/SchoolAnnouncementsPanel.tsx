@@ -5,6 +5,7 @@ import RefreshButton from './admin/RefreshButton';
 import InlineSelect from './InlineSelect';
 import ClassMultiPicker, { type ClassPickerOption } from './ClassMultiPicker';
 import Mascot from './Mascot';
+import Skeleton from './Skeleton';
 import SchoolAnnouncementCard from './SchoolAnnouncementCard';
 import SchoolAnnouncementPublishDialog from './admin/SchoolAnnouncementPublishDialog';
 import SchoolAnnouncementReceiptsDialog from './admin/SchoolAnnouncementReceiptsDialog';
@@ -485,7 +486,9 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
           </div>
         </header>
         {!stats ? (
-          <div className="sann-empty">统计加载中…</div>
+          <div className="sann-empty" role="status" aria-label="统计加载中">
+            <Skeleton variant="panel" />
+          </div>
         ) : (
           <>
             <div className="sann-stats">
@@ -842,7 +845,9 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
         </header>
         {listError && <div className="admin-error">{listError}</div>}
         {listLoading && items.length === 0 ? (
-          <div className="sann-empty">公告加载中…</div>
+          <div className="sann-empty" role="status" aria-label="公告加载中">
+            <Skeleton variant="list" rows={4} />
+          </div>
         ) : items.length === 0 ? (
           <div className="admin-empty">
             <Mascot className="mascot-empty" size={56} alt="" />

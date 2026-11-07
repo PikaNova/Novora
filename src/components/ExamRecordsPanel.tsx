@@ -12,6 +12,7 @@ import { CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Plus, Search }
 import type { SchoolClass, SchoolGrade } from '../types/school';
 import type { MajorExam } from '../types';
 import type { ExamRecordDisplayStatus } from '../shared/examRecordContracts.js';
+import Skeleton from './Skeleton';
 import {
   fetchExamRecord,
   fetchExamRecords,
@@ -978,7 +979,9 @@ export default function ExamRecordsPanel({
           {/* 刷新时保留上一批数据：只有「第一次加载、手上还没有任何行」才用占位替换列表。
               否则关闭创建向导 / 点刷新都会让列表瞬间变空（巡检 P1-1：用户以为考试没了）。 */}
           {loading && records.length === 0 ? (
-            <div className="exam-records-feedback">正在读取考试记录…</div>
+            <div className="exam-records-feedback" role="status" aria-label="考试记录加载中">
+              <Skeleton variant="table" rows={6} columns={6} />
+            </div>
           ) : records.length === 0 ? (
             <div className="exam-records-empty">
               <ClipboardList size={30} aria-hidden="true" />
@@ -1142,7 +1145,7 @@ export default function ExamRecordsPanel({
           </button>
           {draftsOpen &&
             (draftsLoading ? (
-              <p className="exam-records-drafts__hint">正在读取草稿…</p>
+              <Skeleton variant="list" rows={3} />
             ) : drafts.length === 0 ? (
               <p className="exam-records-drafts__hint">没有草稿。复制一场考试生成的副本会先落在这里。</p>
             ) : (

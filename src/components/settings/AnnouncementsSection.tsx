@@ -2,6 +2,7 @@ import { Megaphone } from 'lucide-react';
 import AnnouncementList from '../AnnouncementList';
 import { formatDateTimeInZone } from '../../utils/timeSource';
 import { useAnnouncementsSettings } from '../../hooks/settings/useAnnouncementsSettings';
+import Skeleton from '../Skeleton';
 
 /**
  * 设置页“公告”卡片。从 SettingsPage.tsx 提取，行为与原页面完全一致。
@@ -19,7 +20,7 @@ export default function AnnouncementsSection() {
       </div>
       <p className="set-card__lead">由作者端统一发布，内容以 Markdown 渲染。</p>
       {annLoading ? (
-        <p className="set-note">公告加载中…</p>
+        <Skeleton variant="list" rows={3} />
       ) : annError ? (
         <p className="set-note">⚠️ {annError}</p>
       ) : anns.length === 0 ? (

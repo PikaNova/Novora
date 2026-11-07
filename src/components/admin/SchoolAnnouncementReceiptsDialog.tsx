@@ -14,6 +14,7 @@ import {
   type SchoolAnnouncementReceipts,
 } from '../../services/examAnnouncements';
 import { ANNOUNCEMENT_STYLE_LABELS } from '../../shared/examAnnouncementContracts.js';
+import Skeleton from '../Skeleton';
 
 type Props = {
   announcementId: string;
@@ -202,7 +203,9 @@ export default function SchoolAnnouncementReceiptsDialog({ announcementId, title
 
         {error && <div className="admin-error">{error}</div>}
         {loading && !data ? (
-          <div className="sann-empty">回执加载中…</div>
+          <div className="sann-empty" role="status" aria-label="回执加载中">
+            <Skeleton variant="panel" />
+          </div>
         ) : !data ? (
           <div className="admin-empty">
             <Mascot className="mascot-empty" size={48} alt="" />

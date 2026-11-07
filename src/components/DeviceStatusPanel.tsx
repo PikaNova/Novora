@@ -22,6 +22,7 @@ import InlineSelect from './InlineSelect';
 import DesignPolicyManager from './DesignPolicyManager';
 import { getAdminUser, logoutAdmin } from '../services/examService';
 import DeviceDetailDialog from './DeviceDetailDialog';
+import Skeleton from './Skeleton';
 import { deviceIsInScope, resolveDeviceScope } from '../utils/deviceScope';
 import {
   DEVICE_ONLINE_WINDOW_MS,
@@ -456,13 +457,17 @@ export default function DeviceStatusPanel({
       )}
       {error && <div className="admin-error">{error}</div>}
       {/* 刷新过程只体现在刷新按钮上：列表保持原样，不再插入「正在读取…」提示。 */}
-      {!loading && displayedGroups.length === 0 && (
-        <div className="admin-empty">
-          <Mascot className="mascot-empty" size={64} alt="" />
-          <p>{deviceCategory === 'removed' ? '暂无已删除设备' : '暂无符合条件的有效设备'}</p>
-        </div>
-      )}
-      {displayedGroups.length > 0 && (
+      {loading && bindings.length === 0 && plugins.length === 0 ? (
+        <div role="status" aria-label="设备状态加载中"><Skeleton variant="list" rows={5} /></div>
+      ) : (
+        <>
+          {!loading && displayedGroups.length === 0 && (
+            <div className="admin-empty">
+              <Mascot className="mascot-empty" size={64} alt="" />
+              <p>{deviceCategory === 'removed' ? '暂无已删除设备' : '暂无符合条件的有效设备'}</p>
+            </div>
+          )}
+          {displayedGroups.length > 0 && (
         <div className="device-status__table">
           <div className="device-status__table-head">
             <span>设备角色与绑定</span>
@@ -597,6 +602,8 @@ export default function DeviceStatusPanel({
             })}
           </div>
         </div>
+          )}
+        </>
       )}
       {detailDevice && (
         <DeviceDetailDialog

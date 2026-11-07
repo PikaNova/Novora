@@ -30,6 +30,7 @@ import { buildExamRecordTimeline } from '../utils/examRecordTimeline';
 import type { SchoolClass, SchoolGrade } from '../types/school';
 import { adminSectionUrl } from '../hooks/admin/adminRoutes';
 import { formatDateTimeInZone, getZonedParts, parseZonedTime } from '../utils/zonedTime';
+import Skeleton from './Skeleton';
 
 const DEFAULT_EXTEND_MINUTES = 15;
 const MAX_EXTEND_MINUTES = 600;
@@ -816,7 +817,7 @@ function ExamRecordDetailBody({
                 ) : devicesError ? (
                   <p className="exam-record-detail__hint is-error">{devicesError}</p>
                 ) : !devicesLoaded ? (
-                  <p className="exam-record-detail__hint">正在读取设备状态…</p>
+                  <Skeleton variant="list" rows={3} />
                 ) : deviceSummary.devices.length === 0 ? (
                   <p className="exam-record-detail__hint">这场考试范围内还没有绑定设备。</p>
                 ) : (
@@ -929,7 +930,7 @@ function ExamRecordDetailBody({
             </summary>
             <div className="exam-record-detail__disclosure-panel">
               {loadingOperations ? (
-                <p className="exam-record-detail__hint">正在读取…</p>
+                <Skeleton variant="list" rows={3} />
               ) : operationsError ? (
                 <p className="exam-record-detail__hint is-error">{operationsError}</p>
               ) : operations.length === 0 ? (
@@ -1191,7 +1192,7 @@ export default function ExamRecordDetailDrawer({
         </header>
         <div className="exam-record-detail__body">
           {loading ? (
-            <p className="exam-record-detail__hint">正在读取考试详情…</p>
+            <Skeleton variant="detail" rows={5} />
           ) : (
             <div className="exam-record-detail__feedback is-error">
               <span>{error || '考试详情读取失败，请稍后重试。'}</span>

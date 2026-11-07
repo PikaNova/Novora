@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Mascot from './Mascot';
 import SchoolAnnouncementCard from './SchoolAnnouncementCard';
+import Skeleton from './Skeleton';
 import { formatDateTimeInZone } from '../utils/timeSource';
 import { createSeenTracker } from '../utils/announcementSeen';
 import type { SchoolExamAnnouncement } from '../services/examAnnouncements';
@@ -159,7 +160,9 @@ export default function SchoolAnnouncementOverlay({
               </div>
             )
           ) : historyLoading && historyCount === 0 ? (
-            <div className="sann-screen-empty">历史公告加载中…</div>
+            <div className="sann-screen-empty" role="status" aria-label="历史公告加载中">
+              <Skeleton variant="list" rows={3} />
+            </div>
           ) : historyCount === 0 ? (
             <div className="sann-screen-empty">
               <Mascot className="mascot-inline" size={40} alt="" />

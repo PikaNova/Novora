@@ -663,14 +663,6 @@
   color: rgba(240, 245, 250, 0.72);
   font-size: 14px;
 }
-.welcome-class-loading span {
-  width: 16px;
-  height: 16px;
-  border: 2px solid rgba(115, 200, 255, 0.25);
-  border-top-color: #73c8ff;
-  border-radius: 50%;
-  animation: welcomeClassSpin 0.75s linear infinite;
-}
 .welcome-class-empty {
   display: grid;
   gap: 10px;
@@ -707,11 +699,6 @@
 .welcome-class-empty button.is-primary {
   border-color: rgba(115, 200, 255, 0.55);
   background: rgba(73, 169, 232, 0.26);
-}
-@keyframes welcomeClassSpin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 @media (max-width: 420px) {
   .welcome-class-dialog {

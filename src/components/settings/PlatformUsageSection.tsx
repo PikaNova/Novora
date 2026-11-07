@@ -13,6 +13,7 @@ import {
 } from '../../services/platformUsage';
 import RefreshButton from '../admin/RefreshButton';
 import SettingsCollapsibleCard from './SettingsCollapsibleCard';
+import Skeleton from '../Skeleton';
 
 function formatNumber(value: number): string {
   if (!Number.isFinite(value)) return '—';
@@ -448,7 +449,7 @@ function PlatformUsageBody({
   if (loading && !payload) {
     return (
       <div className="platform-usage">
-        <p className="set-card__lead">正在读取平台配置…</p>
+        <Skeleton variant="list" rows={3} />
       </div>
     );
   }

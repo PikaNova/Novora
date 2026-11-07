@@ -5,6 +5,7 @@ import { logoutAdmin } from '../services/examService';
 import { authHeaders } from '../services/auth/session';
 import { isAbortError } from '../shared/abortError';
 import Mascot from './Mascot';
+import Skeleton from './Skeleton';
 import {
   Activity,
   CalendarDays,
@@ -225,7 +226,17 @@ export default function DashboardPanel() {
       </div>
       {error && <div className="dashboard__error">{error}</div>}
       {!data && !error ? (
-        <div className="dashboard-loading">正在载入数据…</div>
+        <div className="dashboard-loading" role="status" aria-label="数据大屏加载中">
+          <div className="dashboard-kpis">
+            {Array.from({ length: 6 }, (_, index) => (
+              <Skeleton key={index} variant="panel" />
+            ))}
+          </div>
+          <div className="dashboard-cols">
+            <Skeleton variant="list" rows={4} />
+            <Skeleton variant="list" rows={4} />
+          </div>
+        </div>
       ) : (
         <>
           <section className="dashboard-kpis">

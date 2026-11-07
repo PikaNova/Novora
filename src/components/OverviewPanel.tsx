@@ -33,6 +33,7 @@ import { adminSectionUrl } from '../hooks/admin/adminRoutes';
 import type { SyncState } from '../hooks/admin/adminPageUtils';
 import { getQuickMajorDisplayStatus } from '../utils/majorDisplayStatus';
 import { DEVICE_ONLINE_WINDOW_MS, isDeviceExamPaused, isDeviceInExam } from '../shared/deviceContracts';
+import Skeleton from './Skeleton';
 
 const ONLINE_MS = DEVICE_ONLINE_WINDOW_MS;
 type OverviewDetail = 'online' | 'majors' | 'database' | 'attention';
@@ -568,7 +569,7 @@ export default function OverviewPanel({
               <span>{highRiskLogs.length ? `${highRiskLogs.length} 条` : '暂无'}</span>
             </header>
             {auditLoading && !highRiskLogs.length ? (
-              <p className="ovd-empty">正在读取云端操作记录…</p>
+              <Skeleton variant="list" rows={3} />
             ) : highRiskLogs.length ? (
               <div className="ovd-running">
                 {highRiskLogs.slice(0, 4).map((log) => (
@@ -666,7 +667,7 @@ export default function OverviewPanel({
                     <p>{cloudOverviewError}</p>
                   ) : canReadAudit ? (
                     auditLoading ? (
-                      <p>正在读取最近同步到云端的改动…</p>
+                      <Skeleton variant="list" rows={2} />
                     ) : auditError ? (
                       <p>{auditError}</p>
                     ) : cloudChangeLogs.length ? (
@@ -750,7 +751,7 @@ export default function OverviewPanel({
                     <div className="overview-device-drawer__group">
                       <strong>近期高风险操作</strong>
                       {auditLoading && !highRiskLogs.length ? (
-                        <p>正在读取云端操作记录…</p>
+                        <Skeleton variant="list" rows={3} />
                       ) : highRiskLogs.length ? (
                         highRiskLogs.map((log) => (
                           <article key={log.id}>

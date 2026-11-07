@@ -1,6 +1,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import InlineSelect from './InlineSelect';
 import { Switch } from './settings/Switch';
+import Skeleton from './Skeleton';
 import { confirmDialog } from '../services/appDialog';
 import {
   clearEmailConfig,
@@ -204,7 +205,7 @@ const EmailServicePanel = forwardRef<EmailServicePanelHandle, EmailServicePanelP
     }
   };
 
-  if (!loaded) return <p className="set-note">正在读取邮件服务配置…</p>;
+  if (!loaded) return <Skeleton variant="panel" />;
 
   return (
     <div className="set-fieldset">

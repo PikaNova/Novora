@@ -52,9 +52,15 @@
   font-size: 13px;
 }
 .dashboard-loading {
-  padding: 80px 0;
-  text-align: center;
-  color: var(--adm-text-3, #5b7185);
+  display: grid;
+  gap: 14px;
+  padding: 8px 0 24px;
+}
+.dashboard-loading .skeleton {
+  min-height: 112px;
+}
+.dashboard-loading .dashboard-cols .skeleton {
+  min-height: 220px;
 }
 
 .dashboard-kpis {

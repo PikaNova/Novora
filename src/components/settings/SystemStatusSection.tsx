@@ -5,6 +5,7 @@ import { APP_VERSION } from '../../services/telemetry';
 import { auditActionLabel } from '../../constants/auditActions';
 import SettingsCollapsibleCard from './SettingsCollapsibleCard';
 import RefreshButton from '../admin/RefreshButton';
+import Skeleton from '../Skeleton';
 
 function formatUptime(seconds: number): string {
   const s = Math.max(0, seconds);
@@ -100,7 +101,7 @@ function SystemStatusBody() {
   if (loading && !data) {
     return (
       <div className="system-status">
-        <p className="set-card__lead">正在读取系统状态…</p>
+        <Skeleton variant="panel" />
       </div>
     );
   }

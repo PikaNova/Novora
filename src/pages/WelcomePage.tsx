@@ -7,6 +7,7 @@ import { canInstallPwa, isStandalonePwa, promptInstallPwa } from '../services/pw
 import Watermark from '../components/Watermark';
 import BrandMark from '../components/BrandMark';
 import ClassMultiPicker from '../components/ClassMultiPicker';
+import Skeleton from '../components/Skeleton';
 import type { ExamItem } from '../types';
 import { sortExamItemsByTime } from '../utils/examSchedule';
 import { APP_SETTINGS_CHANGED_EVENT, APP_SETTINGS_KEY } from '../utils/appSettings';
@@ -589,8 +590,7 @@ export default function WelcomePage() {
               </div>
             ) : classDataLoading ? (
               <div className="welcome-class-loading" role="status">
-                <span />
-                正在同步考试与班级设置…
+                <Skeleton variant="panel" />
               </div>
             ) : (
               <div className="welcome-class-empty">
