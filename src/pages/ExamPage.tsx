@@ -33,6 +33,7 @@ import Watermark from '../components/Watermark';
 import BrandMark from '../components/BrandMark';
 import SubjectIcon from '../components/SubjectIcon';
 import { getDesign, isMobileReadyDesign } from '../designs/registry';
+import { resolveSchoolLogo } from '../utils/settings/school';
 import { getDesignId, resolveManagedDesign, setDesignId } from '../utils/designPref';
 import { getCachedDeviceBinding, getClassBindingInstanceId } from '../services/classBinding';
 import DesignSwitcher from '../components/DesignSwitcher';
@@ -277,7 +278,14 @@ function BoundExamPage() {
     const initialization = getAppSettings().exam.initialization;
     return initialization.schoolFullName || initialization.schoolName || '';
   });
-  const [schoolLogo, setSchoolLogo] = useState<string>(() => getAppSettings().exam.initialization.schoolLogo ?? '');
+  const [schoolLogo, setSchoolLogo] = useState<string>(() => {
+    const initialization = getAppSettings().exam.initialization;
+    return resolveSchoolLogo(initialization, getDesign(designId).theme === 'light' ? 'light' : 'dark');
+  });
+  useEffect(() => {
+    const initialization = getAppSettings().exam.initialization;
+    setSchoolLogo(resolveSchoolLogo(initialization, getDesign(designId).theme === 'light' ? 'light' : 'dark'));
+  }, [designId]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   /** 作者端系统公告窗口。 */
   const [announcementsOpen, setAnnouncementsOpen] = useState(false);
@@ -312,7 +320,6 @@ function BoundExamPage() {
       if (newAlerts) setAlerts(newAlerts);
       const initialization = getAppSettings().exam.initialization;
       setSchoolName(initialization.schoolFullName || initialization.schoolName || '');
-      setSchoolLogo(initialization.schoolLogo ?? '');
       const current = getAppSettings().exam;
       const assigned = resolveManagedDesign(
         current.designPolicy,
@@ -320,6 +327,8 @@ function BoundExamPage() {
         current.selectedClassId,
         getClassBindingInstanceId(),
       );
+      const previewDesign = assigned || designId;
+      setSchoolLogo(resolveSchoolLogo(initialization, getDesign(previewDesign).theme === 'light' ? 'light' : 'dark'));
       setManagedDesign(Boolean(assigned));
       if (assigned) setDesign(assigned);
     },

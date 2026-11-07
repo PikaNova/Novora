@@ -36,10 +36,23 @@ import SystemStatusSection from '../components/settings/SystemStatusSection';
 import PlatformUsageSection from '../components/settings/PlatformUsageSection';
 import DiagnosticLogsSection from '../components/settings/DiagnosticLogsSection';
 import BackupRestoreSection from '../components/settings/BackupRestoreSection';
-import { Activity, ArrowLeft, DatabaseZap, Info, ListChecks, Mail, RadioTower, School, ScrollText } from 'lucide-react';
+import {
+  Activity,
+  ArrowLeft,
+  DatabaseZap,
+  Globe,
+  Info,
+  ListChecks,
+  Mail,
+  Megaphone,
+  RadioTower,
+  ScrollText,
+} from 'lucide-react';
+import { confirmDialog } from '../services/appDialog';
 
 /** 设置分组只剩导航职责，具体权限在下面按分组判定；见 groups 计算。 */
-type SettingsGroupId = 'school' | 'account' | 'exam' | 'runtime' | 'logs' | 'release' | 'maintenance' | 'about';
+type SettingsGroupId =
+  'site' | 'announcements' | 'account' | 'exam' | 'runtime' | 'logs' | 'release' | 'maintenance' | 'about';
 
 const ABOUT_GROUP: SettingsRailGroup = { id: 'about', label: '关于', icon: <Info size={16} /> };
 
@@ -55,6 +68,21 @@ export default function SettingsPage() {
   const [creationLockEnabled, setCreationLockEnabled] = useState(
     () => getAppSettings().exam.majorExamCreationLockEnabled === true,
   );
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const onSettingsPendingChange = React.useCallback((pending: boolean) => setSettingsDirty(pending), []);
+  const navigateSettings = async (path: string) => {
+    if (
+      settingsDirty &&
+      !(await confirmDialog({
+        title: '放弃未保存的修改？',
+        message: '基础信息尚未保存。离开页面后，这些修改将丢失。',
+        tone: 'warning',
+        confirmLabel: '放弃并离开',
+      }))
+    )
+      return;
+    navigate(path);
+  };
   useEffect(() => {
     const refresh = () => setCreationLockEnabled(getAppSettings().exam.majorExamCreationLockEnabled === true);
     window.addEventListener(APP_SETTINGS_CHANGED_EVENT, refresh);
@@ -120,7 +148,10 @@ export default function SettingsPage() {
   // 分组重排：把原来错位的「系统状态 / 诊断日志 / 版本与更新」放回语义正确的位置，
   // 只展示当前账号有内容可看的分组；about 固定在左栏底部。
   const groups = useMemo<SettingsRailGroup[]>(() => {
-    const list: SettingsRailGroup[] = [{ id: 'school', label: '学校与基础', icon: <School size={16} /> }];
+    const list: SettingsRailGroup[] = [
+      { id: 'site', label: '基础信息', icon: <Globe size={16} /> },
+      { id: 'announcements', label: '公告', icon: <Megaphone size={16} /> },
+    ];
     if (canEditSettings || canResetDatabase)
       list.push({ id: 'account', label: '账号与安全', icon: <Mail size={16} /> });
     if (canEditWeekly || canEditSettings || canEditPresets || canEditScheduleMode || canEditConflictPolicy)
@@ -145,6 +176,8 @@ export default function SettingsPage() {
   const availableGroups = useMemo(() => [...groups.map((item) => item.id), ABOUT_GROUP.id], [groups]);
   const activeGroup = (group ?? '') as SettingsGroupId;
 
+  if (activeGroup === ('school' as SettingsGroupId)) return <Navigate to="/settings/site" replace />;
+
   if (!authed) return <LoadingState kind="auth" title="正在获取权限" message="正在确认系统设置权限…" />;
   if (denied) return <AccessDenied moduleName="系统设置" onBack={() => navigate('/admin')} />;
   // 无分组、分组不存在、或该分组对当前账号不可见时，回落到第一个可用分组。
@@ -156,7 +189,7 @@ export default function SettingsPage() {
     <div className={'set-page set-page--shell' + (scrolled ? ' is-scrolled' : '')}>
       <header className="set-header">
         <div className="set-header__left">
-          <button className="set-back" onClick={() => navigate('/admin')}>
+          <button className="set-back" onClick={() => void navigateSettings('/admin')}>
             <ArrowLeft aria-hidden="true" />
             返回管理
           </button>
@@ -170,7 +203,7 @@ export default function SettingsPage() {
           groups={groups}
           footer={ABOUT_GROUP}
           active={activeGroup}
-          onSelect={(id) => navigate(`/settings/${id}`)}
+          onSelect={(id) => void navigateSettings(`/settings/${id}`)}
         />
         <div className="set-content">
           {activeGroup !== 'logs' && !hasAnyEditable && (
@@ -186,15 +219,25 @@ export default function SettingsPage() {
           {activeGroup !== 'logs' && (
             <div className="set-note set-note--local-hint">
               显示风格、动效与字体属于本机偏好，请前往
-              <Link to="/local-settings">本地设置</Link>
+              <Link
+                to="/local-settings"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void navigateSettings('/local-settings');
+                }}
+              >
+                本地设置
+              </Link>
               调整。
             </div>
           )}
-          {activeGroup === 'school' && (
-            <section id="set-group-school" className="set-group" data-group="school">
-              <h2 className="set-group__title">学校与基础</h2>
+          {activeGroup === 'site' && (
+            <SchoolInfoSection canEditSchool={canEditSchool} onPendingChange={onSettingsPendingChange} />
+          )}
+          {activeGroup === 'announcements' && (
+            <section id="set-group-announcements" className="set-group" data-group="announcements">
+              <h2 className="set-group__title">公告</h2>
               <div className="set-group__body">
-                {canEditSchool && <SchoolInfoSection canEditSchool={canEditSchool} />}
                 <AnnouncementsSection />
               </div>
             </section>

@@ -19,6 +19,22 @@
 .welcome-idle-hint {
   flex: none;
 }
+.welcome-filing {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+  padding: 8px 16px 16px;
+  color: rgba(225, 233, 240, 0.58);
+  font-size: 11px;
+}
+.welcome-filing a {
+  color: inherit;
+  text-decoration: none;
+}
+.welcome-filing a:hover {
+  text-decoration: underline;
+}
 .welcome-header {
   text-align: center;
 }

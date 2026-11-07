@@ -11,6 +11,7 @@ import Skeleton from '../components/Skeleton';
 import type { ExamItem } from '../types';
 import { sortExamItemsByTime } from '../utils/examSchedule';
 import { APP_SETTINGS_CHANGED_EVENT, APP_SETTINGS_KEY } from '../utils/appSettings';
+import { publicSecurityUrl } from '../utils/settings/site';
 import {
   cacheDeviceBinding,
   fetchOccupiedClassIds,
@@ -80,6 +81,8 @@ export default function WelcomePage() {
     getNextExam(getResolvedExamItems(nowMs()), nowMs()),
   );
   const schoolNameTitle = getAppSettings().exam.initialization.schoolName?.trim() ?? '';
+  const filing = getAppSettings().exam.initialization.filing;
+  const policeFilingUrl = publicSecurityUrl(filing?.publicSecurity ?? '');
   const [idleLeft, setIdleLeft] = useState(10);
   const [pwaAvailable, setPwaAvailable] = useState(false);
   const [classPromptOpen, setClassPromptOpen] = useState(
@@ -522,6 +525,16 @@ export default function WelcomePage() {
           '完成初始化并选择班级后启用自动进入大屏'
         )}
       </p>
+      {filing?.showIcon && (filing.icp || (filing.publicSecurity && policeFilingUrl)) && (
+        <footer className="welcome-filing">
+          {filing.icp && <span>{filing.icp}</span>}
+          {filing.publicSecurity && policeFilingUrl && (
+            <a href={policeFilingUrl} target="_blank" rel="noreferrer">
+              公安备案号：{filing.publicSecurity}
+            </a>
+          )}
+        </footer>
+      )}
       <Watermark />
       {classPromptOpen && (
         <div className="welcome-class-overlay" role="dialog" aria-modal="true" aria-labelledby="welcome-class-title">

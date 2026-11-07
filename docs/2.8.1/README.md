@@ -23,6 +23,7 @@
 ### 版本说明与路线
 
 - [CHANGELOG-2.8.3.md](../CHANGELOG-2.8.3.md)：后台考试快照修改与教室端同步可靠性修复及发布验证状态。
+- 基础信息改版入口：`src/pages/SettingsPage.tsx`、`src/components/settings/SchoolInfoSection.tsx`；数据归一化与校验在 `src/utils/settings/`，回归测试为 `tests/siteSettings.test.ts`。
 - [FEATURES-2.8.1.md](../FEATURES-2.8.1.md)：面向用户的功能说明。
 - [CHANGELOG-2.8.1.md](../CHANGELOG-2.8.1.md)：发布变更和升级说明。
 - [WINDOWS-CONTROL-CENTER-TASKS.md](../WINDOWS-CONTROL-CENTER-TASKS.md)：Windows 控制中心已完成项和目标环境验收项。

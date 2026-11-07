@@ -279,7 +279,7 @@ test('normalizeInitialization: trims strings and defaults missing fields', () =>
   assert.equal(init.demoDataImported, false);
   assert.equal(init.province, '');
   assert.equal(init.subjectTrackModeEnabled, false);
-  assert.deepEqual(init.seo, { titleSuffix: '', description: '', keywords: '', siteUrl: '' });
+  assert.deepEqual(init.seo, { siteTitle: '', titleSuffix: '', description: '', keywords: '', siteUrl: '' });
 
   const custom = normalizeInitialization({
     completedAt: 100,

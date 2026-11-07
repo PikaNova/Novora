@@ -26,10 +26,11 @@ import { buildSeoDescription, buildSeoTitle } from '../shared/seo';
 export function applyPageSeo(pathname: string) {
   const init = getAppSettings().exam.initialization;
   const schoolName = init.schoolName?.trim() ?? '';
-  const seo = init.seo ?? { titleSuffix: '', description: '', keywords: '', siteUrl: '' };
+  const seo = init.seo ?? { siteTitle: '', titleSuffix: '', description: '', keywords: '', siteUrl: '' };
   const page =
     PAGE_LABELS.find((item) => pathname === item.path || pathname.startsWith(item.path + '/')) ?? PAGE_LABELS[0];
-  const title = buildSeoTitle(schoolName, seo.titleSuffix?.trim() ?? '') ?? 'Novora · ' + page.label;
+  const title =
+    seo.siteTitle?.trim() || buildSeoTitle(schoolName, seo.titleSuffix?.trim() ?? '') || 'Novora · ' + page.label;
   document.title = title;
   const description = buildSeoDescription(schoolName, seo.description?.trim() ?? '');
   setMeta('description', description);
