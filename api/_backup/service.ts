@@ -16,6 +16,16 @@ import {
   sanitizeData,
 } from './format.js';
 import { windowsBackupStatus } from './windows.js';
+import {
+  ensureGitHubBackupTable,
+  getGitHubBackupConfig,
+  listGitHubBackups,
+  publishGitHubBackup,
+  readGitHubBackup,
+  updateBackupDelivery,
+} from './github.js';
+import { ensureEmailBackupTable, getEmailBackupConfig, publishEmailBackup } from './email.js';
+import { decryptBackup, verifyEncryptedBackupChecksum } from './crypto.js';
 import { storageMode, backupPlatform, maxBackupBytes, saveFile, readStoredFile, deleteFile } from './storage.js';
 
 // SQL text here is constructed exclusively from the fixed table list and database catalog.
@@ -38,6 +48,8 @@ export function ensureBackupTables(): Promise<void> {
     setup = (async () => {
       await ensureAuthTables();
       await ensureTableOnce();
+      await ensureGitHubBackupTable();
+      await ensureEmailBackupTable();
       const sql = authSql();
       await sql.transaction((tx) => [
         tx`SELECT pg_advisory_xact_lock(1649236847)`,
@@ -87,12 +99,21 @@ export async function backupStatus(offset = 0) {
   const mode = storageMode();
   await authSql()`DELETE FROM app_backup_uploads WHERE expires_at<${Date.now()}`;
   await authSql()`UPDATE app_backup_runs SET status='failed',error='即时下载已过期；请重新生成' WHERE kind IN ('manual','protection') AND status='running' AND created_at<${Date.now() - 1_800_000}`;
-  const schedulerReady = mode === 'local' && process.env.BACKUP_WORKER_ENABLED === '1';
+  const schedulerReady =
+    (mode === 'local' && process.env.BACKUP_WORKER_ENABLED === '1') ||
+    (mode === 'vercel' && Boolean(process.env.CRON_SECRET));
   const runs =
-    await authSql()`SELECT id, kind, status, created_at, size_bytes, checksum, file_sha256, error FROM app_backup_runs ORDER BY created_at DESC LIMIT 51 OFFSET ${offset}`;
+    await authSql()`SELECT r.id, r.kind, r.status, r.created_at, r.size_bytes, r.checksum, r.file_sha256, r.error,
+      d.status AS github_status,d.path AS github_path,d.commit_sha AS github_commit_sha,d.error AS github_error,
+      e.status AS email_status,e.error AS email_error
+      FROM app_backup_runs r LEFT JOIN app_backup_deliveries d ON d.backup_id=r.id AND d.destination='github'
+      LEFT JOIN app_backup_deliveries e ON e.backup_id=r.id AND e.destination='email'
+      ORDER BY r.created_at DESC LIMIT 51 OFFSET ${offset}`;
   return {
     mode,
     platform: backupPlatform(),
+    github: await getGitHubBackupConfig(),
+    email: await getEmailBackupConfig(),
     enabled: mode === 'local' && state.enabled,
     retention: state.retention,
     schedulerReady,
@@ -109,6 +130,87 @@ export async function backupStatus(offset = 0) {
         run.status === 'running' && Number(run.created_at) + 600_000 < Date.now() ? '任务中断，可重新执行' : run.error,
     })),
   };
+}
+
+async function deliverGitHub(id: string, createdAt: number, text: string) {
+  try {
+    const config = await getGitHubBackupConfig();
+    if (!config.enabled || !config.configured) return;
+    await updateBackupDelivery(id, 'github', 'pending');
+    const result = await publishGitHubBackup(id, createdAt, text);
+    await updateBackupDelivery(id, 'github', 'success', result);
+  } catch (error) {
+    const message = error instanceof BackupError ? error.message : 'GitHub 投递失败，请检查仓库配置与服务端日志';
+    await updateBackupDelivery(id, 'github', 'failed', {
+      error: message,
+      attempts: 1,
+      nextAttemptAt: Date.now() + 60_000,
+    }).catch(() => console.error('GitHub delivery failure recording failed'));
+  }
+}
+
+async function deliverEmail(id: string, createdAt: number, text: string) {
+  try {
+    const config = await getEmailBackupConfig();
+    if (!config.enabled || !config.configured) return;
+    await updateBackupDelivery(id, 'email', 'pending');
+    const result = await publishEmailBackup(id, createdAt, text);
+    await updateBackupDelivery(id, 'email', 'success', { path: result.filename, fileSha256: result.fileSha256 });
+  } catch (error) {
+    const message = error instanceof BackupError ? error.message : '邮件备份发送失败，请检查 SMTP 配置与服务端日志';
+    await updateBackupDelivery(id, 'email', 'failed', {
+      error: message,
+      attempts: 1,
+      nextAttemptAt: Date.now() + 60_000,
+    }).catch(() => console.error('email backup failure recording failed'));
+  }
+}
+
+async function deliverBackupDestinations(id: string, createdAt: number, text: string) {
+  await Promise.all([deliverGitHub(id, createdAt, text), deliverEmail(id, createdAt, text)]);
+}
+
+export async function retryBackupDeliveries(limit = 3) {
+  if (storageMode() !== 'local') return { retried: 0 };
+  await ensureBackupTables();
+  const now = Date.now();
+  await authSql()`UPDATE app_backup_deliveries SET status='failed',attempts=attempts+1,next_attempt_at=${now},updated_at=${now}
+    WHERE status='pending' AND updated_at<${now - 10 * 60_000}`;
+  const due = await authSql()`SELECT d.backup_id,d.destination,d.attempts,r.created_at FROM app_backup_deliveries d
+    JOIN app_backup_runs r ON r.id=d.backup_id
+    WHERE d.status='failed' AND d.attempts<5 AND d.next_attempt_at<=${Date.now()}
+      AND r.status='success'
+    ORDER BY d.next_attempt_at ASC LIMIT ${Math.max(1, Math.min(10, Math.floor(limit)))}`;
+  for (const row of due) {
+    const id = String(row.backup_id);
+    const attempts = Number(row.attempts) + 1;
+    const claimed =
+      await authSql()`UPDATE app_backup_deliveries SET status='pending',attempts=${attempts},updated_at=${Date.now()}
+      WHERE backup_id=${id} AND destination=${String(row.destination)} AND status='failed'
+        AND attempts=${Number(row.attempts)} AND next_attempt_at<=${Date.now()} RETURNING backup_id`;
+    if (!claimed.length) continue;
+    try {
+      const text = await readBackup(id);
+      const result =
+        String(row.destination) === 'github'
+          ? await publishGitHubBackup(id, Number(row.created_at), text)
+          : await publishEmailBackup(id, Number(row.created_at), text);
+      await updateBackupDelivery(id, String(row.destination) as 'github' | 'email', 'success', {
+        path: 'path' in result ? result.path : result.filename,
+        commitSha: 'commitSha' in result ? result.commitSha : '',
+        fileSha256: result.fileSha256,
+      });
+    } catch (error) {
+      const message = error instanceof BackupError ? error.message : '备份目标投递失败，请检查配置与服务端日志';
+      const retryDelays = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
+      await updateBackupDelivery(id, String(row.destination) as 'github' | 'email', 'failed', {
+        error: message,
+        attempts,
+        nextAttemptAt: Date.now() + (retryDelays[attempts - 1] ?? 0),
+      });
+    }
+  }
+  return { retried: due.length };
 }
 export async function configureBackup(enabled: unknown, retention: unknown) {
   if (typeof enabled !== 'boolean' || !Number.isInteger(retention) || Number(retention) < 1 || Number(retention) > 365)
@@ -159,17 +261,17 @@ export async function snapshot(owner?: string): Promise<string> {
 async function persist(kind: string, source: string | (() => Promise<string>), day: string | null = null) {
   const id = randomUUID();
   const at = Date.now();
+  let text = '';
   let namespace: string | undefined;
   await authSql()`INSERT INTO app_backup_runs(id,kind,day,status,created_at) VALUES(${id},${kind},${day},'running',${at})`;
   try {
-    const text = typeof source === 'string' ? source : await source();
+    text = typeof source === 'string' ? source : await source();
     const file = unpack(text, maxBackupBytes());
     const state = await settings();
     namespace = String(state.namespace);
     await saveFile(namespace, id, text);
     const fileSha256 = createHash('sha256').update(text, 'utf8').digest('hex');
     await authSql()`UPDATE app_backup_runs SET status='success',size_bytes=${Buffer.byteLength(text)},checksum=${file.checksum},file_sha256=${fileSha256} WHERE id=${id}`;
-    return id;
   } catch (error) {
     if (namespace) await deleteFile(namespace, id).catch(() => console.error('backup incomplete file cleanup failed'));
     await authSql()`UPDATE app_backup_runs SET status='failed',error='备份未完成，请检查存储配置、权限与容量后重试' WHERE id=${id}`.catch(
@@ -177,6 +279,8 @@ async function persist(kind: string, source: string | (() => Promise<string>), d
     );
     throw error;
   }
+  if (kind !== 'protection') await deliverBackupDestinations(id, at, text);
+  return id;
 }
 async function prune() {
   const state = await settings();
@@ -184,6 +288,7 @@ async function prune() {
     await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND status='success' ORDER BY created_at DESC OFFSET ${Number(state.retention)}`;
   for (const row of expired) {
     await deleteFile(String(state.namespace), String(row.id));
+    await authSql()`DELETE FROM app_backup_deliveries WHERE backup_id=${row.id}`;
     await authSql()`DELETE FROM app_backup_runs WHERE id=${row.id}`;
   }
 }
@@ -208,10 +313,82 @@ export async function createBackup(kind: 'manual' | 'automatic' = 'manual') {
   }
 }
 export async function runAutomaticBackup() {
+  await retryBackupDeliveries();
   if (storageMode() !== 'local') return { skipped: true };
   const state = await settings();
-  if (state.enabled !== true) return { skipped: true };
+  const github = await getGitHubBackupConfig();
+  const email = await getEmailBackupConfig();
+  if (state.enabled !== true && !github.enabled && !email.enabled) return { skipped: true };
   return { id: await createBackup('automatic') };
+}
+
+export async function runScheduledBackup() {
+  if (storageMode() === 'local') return runAutomaticBackup();
+  if (storageMode() !== 'vercel') return { skipped: true };
+  const target = await getGitHubBackupConfig();
+  const email = await getEmailBackupConfig();
+  if ((!target.enabled || !target.configured) && (!email.enabled || !email.configured)) return { skipped: true };
+  await ensureBackupTables();
+  const day = backupDay();
+  const existing =
+    await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND day=${day} AND status='success' LIMIT 1`;
+  if (existing.length) return { id: String(existing[0].id), alreadyCompleted: true };
+  const owner = await acquire();
+  let id = '';
+  try {
+    const completed =
+      await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND day=${day} AND status='success' LIMIT 1`;
+    if (completed.length) return { id: String(completed[0].id), alreadyCompleted: true };
+    id = randomUUID();
+    const at = Date.now();
+    await authSql()`INSERT INTO app_backup_runs(id,kind,day,status,created_at) VALUES(${id},'automatic',${day},'running',${at})`;
+    const text = await snapshot(owner);
+    const file = unpack(text, maxBackupBytes());
+    const fileSha256 = createHash('sha256').update(text, 'utf8').digest('hex');
+    await authSql()`UPDATE app_backup_runs SET size_bytes=${Buffer.byteLength(text)},checksum=${file.checksum},file_sha256=${fileSha256} WHERE id=${id}`;
+    await deliverBackupDestinations(id, at, text);
+    const delivered = await authSql()`SELECT destination,status,error FROM app_backup_deliveries WHERE backup_id=${id}`;
+    if (!delivered.some((item) => item.status === 'success'))
+      throw new BackupError(
+        String(delivered.find((item) => item.status !== 'success')?.error ?? '备份目标投递未完成'),
+        502,
+      );
+    await authSql()`UPDATE app_backup_runs SET status='success' WHERE id=${id}`;
+    return { id };
+  } catch (error) {
+    if (id)
+      await authSql()`UPDATE app_backup_runs SET status='failed',error='Vercel 自动备份未完成，请检查备份目标配置和服务端日志' WHERE id=${id}`;
+    throw error;
+  } finally {
+    await release(owner).catch(() => console.error('scheduled backup lease cleanup failed'));
+  }
+}
+
+export async function getRemoteGitHubBackups() {
+  return listGitHubBackups();
+}
+
+export async function stageGitHubBackupForRestore(ownerId: number, path: string, commitSha: string) {
+  const { text, fileSha256 } = await readGitHubBackup(path, commitSha);
+  if (Buffer.byteLength(text) > maxBackupBytes()) throw new BackupError('GitHub 备份超过当前部署的恢复上限', 413);
+  const bytes = Buffer.from(text, 'utf8');
+  const uploadId = randomUUID();
+  const total = Math.ceil(bytes.length / CHUNK_BYTES);
+  try {
+    for (let part = 0; part < total; part++)
+      await uploadPart(ownerId, {
+        id: uploadId,
+        part,
+        total,
+        content: bytes.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES).toString('base64'),
+      });
+  } catch (error) {
+    await authSql()`DELETE FROM app_backup_uploads WHERE id=${uploadId} AND owner_id=${ownerId} AND purpose='restore'`.catch(
+      () => console.error('GitHub restore staging cleanup failed'),
+    );
+    throw error;
+  }
+  return { uploadId, fileSha256 };
 }
 export async function readBackup(id: string) {
   validId(id);
@@ -227,6 +404,7 @@ export async function removeBackup(id: string) {
   validId(id);
   if (storageMode() === 'vercel') {
     await authSql()`DELETE FROM app_backup_uploads WHERE id=${id} AND purpose='export'`;
+    await authSql()`DELETE FROM app_backup_deliveries WHERE backup_id=${id}`;
     await authSql()`DELETE FROM app_backup_runs WHERE id=${id}`;
     return;
   }
@@ -234,6 +412,7 @@ export async function removeBackup(id: string) {
   try {
     const state = await settings();
     await deleteFile(String(state.namespace), id);
+    await authSql()`DELETE FROM app_backup_deliveries WHERE backup_id=${id}`;
     await authSql()`DELETE FROM app_backup_runs WHERE id=${id}`;
   } finally {
     await release(owner).catch(() => console.error('backup lease cleanup failed'));
@@ -294,6 +473,7 @@ async function stageTransientFile(ownerId: number, kind: 'manual' | 'protection'
       await authSql()`INSERT INTO app_backup_uploads(id,owner_id,part,total,content,expires_at,purpose)
         VALUES(${id},${ownerId},${part},${total},${bytes.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES).toString('base64')},${expiresAt},'export')`;
     }
+    if (kind === 'manual') await deliverBackupDestinations(id, Date.now(), text);
     return {
       id,
       checksum: file.checksum,
@@ -358,8 +538,7 @@ export async function completeTransientDownload(ownerId: number, id: string, fil
   await authSql()`DELETE FROM app_backup_uploads WHERE id=${id} AND owner_id=${ownerId} AND purpose='export'`;
   return { ok: true };
 }
-export async function previewBackup(ownerId: number, input: { uploadId?: string; id?: string }) {
-  const text = input.uploadId ? await uploadText(ownerId, input.uploadId) : await readBackup(validId(input.id));
+async function previewText(text: string) {
   const file = unpack(text, maxBackupBytes());
   const shape = await schema();
   if (file.schema !== shape.fingerprint) throw new BackupError('备份数据库结构与当前版本不兼容，请使用相同版本恢复');
@@ -386,6 +565,28 @@ export async function previewBackup(ownerId: number, input: { uploadId?: string;
         .map((user) => String(user.username)),
     },
   };
+}
+export async function previewBackup(ownerId: number, input: { uploadId?: string; id?: string }) {
+  const text = input.uploadId ? await uploadText(ownerId, input.uploadId) : await readBackup(validId(input.id));
+  return previewText(text);
+}
+export async function previewEncryptedBackup(
+  ownerId: number,
+  input: { uploadId: string; checksumFile: string; filename: string },
+) {
+  const encrypted = await uploadText(ownerId, input.uploadId);
+  const sourceFileSha256 = verifyEncryptedBackupChecksum(encrypted, input.checksumFile, input.filename);
+  const text = decryptBackup(encrypted);
+  const result = await previewText(text);
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length > maxBackupBytes()) throw new BackupError('备份超过当前部署的文件上限', 413);
+  const total = Math.ceil(bytes.length / CHUNK_BYTES);
+  const sql = authSql();
+  await sql`DELETE FROM app_backup_uploads WHERE id=${input.uploadId} AND owner_id=${ownerId} AND purpose='restore'`;
+  for (let part = 0; part < total; part++)
+    await sql`INSERT INTO app_backup_uploads(id,owner_id,part,total,content,expires_at,purpose)
+      VALUES(${input.uploadId},${ownerId},${part},${total},${bytes.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES).toString('base64')},${Date.now() + 1800_000},'restore')`;
+  return { ...result, sourceFileSha256 };
 }
 export async function restoreBackup(
   actor: AdminActor,

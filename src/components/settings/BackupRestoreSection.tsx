@@ -5,7 +5,24 @@ import { clearAuthSession } from '../../services/auth/session';
 import { confirmDialog, infoDialog } from '../../services/appDialog';
 import InlineSelect from '../InlineSelect';
 import { Switch } from './Switch';
-import { Download, Play, RefreshCw, RotateCcw, Shield, Trash2, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  Cloud,
+  Download,
+  Github,
+  HardDrive,
+  Info,
+  LockKeyhole,
+  Mail,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Shield,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 
 type BackupRun = {
   id: string;
@@ -18,6 +35,12 @@ type BackupRun = {
   filename?: string;
   file_sha256?: string;
   fileStored?: boolean;
+  github_status?: 'pending' | 'success' | 'failed';
+  github_path?: string;
+  github_commit_sha?: string;
+  github_error?: string;
+  email_status?: 'pending' | 'success' | 'failed';
+  email_error?: string;
 };
 type Status = {
   mode: 'local' | 'vercel' | 'windows' | 'unconfigured';
@@ -28,7 +51,26 @@ type Status = {
   maxBytes: number;
   runs: BackupRun[];
   hasMore: boolean;
+  github?: {
+    owner: string;
+    repository: string;
+    branch: string;
+    directory: string;
+    enabled: boolean;
+    configured: boolean;
+    encryptionReady: boolean;
+  };
+  email?: {
+    recipient: string;
+    enabled: boolean;
+    configured: boolean;
+    encryptionReady: boolean;
+  };
 };
+type RemoteGitHubBackup = { path: string; name: string; commitSha: string; createdAt: string };
+function githubBackupKey(backup: RemoteGitHubBackup) {
+  return `${backup.path}|${backup.commitSha}`;
+}
 type Preview = {
   uploadId: string;
   checksum: string;
@@ -38,6 +80,7 @@ type Preview = {
   administrators: string[];
   filename: string;
   fileSha256: string;
+  sourceFileSha256?: string;
 };
 const CHUNK = 512 * 1024;
 const RETENTION_OPTIONS = Array.from({ length: 365 }, (_, index) => index + 1).map((value) => ({
@@ -65,6 +108,11 @@ function formatSize(bytes: number) {
 }
 function formatDate(at: number) {
   return new Date(at).toLocaleString();
+}
+function targetState(configured: boolean, enabled: boolean, ready: boolean) {
+  if (!configured) return { label: '未配置', tone: 'muted' };
+  if (!ready) return { label: enabled ? '待配置密钥' : '已保存', tone: enabled ? 'warn' : 'muted' };
+  return enabled ? { label: '已启用', tone: 'good' } : { label: '已关闭', tone: 'muted' };
 }
 function decodeBase64(text: string) {
   return Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0));
@@ -107,11 +155,32 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [busyMessage, setBusyMessage] = useState('');
+  const [githubRepository, setGithubRepository] = useState('');
+  const [githubBranch, setGithubBranch] = useState('main');
+  const [githubDirectory, setGithubDirectory] = useState('novora-backups');
+  const [githubToken, setGithubToken] = useState('');
+  const [githubConfigured, setGithubConfigured] = useState(false);
+  const [githubEnabled, setGithubEnabled] = useState(false);
+  const [githubBackups, setGithubBackups] = useState<RemoteGitHubBackup[]>([]);
+  const [githubSelectedPath, setGithubSelectedPath] = useState('');
+  const [emailRecipient, setEmailRecipient] = useState('');
+  const [emailConfigured, setEmailConfigured] = useState(false);
+  const [emailEnabled, setEmailEnabled] = useState(false);
   const refresh = async () => {
     const next = await request('/api/backups');
     setStatus(next);
     setAutomatic(next.enabled);
     setRetention(next.retention);
+    setGithubRepository(
+      next.github?.owner && next.github.repository ? `${next.github.owner}/${next.github.repository}` : '',
+    );
+    setGithubBranch(next.github?.branch ?? 'main');
+    setGithubDirectory(next.github?.directory ?? 'novora-backups');
+    setGithubConfigured(next.github?.configured ?? false);
+    setGithubEnabled(next.github?.enabled ?? false);
+    setEmailRecipient(next.email?.recipient ?? '');
+    setEmailConfigured(next.email?.configured ?? false);
+    setEmailEnabled(next.email?.enabled ?? false);
   };
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
@@ -160,6 +229,86 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         body: JSON.stringify({ action: 'configure', enabled: automatic, retention }),
       });
     });
+  const saveGitHubConfig = () =>
+    act(async () => {
+      const [owner, repository, ...extra] = githubRepository.trim().split('/');
+      if (!owner || !repository || extra.length) throw new Error('请按 owner/repository 填写 GitHub 仓库');
+      await request('/api/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'github-configure',
+          owner,
+          repository,
+          branch: githubBranch,
+          directory: githubDirectory,
+          token: githubToken,
+          enabled: githubEnabled,
+        }),
+      });
+      setGithubToken('');
+      setNotice(
+        githubEnabled ? 'GitHub 配置已保存并通过私有仓库连接检查。' : 'GitHub 配置已保存；启用自动投递前请先测试连接。',
+      );
+    });
+  const testGitHubConfig = () =>
+    act(async () => {
+      await request('/api/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'github-test' }),
+      });
+      setNotice('GitHub 私有仓库连接正常，令牌具有分支读取和仓库写入权限。');
+    }, false);
+  const saveEmailConfig = () =>
+    act(async () => {
+      await request('/api/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'email-configure', recipient: emailRecipient, enabled: emailEnabled }),
+      });
+      setNotice(emailEnabled ? '邮件备份配置已保存。' : '邮件备份配置已保存，自动投递已关闭。');
+    });
+  const testEmailConfig = () =>
+    act(async () => {
+      await request('/api/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'email-test' }),
+      });
+      setNotice('测试邮件已发送，请检查收件箱。');
+    }, false);
+  const refreshGitHubBackups = () =>
+    act(async () => {
+      const result = await request('/api/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'github-list' }),
+      });
+      setGithubBackups(result.backups);
+      setGithubSelectedPath(result.backups[0] ? githubBackupKey(result.backups[0]) : '');
+    }, false);
+  const importGitHubBackup = (backup: RemoteGitHubBackup) =>
+    act(
+      async () => {
+        const imported = await request('/api/backups', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'github-import', path: backup.path, commitSha: backup.commitSha }),
+        });
+        const info = await request('/api/backups', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'preview', uploadId: imported.uploadId }),
+        });
+        if (info.fileSha256 !== imported.fileSha256) throw new Error('GitHub 备份 SHA-256 校验失败');
+        setPreview({ ...info, uploadId: imported.uploadId, filename: backup.name, fileSha256: info.fileSha256 });
+        setPassword('');
+        setConfirm('');
+      },
+      true,
+      '正在从 GitHub 下载并校验备份…',
+    );
   const downloadContent = async (id: string, expectedSha?: string) => {
     const first = await request(`/api/backups?file=${encodeURIComponent(id)}&part=0`);
     const chunks = [decodeBase64(first.content)];
@@ -211,12 +360,24 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
     });
   };
   const chooseFile = () => document.getElementById('backup-file-input')?.click();
-  const uploadFile = async (file: File) =>
+  const uploadFile = async (file: File, selectedFiles: File[] = [file]) =>
     act(
       async () => {
         setPreview(null);
         setPassword('');
         setConfirm('');
+        const encryptedFile = selectedFiles.find((item) => item.name.toLowerCase().endsWith('.enc'));
+        let checksumFile: File | undefined;
+        if (encryptedFile) {
+          checksumFile = selectedFiles.find((item) => item.name === `${encryptedFile.name}.sha256`);
+          if (selectedFiles.length !== 2 || !checksumFile)
+            throw new Error('请选择邮件中的 .novora-backup.enc 和对应的 .sha256 校验文件');
+          file = encryptedFile;
+        } else if (selectedFiles.length !== 1) {
+          throw new Error('普通备份请选择单个 .novora-backup 文件');
+        }
+        if (!encryptedFile && !file.name.toLowerCase().endsWith('.novora-backup') && file.type !== 'application/json')
+          throw new Error('请选择 .novora-backup 文件，或同时选择加密备份及其 .sha256 校验文件');
         const bytes = crypto.getRandomValues(new Uint8Array(16));
         bytes[6] = (bytes[6] & 15) | 64;
         bytes[8] = (bytes[8] & 63) | 128;
@@ -226,6 +387,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         const maxBytes = status?.maxBytes ?? 20 * 1024 * 1024;
         if (!total || file.size > maxBytes) throw new Error(`文件为空或超过 ${formatSize(maxBytes)}`);
         const localFileSha256 = await sha256(file);
+        const checksumText = checksumFile ? await checksumFile.text() : '';
         for (let part = 0; part < total; part++) {
           const content = await encodeBase64(file.slice(part * CHUNK, (part + 1) * CHUNK));
           await request('/api/backups', {
@@ -237,10 +399,15 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         const info = await request('/api/backups', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'preview', uploadId: id }),
+          body: JSON.stringify(
+            encryptedFile
+              ? { action: 'preview-encrypted', uploadId: id, filename: file.name, checksumFile: checksumText }
+              : { action: 'preview', uploadId: id },
+          ),
         });
-        if (info.fileSha256 !== localFileSha256) throw new Error('上传文件 SHA-256 与原文件不一致');
-        setPreview({ ...info, uploadId: id, filename: file.name, fileSha256: localFileSha256 });
+        const verifiedSha256 = encryptedFile ? info.sourceFileSha256 : info.fileSha256;
+        if (verifiedSha256 !== localFileSha256) throw new Error('上传文件 SHA-256 与原文件不一致');
+        setPreview({ ...info, uploadId: id, filename: file.name });
       },
       true,
       '正在上传并校验备份文件…',
@@ -303,6 +470,24 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
       '正在恢复数据，请勿关闭页面…',
     );
   };
+  const webBackupEnabled = status?.mode === 'local' || status?.mode === 'vercel';
+  const githubState = targetState(
+    status?.github?.configured ?? false,
+    githubEnabled,
+    status?.github?.encryptionReady ?? false,
+  );
+  const emailState = targetState(
+    status?.email?.configured ?? false,
+    emailEnabled,
+    status?.email?.encryptionReady ?? false,
+  );
+  const scheduleLabel = status?.schedulerReady
+    ? status.mode === 'vercel'
+      ? '每日 Cron 已就绪'
+      : 'Linux worker 已就绪'
+    : status?.mode === 'vercel'
+      ? '仅手动投递；未配置 Cron'
+      : '仅手动投递；worker 未就绪';
   return (
     <section className="set-card set-backup">
       <div className="set-card__head">
@@ -311,28 +496,284 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           全量备份与恢复
         </h2>
       </div>
-      <p className="set-card__lead">
-        备份包含学校数据、考试、公告、设备绑定与账号，不含部署密钥和运行队列。Windows 客户端继续使用原有 PostgreSQL
-        .dump 备份。
-      </p>
-      <p className="set-note">
-        备份方式：
-        {status?.mode === 'vercel'
-          ? 'Vercel 即时下载'
-          : status?.mode === 'local'
-            ? 'Linux 自部署本地目录'
-            : status?.mode === 'windows'
-              ? 'Windows 客户端控制中心'
-              : '尚未配置'}
-        。
-        {status?.mode === 'windows'
-          ? '备份和恢复请使用控制中心。'
-          : status?.mode === 'vercel'
-            ? '立即生成并下载备份文件和 SHA-256 校验文件；历史记录仅保留生成时间、大小和校验值，不提供再次下载。'
-            : status?.mode === 'local'
-              ? `备份保存到 Linux 本地目录；当前上限 ${formatSize(status.maxBytes)}。`
-              : '请先配置备份存储。'}
-      </p>
+      <div className="set-backup__hero">
+        <div className="set-backup__hero-copy">
+          <p className="set-card__lead">全量备份学校数据、考试、公告、设备绑定与账号；不包含部署密钥和运行队列。</p>
+          <p className="set-note">
+            {status?.mode === 'vercel'
+              ? 'Vercel：生成后立即下载，同时可投递到 GitHub 或邮件；历史记录仅保留记录与签名，不提供再次下载。'
+              : status?.mode === 'local'
+                ? `Linux：保存到本地持久目录，同时可投递到 GitHub 或邮件；当前上限 ${formatSize(status.maxBytes)}。`
+                : status?.mode === 'windows'
+                  ? 'Windows：备份和恢复请打开控制中心，使用 PostgreSQL .dump。'
+                  : '请先配置备份存储。'}
+          </p>
+        </div>
+        <div className="set-backup__mode-badge">
+          {status?.mode === 'vercel' ? (
+            <Cloud size={16} />
+          ) : status?.mode === 'local' ? (
+            <HardDrive size={16} />
+          ) : (
+            <Shield size={16} />
+          )}
+          <span>
+            {status?.mode === 'vercel'
+              ? 'Vercel'
+              : status?.mode === 'local'
+                ? 'Linux 自部署'
+                : status?.mode === 'windows'
+                  ? 'Windows 控制中心'
+                  : '未配置'}
+          </span>
+        </div>
+      </div>
+      {webBackupEnabled && (
+        <div className="set-backup__overview" aria-label="备份工作方式">
+          <div className="set-backup__overview-item">
+            <span className="set-backup__overview-icon">
+              <HardDrive size={15} />
+            </span>
+            <span>
+              <strong>{status?.mode === 'vercel' ? '即时生成' : '本地保存'}</strong>
+              <small>{status?.mode === 'vercel' ? '下载后不留文件' : '可随时下载历史文件'}</small>
+            </span>
+          </div>
+          <div className="set-backup__overview-item">
+            <span className="set-backup__overview-icon">
+              <LockKeyhole size={15} />
+            </span>
+            <span>
+              <strong>恢复前校验</strong>
+              <small>校验、解密、预览后再覆盖</small>
+            </span>
+          </div>
+          <div className="set-backup__overview-item">
+            <span className="set-backup__overview-icon">
+              <Clock3 size={15} />
+            </span>
+            <span>
+              <strong>{scheduleLabel}</strong>
+              <small>{status?.mode === 'vercel' ? '配置 CRON_SECRET 后自动运行' : '配置 worker 后自动运行'}</small>
+            </span>
+          </div>
+        </div>
+      )}
+      {webBackupEnabled && (
+        <div className="set-backup__target">
+          <div className="set-backup__target-head">
+            <div className="set-backup__target-title">
+              <span className="set-backup__target-icon">
+                <Github size={17} />
+              </span>
+              <div>
+                <h3 className="set-card__title">GitHub 仓库</h3>
+                <p className="set-backup__target-kicker">加密后提交到私有仓库，可从提交历史恢复</p>
+              </div>
+            </div>
+            <span className={`set-backup__status is-${githubState.tone}`}>
+              {githubState.tone === 'good' ? (
+                <CheckCircle2 size={13} />
+              ) : githubState.tone === 'warn' ? (
+                <AlertTriangle size={13} />
+              ) : null}
+              {githubState.label}
+            </span>
+          </div>
+          <p className="set-note">
+            备份文件包含学校数据与管理员密码哈希，请使用私有仓库；令牌只需要此仓库的 Contents 读写权限。
+            {githubConfigured ? ' 已保存访问令牌，留空即可保留。' : ''}
+          </p>
+          {!status?.github?.encryptionReady && (
+            <p className="set-note set-backup__warning">
+              启用前请配置独立的 32 字节随机密钥 BACKUP_ENCRYPTION_KEY；密钥不保存到数据库，丢失后无法解密 GitHub 备份。
+            </p>
+          )}
+          {!status?.schedulerReady && (
+            <p className="set-note set-backup__hint">
+              <Info size={14} /> 当前仍可用于手动备份投递；
+              {status?.mode === 'vercel'
+                ? '配置 CRON_SECRET 后才会每日自动备份。'
+                : '启动 backup worker 后才会每日自动备份。'}
+            </p>
+          )}
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-github-repository">
+              仓库
+            </label>
+            <input
+              id="backup-github-repository"
+              className="set-input"
+              value={githubRepository}
+              placeholder="owner/repository"
+              disabled={busy}
+              onChange={(event) => setGithubRepository(event.target.value)}
+            />
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-github-branch">
+              分支
+            </label>
+            <input
+              id="backup-github-branch"
+              className="set-input"
+              value={githubBranch}
+              disabled={busy}
+              onChange={(event) => setGithubBranch(event.target.value)}
+            />
+            <label className="set-label" htmlFor="backup-github-directory">
+              目录
+            </label>
+            <input
+              id="backup-github-directory"
+              className="set-input"
+              value={githubDirectory}
+              disabled={busy}
+              onChange={(event) => setGithubDirectory(event.target.value)}
+            />
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-github-token">
+              Fine-grained token
+            </label>
+            <input
+              id="backup-github-token"
+              className="set-input"
+              type="password"
+              autoComplete="new-password"
+              value={githubToken}
+              placeholder={githubConfigured ? '已保存；输入新令牌可替换' : '仅对此私有仓库授予 Contents 读写权限'}
+              disabled={busy}
+              onChange={(event) => setGithubToken(event.target.value)}
+            />
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-github-enabled">
+              自动投递到 GitHub
+            </label>
+            <Switch
+              id="backup-github-enabled"
+              ariaLabel="自动备份至 GitHub"
+              checked={githubEnabled}
+              disabled={busy || (!status?.github?.encryptionReady && !githubEnabled)}
+              onChange={setGithubEnabled}
+            />
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <button className="set-btn" disabled={busy} onClick={() => void saveGitHubConfig()}>
+              保存 GitHub 配置
+            </button>
+            <button className="set-btn" disabled={busy || !githubConfigured} onClick={() => void testGitHubConfig()}>
+              测试连接
+            </button>
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <button
+              className="set-btn"
+              disabled={busy || !githubConfigured}
+              onClick={() => void refreshGitHubBackups()}
+            >
+              刷新 GitHub 备份
+            </button>
+          </div>
+          {githubBackups.length > 0 && (
+            <div className="set-row set-backup__settings-row">
+              <span className="set-label">选择一份 GitHub 备份</span>
+              <InlineSelect
+                className="set-input"
+                value={githubSelectedPath}
+                options={githubBackups.map((backup) => ({
+                  value: githubBackupKey(backup),
+                  label: `${Number.isNaN(Date.parse(backup.createdAt)) ? backup.name : formatDate(Date.parse(backup.createdAt))} · ${backup.name}`,
+                }))}
+                ariaLabel="GitHub 备份历史"
+                disabled={busy}
+                onChange={setGithubSelectedPath}
+              />
+              <button
+                className="set-btn"
+                disabled={busy || !githubSelectedPath}
+                onClick={() => {
+                  const selected = githubBackups.find((backup) => githubBackupKey(backup) === githubSelectedPath);
+                  if (selected) void importGitHubBackup(selected);
+                }}
+              >
+                校验并预览
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {(status?.mode === 'local' || status?.mode === 'vercel') && (
+        <div className="set-backup__target">
+          <div className="set-backup__target-head">
+            <div className="set-backup__target-title">
+              <span className="set-backup__target-icon">
+                <Mail size={17} />
+              </span>
+              <div>
+                <h3 className="set-card__title">邮件附件</h3>
+                <p className="set-backup__target-kicker">发送加密附件和校验文件，适合异地留存</p>
+              </div>
+            </div>
+            <span className={`set-backup__status is-${emailState.tone}`}>
+              {emailState.tone === 'good' ? (
+                <CheckCircle2 size={13} />
+              ) : emailState.tone === 'warn' ? (
+                <AlertTriangle size={13} />
+              ) : null}
+              {emailState.label}
+            </span>
+          </div>
+          <p className="set-note">
+            启用后，手动和每日自动备份都会发送 AES-256-GCM 加密附件及 .sha256
+            校验文件；恢复时需同时选择这两个文件。附件上限为 12 MiB，邮件服务使用系统 SMTP 配置。
+            {emailConfigured ? ' 已保存收件邮箱。' : ''}
+          </p>
+          {(!status?.email?.encryptionReady || !status?.schedulerReady) && (
+            <p className="set-note set-backup__warning">
+              {!status?.email?.encryptionReady
+                ? '启用前需配置 BACKUP_ENCRYPTION_KEY；加密密钥不保存到数据库，丢失后无法解密邮件附件。'
+                : `当前仍可手动发送；${status?.mode === 'vercel' ? '配置 CRON_SECRET 后才会每日自动备份。' : '启动 backup worker 后才会每日自动备份。'}`}
+            </p>
+          )}
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-email-recipient">
+              收件邮箱
+            </label>
+            <input
+              id="backup-email-recipient"
+              className="set-input"
+              type="email"
+              autoComplete="email"
+              value={emailRecipient}
+              placeholder="backup@example.com"
+              disabled={busy}
+              onChange={(event) => setEmailRecipient(event.target.value)}
+            />
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-email-enabled">
+              自动发送备份邮件
+            </label>
+            <Switch
+              id="backup-email-enabled"
+              ariaLabel="自动发送备份邮件"
+              checked={emailEnabled}
+              disabled={busy || (!status?.email?.encryptionReady && !emailEnabled)}
+              onChange={setEmailEnabled}
+            />
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <button className="set-btn" disabled={busy} onClick={() => void saveEmailConfig()}>
+              保存邮件配置
+            </button>
+            <button className="set-btn" disabled={busy || !emailConfigured} onClick={() => void testEmailConfig()}>
+              发送测试邮件
+            </button>
+          </div>
+        </div>
+      )}
       {busy && (
         <p className="set-note" role="status" aria-live="polite">
           {busyMessage}
@@ -401,6 +842,23 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
               {run.filename && <span>{run.filename} · </span>}
               {formatDate(Number(run.created_at))} · {formatSize(Number(run.size_bytes))} ·{' '}
               {run.status === 'success' ? '完成' : run.status === 'running' ? '执行中' : '失败'} {run.error}
+              {run.github_status && (
+                <span className={`set-backup__delivery is-${run.github_status}`}>
+                  {' '}
+                  · GitHub{' '}
+                  {run.github_status === 'success' ? '已投递' : run.github_status === 'pending' ? '投递中' : '投递失败'}
+                  {run.github_commit_sha ? ` · ${run.github_commit_sha.slice(0, 8)}` : ''}
+                  {run.github_error ? ` · ${run.github_error}` : ''}
+                </span>
+              )}
+              {run.email_status && (
+                <span className={`set-backup__delivery is-${run.email_status}`}>
+                  {' '}
+                  · 邮件{' '}
+                  {run.email_status === 'success' ? '已发送' : run.email_status === 'pending' ? '发送中' : '发送失败'}
+                  {run.email_error ? ` · ${run.email_error}` : ''}
+                </span>
+              )}
             </div>
           </div>
           {run.status === 'success' && status.mode !== 'vercel' && (
@@ -455,13 +913,14 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         <input
           id="backup-file-input"
           type="file"
-          accept=".novora-backup,application/json"
+          accept=".novora-backup,.enc,.sha256,application/json"
+          multiple
           hidden
           disabled={busy}
           onChange={(e) => {
-            const file = e.target.files?.[0];
+            const files = Array.from(e.target.files ?? []);
             e.currentTarget.value = '';
-            if (file) void uploadFile(file);
+            if (files.length) void uploadFile(files[0], files);
           }}
         />
         <button
@@ -473,8 +932,8 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           1. 选择备份文件
         </button>
         <span className="set-note">
-          仅支持 .novora-backup 文件（最大 {formatSize(status?.maxBytes ?? 20 * 1024 * 1024)}
-          ），选中后会先校验并展示内容。
+          普通备份选择 .novora-backup；邮件备份同时选择 .novora-backup.enc 和对应的
+          .sha256。上传后先校验再展示内容（单文件最大 {formatSize(status?.maxBytes ?? 20 * 1024 * 1024)}）。
         </span>
       </div>
       {preview && (

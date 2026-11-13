@@ -15,6 +15,16 @@ export type SmtpConfig = {
   fromName: string;
 };
 
+export type EmailAttachment = { filename: string; content: string | Uint8Array; contentType?: string };
+
+export type EmailMessage = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  attachments?: EmailAttachment[];
+};
+
 export const SMTP_PRESETS: Record<'qq' | '163', { host: string; port: number; secure: boolean; requireTls: boolean }> =
   {
     qq: { host: 'smtp.qq.com', port: 465, secure: true, requireTls: false },
@@ -22,6 +32,31 @@ export const SMTP_PRESETS: Record<'qq' | '163', { host: string; port: number; se
   };
 
 const DEFAULT_FROM_NAME = 'Novora考试系统';
+
+/** 发送普通邮件与附件；每封邮件独立创建并关闭 SMTP transport。 */
+export async function sendEmailMessage(config: SmtpConfig, message: EmailMessage, timeoutMs = 15_000): Promise<void> {
+  const require2 = createRequire(import.meta.url);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const nodemailer: any = require2('nodemailer');
+  const transporter = nodemailer.createTransport({
+    host: config.host,
+    port: Number(config.port),
+    secure: config.secure === true,
+    requireTLS: config.requireTls === true,
+    auth: config.user && config.pass ? { user: config.user, pass: config.pass } : undefined,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: timeoutMs,
+  });
+  try {
+    await transporter.sendMail({
+      from: config.fromName ? `"${config.fromName}" <${config.from}>` : config.from,
+      ...message,
+    });
+  } finally {
+    transporter.close();
+  }
+}
 
 /** 按预设自动填充通用参数；custom/未知预设要求调用方提供 host+from。 */
 export function presetSmtpConfig(

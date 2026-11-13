@@ -58,20 +58,36 @@ npm start 只启动已编译的服务（server-build/server/serve.js），适合
 
 ## 环境变量
 
-| 变量                       | 必填                                          | 说明                                                                                            |
-| -------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| DATABASE_URL               | 本地 compose 不需要（自动注入）；裸机运行必填 | 本地 PostgreSQL 连接串，不要带 sslmode=require&channel_binding=require（那是 Neon 专用参数）    |
-| ADMIN_PASSWORD             | 首次启动建议填                                | 首次创建 admin 超级管理员的初始密码（>=8 位）                                                   |
-| ADMIN_RECOVERY_KEY         | 可选                                          | 首次初始化时生成恢复密钥                                                                        |
-| PORT                       | 可选                                          | 默认 3000                                                                                       |
-| CORS_ALLOWED_ORIGINS       | 可选                                          | 同源部署可留空                                                                                  |
-| TELEMETRY_*                | 可选                                          | 全部留空则本地不发送遥测                                                                        |
-| GITHUB_REPO / GITHUB_TOKEN | 可选                                          | 更新检查；留空使用默认公开仓库或自动禁用                                                        |
-| VERCEL_DEPLOY_HOOK_URL     | 可选                                          | 本地留空，部署按钮自动隐藏/返回未配置                                                           |
-| ENTRY_RATE_LIMIT_*         | 可选                                          | 入口限流阈值，有安全默认值                                                                      |
-| INTEGRATION_DATABASE_URL   | 测试专用                                      | 独立一次性 PostgreSQL 连接串；集成测试会清空该库，禁止使用生产 `DATABASE_URL`                   |
-| INTEGRATION_TEST_CONFIRM   | 测试专用                                      | 必须设置为 `novora-disposable` 才会启动集成测试                                                 |
-| VITE_SPEED_INSIGHTS        | 可选                                          | 本地构建设为 false 关闭 Vercel Speed Insights（.env.example 默认 false；Docker 构建默认 false） |
+| 变量                       | 必填                                          | 说明                                                                                                                |
+| -------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| DATABASE_URL               | 本地 compose 不需要（自动注入）；裸机运行必填 | 本地 PostgreSQL 连接串，不要带 sslmode=require&channel_binding=require（那是 Neon 专用参数）                        |
+| ADMIN_PASSWORD             | 首次启动建议填                                | 首次创建 admin 超级管理员的初始密码（>=8 位）                                                                       |
+| ADMIN_RECOVERY_KEY         | 可选                                          | 首次初始化时生成恢复密钥                                                                                            |
+| PORT                       | 可选                                          | 默认 3000                                                                                                           |
+| CORS_ALLOWED_ORIGINS       | 可选                                          | 同源部署可留空                                                                                                      |
+| TELEMETRY_*                | 可选                                          | 全部留空则本地不发送遥测                                                                                            |
+| GITHUB_REPO / GITHUB_TOKEN | 可选                                          | 更新检查；留空使用默认公开仓库或自动禁用                                                                            |
+| BACKUP_ENCRYPTION_KEY      | 启用 GitHub 或邮件附件备份时必填              | 独立 32 字节随机密钥（64 位十六进制），使用 `openssl rand -hex 32` 生成；不存入数据库或 Git，丢失后无法解密加密备份 |
+| CRON_SECRET                | Vercel GitHub 或邮件自动备份时必填            | Vercel 每日 worker 的 Bearer 密钥；复用现有平台用量 Cron，不新增第二个 Hobby Cron                                   |
+| VERCEL_DEPLOY_HOOK_URL     | 可选                                          | 本地留空，部署按钮自动隐藏/返回未配置                                                                               |
+| ENTRY_RATE_LIMIT_*         | 可选                                          | 入口限流阈值，有安全默认值                                                                                          |
+| INTEGRATION_DATABASE_URL   | 测试专用                                      | 独立一次性 PostgreSQL 连接串；集成测试会清空该库，禁止使用生产 `DATABASE_URL`                                       |
+| INTEGRATION_TEST_CONFIRM   | 测试专用                                      | 必须设置为 `novora-disposable` 才会启动集成测试                                                                     |
+| VITE_SPEED_INSIGHTS        | 可选                                          | 本地构建设为 false 关闭 Vercel Speed Insights（.env.example 默认 false；Docker 构建默认 false）                     |
+
+## GitHub 备份
+
+设置页只接受私有仓库、已有分支和该仓库的 Fine-grained Token（Contents 读写权限）。备份上传前使用 `BACKUP_ENCRYPTION_KEY` 做 AES-256-GCM 加密，GitHub 保存密文和其 `.sha256` 校验文件；恢复时服务端先校验密文 SHA-256，再解密并走现有备份校验、内容预览与确认流程。GitHub Token 单独加密保存在数据库中。
+
+Linux 每次手动备份或每日自动备份都会向 GitHub 提交密文；本地目录仍可下载明文备份。Vercel 手动备份仍立即下载明文文件，若启用 GitHub 则同时写入密文；每日自动备份复用现有 `/api/platform-usage-worker` Cron（UTC 01:00），启用前需设置 `CRON_SECRET`。Windows 继续由控制中心管理 `.dump`，不走此功能。
+
+加密密钥不包含在数据库备份中。灾难迁移或更换部署时必须先恢复同一个 `BACKUP_ENCRYPTION_KEY`，再从 GitHub 导入；密钥丢失无法恢复密文。GitHub 密文文件上限为 50 MiB；超限时 Linux 本地备份仍会保存，投递记录标记失败。GitHub 提交历史会保留旧文件，即使当前分支删除文件也不会立即清除历史版本，应专用于备份并定期检查仓库增长。
+
+## 邮件附件备份
+
+设置页可配置收件邮箱并发送测试邮件；手动和每日自动备份复用系统设置中已配置的 SMTP 邮件服务。Linux 自部署需要启动备份 worker（`BACKUP_WORKER_ENABLED=1`）；Vercel 复用每日 `/api/platform-usage-worker` Cron，并配置 `CRON_SECRET`。邮件包含 AES-256-GCM 加密的 `.novora-backup.enc` 与对应 `.sha256` 文件，密文附件上限为 12 MiB。恢复时同时选择这两个附件；服务端先核对密文 SHA-256，再用原 `BACKUP_ENCRYPTION_KEY` 解密并进入内容预览和确认流程。密钥丢失后邮件备份无法恢复。
+
+Linux 本地目录保存可下载的本地备份；Vercel 只保留自动备份的记录与签名，不保留可再次下载的备份文件。Windows 仍由控制中心管理 `.dump`，不走邮件附件备份设置。
 
 ## 公告图片说明
 

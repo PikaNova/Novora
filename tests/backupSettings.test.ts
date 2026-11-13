@@ -48,6 +48,7 @@ test('backup settings displays records across modes and only allows downloads wh
   const downloadedIds: string[] = [];
   const completedDownloads: Record<string, unknown>[] = [];
   const configs: Record<string, unknown>[] = [];
+  const encryptedPreviews: Record<string, unknown>[] = [];
   const kinds = ['manual', 'automatic', 'protection'];
   t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     const parsed = new URL(url, 'http://localhost');
@@ -95,6 +96,19 @@ test('backup settings displays records across modes and only allows downloads wh
           ],
           administrators: ['校务管理员'],
         });
+      if (previewMode && payload.action === 'preview-encrypted') {
+        encryptedPreviews.push(payload);
+        return Response.json({
+          ok: true,
+          checksum: 'a'.repeat(64),
+          fileSha256: createHash('sha256').update('backup').digest('hex'),
+          sourceFileSha256: String(payload.checksumFile).split(' ')[0],
+          bytes: 1234,
+          createdAt: 1234,
+          tables: [{ table: 'app_users', rows: 1 }],
+          administrators: ['校务管理员'],
+        });
+      }
       if (previewMode && payload.action === 'restore') restoreRequests.push(payload);
       else configs.push(payload);
       return Response.json({ ok: true });
@@ -107,6 +121,21 @@ test('backup settings displays records across modes and only allows downloads wh
       schedulerReady,
       busy: false,
       maxBytes: 20 * 1024 * 1024,
+      github: {
+        owner: 'novora-school',
+        repository: 'private-backups',
+        branch: 'main',
+        directory: 'school-data',
+        enabled: false,
+        configured: true,
+        encryptionReady: true,
+      },
+      email: {
+        recipient: 'backup@example.com',
+        enabled: false,
+        configured: true,
+        encryptionReady: true,
+      },
       hasMore: false,
       runs: [
         ...kinds.map((kind) => ({
@@ -163,6 +192,7 @@ test('backup settings displays records across modes and only allows downloads wh
     );
     await t.test('Vercel downloads once and keeps a non-downloadable history record', async () => {
       mode = 'vercel';
+      schedulerReady = false;
       const count = downloads.length;
       let renderer!: TestRenderer.ReactTestRenderer;
       await act(async () => {
@@ -170,10 +200,15 @@ test('backup settings displays records across modes and only allows downloads wh
       });
       try {
         assert.equal(renderer.root.findAllByProps({ 'aria-label': '下载备份' }).length, 0);
+        assert.equal(renderer.root.findByProps({ id: 'backup-github-enabled' }).props.disabled, false);
+        assert.equal(renderer.root.findByProps({ id: 'backup-email-enabled' }).props.disabled, false);
         assert.equal(renderer.root.findAllByProps({ className: 'set-backup__run-info' }).length, 4);
         assert.equal(renderer.root.findAllByProps({ 'aria-label': '删除备份记录' }).length, 4);
         assert.deepEqual(
-          renderer.root.findAllByType('strong').map((node) => node.children.join('')),
+          renderer.root
+            .findAllByProps({ className: 'set-backup__run-info' })
+            .flatMap((run) => run.findAllByType('strong'))
+            .map((node) => node.children.join('')),
           ['手动备份', '自动备份', '恢复前保护备份', '手动备份'],
         );
         assert.ok(renderer.root.findAllByType('p').some((node) => node.children.join('').includes('不提供再次下载')));
@@ -218,6 +253,30 @@ test('backup settings displays records across modes and only allows downloads wh
         act(() => renderer.unmount());
       }
     });
+    await t.test('email destination saves recipient and enabled state from settings', async () => {
+      mode = 'local';
+      schedulerReady = true;
+      configs.length = 0;
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+      });
+      try {
+        const toggle = renderer.root.findByProps({ id: 'backup-email-enabled' });
+        act(() => toggle.props.onChange(true));
+        const save = renderer.root.findAllByType('button').find((button) => button.children.includes('保存邮件配置'))!;
+        await act(async () => {
+          await save.props.onClick();
+        });
+        assert.deepEqual(configs.at(-1), {
+          action: 'email-configure',
+          recipient: 'backup@example.com',
+          enabled: true,
+        });
+      } finally {
+        act(() => renderer.unmount());
+      }
+    });
     await t.test('restore flow previews business content and confirms before replacing data', async () => {
       mode = 'local';
       schedulerReady = true;
@@ -251,6 +310,12 @@ test('backup settings displays records across modes and only allows downloads wh
         const file = new File([Buffer.from('backup')], 'school-backup.novora-backup');
         await act(async () => {
           picker.props.onChange({ currentTarget: { value: '', files: [file] }, target: { files: [file] } });
+          for (
+            let attempt = 0;
+            attempt < 100 && !renderer.root.findAllByProps({ className: 'set-backup__contents' }).length;
+            attempt++
+          )
+            await new Promise((resolve) => originalTimer(resolve, 10));
         });
         const previews = renderer.root.findAllByProps({ className: 'set-backup__contents' });
         assert.equal(
@@ -289,6 +354,49 @@ test('backup settings displays records across modes and only allows downloads wh
         act(() => renderer.unmount());
         if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
         else Reflect.deleteProperty(globalThis, 'window');
+        previewMode = false;
+      }
+    });
+    await t.test('email attachment restore requires and submits its checksum sidecar', async () => {
+      mode = 'local';
+      previewMode = true;
+      encryptedPreviews.length = 0;
+      const encryptedText = '{"format":"encrypted-fixture"}';
+      const encryptedBytes = Buffer.from(encryptedText);
+      const sourceSha256 = createHash('sha256').update(encryptedBytes).digest('hex');
+      const encryptedFile = new File([encryptedBytes], 'novora-backup.enc');
+      const sidecar = new File([`${sourceSha256}  ${encryptedFile.name}\n`], `${encryptedFile.name}.sha256`);
+      let renderer!: TestRenderer.ReactTestRenderer;
+      try {
+        await act(async () => {
+          renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+        });
+        const picker = renderer.root.findByProps({ id: 'backup-file-input' });
+        await act(async () => {
+          picker.props.onChange({
+            currentTarget: { value: '', files: [encryptedFile, sidecar] },
+            target: { files: [encryptedFile, sidecar] },
+          });
+          for (
+            let attempt = 0;
+            attempt < 100 && !renderer.root.findAllByProps({ className: 'set-backup__contents' }).length;
+            attempt++
+          )
+            await new Promise((resolve) => originalTimer(resolve, 10));
+        });
+        assert.equal(encryptedPreviews.length, 1);
+        assert.equal(encryptedPreviews[0].filename, encryptedFile.name);
+        assert.equal(encryptedPreviews[0].checksumFile, await sidecar.text());
+        assert.equal(
+          renderer.root.findAllByProps({ className: 'set-backup__contents' }).length,
+          1,
+          renderer.root
+            .findAllByProps({ role: 'alert' })
+            .map((node) => node.children.join(''))
+            .join('; '),
+        );
+      } finally {
+        act(() => renderer.unmount());
         previewMode = false;
       }
     });

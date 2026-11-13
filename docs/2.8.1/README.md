@@ -22,7 +22,7 @@
 
 ### 版本说明与路线
 
-- [CHANGELOG-2.8.3.md](../CHANGELOG-2.8.3.md)：后台考试快照修改与教室端同步可靠性修复及发布验证状态。
+- [CHANGELOG-2.8.3.md](../CHANGELOG-2.8.3.md)：后台考试快照同步修复、Windows 更新体验改进及发布验证状态。
 - 基础信息改版入口：`src/pages/SettingsPage.tsx`、`src/components/settings/SchoolInfoSection.tsx`；数据归一化与校验在 `src/utils/settings/`，回归测试为 `tests/siteSettings.test.ts`。
 - [FEATURES-2.8.1.md](../FEATURES-2.8.1.md)：面向用户的功能说明。
 - [CHANGELOG-2.8.1.md](../CHANGELOG-2.8.1.md)：发布变更和升级说明。
@@ -65,6 +65,7 @@
 
 ### 部署和打包
 
+- 备份实现位于 `api/_backup/` 与 `src/components/settings/BackupRestoreSection.tsx`；Linux/Vercel 的 GitHub 与加密邮件备份、附件校验恢复说明见 [DEPLOY_LOCAL.md](../../DEPLOY_LOCAL.md)，Windows `.dump` 仍由控制中心管理。
 - [packaging/windows/README.md](../../packaging/windows/README.md)：Windows 自包含安装器、控制中心、服务、托盘、备份和冒烟验证。
 - [packaging/windows/UPDATES.md](../../packaging/windows/UPDATES.md)：Windows 签名应用更新、发行信任配置、作者端推荐、离线包与恢复边界。
 - `packaging/windows/`：Windows 安装、初始化、服务、控制中心和 smoke 脚本。

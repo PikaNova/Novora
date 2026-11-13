@@ -4,6 +4,8 @@ import { checkLoginLockout, getActor, type AdminActor, writeAudit } from './_aut
 import { authSql } from './_auth/db.js';
 import { matches } from './_auth/passwords.js';
 import { storageMode } from './_backup/storage.js';
+import { saveGitHubBackupConfig, testGitHubBackupConnection } from './_backup/github.js';
+import { saveEmailBackupConfig, testEmailBackupConnection } from './_backup/email.js';
 import { readWindowsPart } from './_backup/windows.js';
 import { BackupError, CHUNK_BYTES, validId } from './_backup/format.js';
 import {
@@ -14,11 +16,17 @@ import {
   readTransientPart,
   completeTransientDownload,
   previewBackup,
+  previewEncryptedBackup,
   readBackup,
   removeBackup,
   restoreBackup,
   uploadPart,
+  getRemoteGitHubBackups,
+  stageGitHubBackupForRestore,
 } from './_backup/service.js';
+
+// Backup generation may encrypt and send mail attachments up to 12 MiB.
+export const config = { maxDuration: 60 };
 
 function authorizedSuperAdmin(actor: AdminActor | null): actor is AdminActor {
   return (
@@ -92,6 +100,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       await configureBackup(body.enabled, body.retention);
       return res.status(200).json({ ok: true });
     }
+    if (req.method === 'POST' && body.action === 'github-configure') {
+      const github = await saveGitHubBackupConfig({
+        owner: body.owner,
+        repository: body.repository,
+        branch: body.branch,
+        directory: body.directory,
+        token: body.token,
+        enabled: body.enabled,
+      });
+      return res.status(200).json({ ok: true, github });
+    }
+    if (req.method === 'POST' && body.action === 'github-test') {
+      return res.status(200).json(await testGitHubBackupConnection());
+    }
+    if (req.method === 'POST' && body.action === 'github-list') {
+      return res.status(200).json({ ok: true, backups: await getRemoteGitHubBackups() });
+    }
+    if (req.method === 'POST' && body.action === 'github-import') {
+      const result = await stageGitHubBackupForRestore(actor.id, String(body.path ?? ''), String(body.commitSha ?? ''));
+      return res.status(200).json({ ok: true, ...result });
+    }
+    if (req.method === 'POST' && body.action === 'email-configure') {
+      const email = await saveEmailBackupConfig({ recipient: body.recipient, enabled: body.enabled });
+      return res.status(200).json({ ok: true, email });
+    }
+    if (req.method === 'POST' && body.action === 'email-test') {
+      return res.status(200).json(await testEmailBackupConnection());
+    }
     if (req.method === 'POST' && body.action === 'upload') {
       await uploadPart(actor.id, body);
       return res.status(200).json({ ok: true });
@@ -102,6 +138,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         id: typeof body.id === 'string' ? body.id : undefined,
       });
       return res.status(200).json({ ok: true, ...result.preview });
+    }
+    if (req.method === 'POST' && body.action === 'preview-encrypted') {
+      if (
+        typeof body.uploadId !== 'string' ||
+        typeof body.checksumFile !== 'string' ||
+        typeof body.filename !== 'string'
+      )
+        throw new BackupError('请同时选择加密备份文件和对应的 .sha256 校验文件');
+      const result = await previewEncryptedBackup(actor.id, {
+        uploadId: body.uploadId,
+        checksumFile: body.checksumFile,
+        filename: body.filename,
+      });
+      return res.status(200).json({ ok: true, ...result.preview, sourceFileSha256: result.sourceFileSha256 });
     }
     if (req.method === 'POST' && body.action === 'restore') {
       const lockout = await checkLoginLockout(actor.username);
