@@ -1,78 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  __resetRateLimiterForTests,
-  checkRateLimit,
-  consumeRateLimit,
   getRateLimitKey,
   isWriteTierExemptAction,
+  rateLimitDecision,
   readRateLimitSetting,
 } from '../api/_rateLimiter.js';
 
-test('entry limiter rejects requests after the fixed-window threshold', () => {
-  __resetRateLimiterForTests();
-  const options = { windowMs: 10_000, maxRequests: 2, now: () => 100 };
-  assert.equal(checkRateLimit('user-a', options), true);
-  assert.equal(checkRateLimit('user-a', options), true);
-  assert.equal(checkRateLimit('user-a', options), false);
-});
-
-test('entry limiter resets exactly at the next fixed-window boundary', () => {
-  __resetRateLimiterForTests();
-  let now = 100;
-  const options = { windowMs: 10_000, maxRequests: 1, now: () => now };
-  assert.equal(checkRateLimit('user-a', options), true);
-  assert.equal(checkRateLimit('user-a', options), false);
-  now += 10_000;
-  assert.equal(checkRateLimit('user-a', options), true);
-});
-
-test('entry limiter returns the remaining delay after a rejection', () => {
-  __resetRateLimiterForTests();
-  let now = 100;
-  const options = { windowMs: 10_000, maxRequests: 1, now: () => now };
-  assert.equal(consumeRateLimit('user-a', options).allowed, true);
-  now += 750;
-  const decision = consumeRateLimit('user-a', options);
-  assert.equal(decision.allowed, false);
-  assert.equal(decision.retryAfterMs, 9_250);
-});
-
-test('entry limiter tracks different sources independently', () => {
-  __resetRateLimiterForTests();
-  const options = { windowMs: 10_000, maxRequests: 1, now: () => 100 };
-  assert.equal(checkRateLimit('user-a', options), true);
-  assert.equal(checkRateLimit('user-a', options), false);
-  assert.equal(checkRateLimit('user-b', options), true);
-});
-
-test('entry limiter retains a bounded number of source buckets', () => {
-  __resetRateLimiterForTests();
-  const options = { windowMs: 10_000, maxRequests: 1, now: () => 100 };
-  for (let index = 0; index <= 5_000; index += 1) {
-    assert.equal(checkRateLimit(`source-${index}`, options), true);
-  }
-  assert.equal(checkRateLimit('new-source', options), true);
-});
-
-test('entry limiter keeps a recently used active source ahead of an older active source', () => {
-  __resetRateLimiterForTests();
-  const options = { windowMs: 10_000, maxRequests: 1, now: () => 100 };
-  for (let index = 0; index < 5_000; index += 1) {
-    assert.equal(checkRateLimit(`source-${index}`, options), true);
-  }
-  assert.equal(checkRateLimit('source-0', options), false);
-
-  const originalWarn = console.warn;
-  console.warn = () => {};
-  try {
-    assert.equal(checkRateLimit('source-new', options), true);
-  } finally {
-    console.warn = originalWarn;
-  }
-
-  assert.equal(checkRateLimit('source-0', options), false);
-  assert.equal(checkRateLimit('source-1', options), true);
+test('shared rate limit decision enforces a fixed window and reports the retry delay', () => {
+  const options = { windowMs: 10_000, maxRequests: 2 };
+  assert.deepEqual(rateLimitDecision(1, 100, 850, options), { allowed: true, retryAfterMs: 0 });
+  assert.deepEqual(rateLimitDecision(3, 100, 850, options), { allowed: false, retryAfterMs: 9_250 });
+  assert.deepEqual(rateLimitDecision(1, 10_100, 10_100, options), { allowed: true, retryAfterMs: 0 });
 });
 
 test('entry limit settings accept only positive finite values', () => {

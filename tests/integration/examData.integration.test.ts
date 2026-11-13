@@ -24,7 +24,12 @@ import {
 } from '../../api/_exams/routes/examDataRoutes.js';
 import { createDeviceCredential, hashDeviceSecret } from '../../api/_exams/deviceCredentials.js';
 import { handleResetData } from '../../api/_exams/routes/settingsRoutes.js';
-import { __resetRateLimiterForTests, readRateLimitSetting } from '../../api/_rateLimiter.js';
+import {
+  __resetRateLimiterForTests,
+  consumeRateLimit,
+  consumeRequestRateLimit,
+  readRateLimitSetting,
+} from '../../api/_rateLimiter.js';
 import type { ExamRow } from '../../api/_exams/types.js';
 import examsHandler from '../../api/exams.js';
 import usersHandler from '../../api/users.js';
@@ -399,7 +404,7 @@ test('快照增量读：带 since 只回变化的域，整份读取行为不变'
 beforeEach(async () => {
   assert.ok(adminPassword.length >= 16, 'the integration runner must inject a strong temporary password');
   admin = await resetDatabase();
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
 });
 
 after(async () => {
@@ -532,7 +537,7 @@ test('database write: stale out-of-scope data cannot block or overwrite an owned
     createdBy: classAdmin.id,
   };
   await releaseWriteSlot();
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const create = await post(
     classAdmin.token,
     bodyFrom(stale, {
@@ -1049,6 +1054,29 @@ test('top-level handler: the general entry limit rejects the request over its bu
   );
   assert.equal(responses[maximum].calls.statusCode, 429);
   assert.equal(responses[maximum].calls.body?.code, 'RATE_LIMITED');
+});
+
+test('shared rate limiter: concurrent requests across handlers consume one database-backed budget', async () => {
+  const key = `integration-shared-limit:${Date.now()}:${process.pid}`;
+  const options = { windowMs: 60_000, maxRequests: 4 };
+  const decisions = await Promise.all(Array.from({ length: 12 }, () => consumeRateLimit(key, options)));
+  assert.equal(decisions.filter((decision) => decision.allowed).length, 4);
+  assert.ok(decisions.filter((decision) => !decision.allowed).every((decision) => decision.retryAfterMs > 0));
+});
+
+test('shared rate limiter: rotating bearer tokens still share an IP ceiling', async () => {
+  const reqFor = (token: string) => ({
+    headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': '203.0.113.28' },
+    method: 'POST',
+    body: { action: 'snapshot-save' },
+  });
+  const decisions = await Promise.all(
+    ['arbitrary-token-a', 'arbitrary-token-b', 'arbitrary-token-c', 'arbitrary-token-d'].map((token) =>
+      consumeRequestRateLimit('integration-rotating-token', reqFor(token), { windowMs: 60_000, maxRequests: 1 }, 2),
+    ),
+  );
+  assert.equal(decisions.filter((decision) => decision.allowed).length, 2);
+  assert.equal(decisions.filter((decision) => !decision.allowed).length, 2);
 });
 
 // 域级提交（v2.8.7 / T-287-01）：客户端只发变化的域，服务端未携带的域必须保持原值。

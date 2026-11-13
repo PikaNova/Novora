@@ -61,6 +61,7 @@
 - `migrations/0005_create_exam_announcements.sql` 至 `0008_exam_announcement_ops.sql` 及对应 rollback
 - `migrations/0009_exam_data_revisions.sql` 及对应 rollback
 - `migrations/0010_runtime_logs.sql`
+- `migrations/0011_device_credentials.sql` and `migrations/0012_shared_api_rate_limits.sql`
 
 修改迁移时验证空库、旧库、重复执行和回滚/备份恢复；不是所有迁移都有独立 rollback SQL。变更前后都要确认 `exam_data` 旧客户端仍可读写。
 

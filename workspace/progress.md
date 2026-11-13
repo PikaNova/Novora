@@ -1,5 +1,12 @@
 # 进度日志
 
+## 会话：跨实例 API 限流修复（2026-11-13）
+
+- 已将 API 入口、访客登录、邮件验证码与运行日志的固定窗口计数改为 PostgreSQL 原子 upsert，来源键在数据库中只保存 SHA-256 摘要；不再保留生产内存限流路径。
+- exams schema 升至 v11；新增 `migrations/0012_shared_api_rate_limits.sql`，旧库通过运行时初始化幂等建表，不影响考试数据与账号。
+- PostgreSQL 并发及令牌轮换共用 IP 配额集成测试通过；`npm run test:integration` 97/97，`npm run verify:fast` 1003/1003、Prettier 通过，`npm run typecheck:api` 通过。
+- 测试使用专门新建的本机隔离数据库；本机应用库未参与。部署环境仍需确认 `DATABASE_URL` 指向各实例共同使用的 PostgreSQL。
+
 ## 会话：2026-11-13 Future 主线认证与设备权限合并
 
 - 已在 Future 仓库创建源分支副本 `future/auth-scope-source-copy`，提交 `84c52c69`；future 集成分支 `future/auth-scope-hardening` 基于 `origin/main`（`3ba314b7`）包含设备认证、权限收紧和绑定班级只读快照改动，提交 `cd5263a6`。

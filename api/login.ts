@@ -16,7 +16,7 @@ import { assertRows, isBoolean, isString, rowShape } from './_validation.js';
 import { handleEmailAuth, loadSmtpConfig } from './_emailAuth.js';
 import { opportunisticDrain } from './_emailQueue.js';
 import { requestId, sendDatabaseError, sendRateLimited } from './_apiError.js';
-import { consumeRateLimit, getRateLimitKey } from './_rateLimiter.js';
+import { consumeRequestRateLimit } from './_rateLimiter.js';
 import { ensureTableOnce } from './_exams/db.js';
 import { applyCors } from './_cors.js';
 import { matchesDeviceSecret, readDeviceCredential } from './_exams/deviceCredentials.js';
@@ -132,7 +132,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(400).json({ ok: false, error: '缺少设备或班级信息' });
         return;
       }
-      const guestLimit = consumeRateLimit(`guest-login:${getRateLimitKey(req)}`, {
+      const guestLimit = await consumeRequestRateLimit('guest-login', req, {
         windowMs: GUEST_LOGIN_WINDOW_MS,
         maxRequests: GUEST_LOGIN_MAX_REQUESTS,
       });

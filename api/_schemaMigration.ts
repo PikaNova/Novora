@@ -16,7 +16,8 @@ export const SCHEMA_COMPONENT_VERSIONS: Record<SchemaComponent, number> = {
   // 8：公告增加静默/提醒字段与模板表 exam_announcement_templates（与 0008 迁移同一步）。
   // 9：exam_data 增加域级修订号 revisions，用于按域判定并发冲突（与 0009 迁移同一步）。
   // 10：设备凭据哈希、一次性配对码及访客令牌代数。
-  exams: 10,
+  // 11：跨 Serverless 实例共享的 API 限流计数。
+  exams: 11,
 };
 
 export type SchemaComponent = 'auth' | 'exams';

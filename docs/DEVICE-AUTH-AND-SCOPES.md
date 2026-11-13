@@ -10,7 +10,11 @@ If a credential is lost, revoke or set up the device again from an authorized ad
 
 ## Database migration and backups
 
-The exams schema version is 10. Runtime initialization applies the migration automatically; `migrations/0011_device_credentials.sql` is the corresponding standalone SQL migration (number 0010 is already assigned to runtime logs).
+The exams schema version is 11. Runtime initialization applies migrations automatically; `migrations/0011_device_credentials.sql` adds device credentials and `migrations/0012_shared_api_rate_limits.sql` adds shared API rate-limit storage (number 0010 is already assigned to runtime logs).
+
+API rate limits use atomic PostgreSQL counters keyed by hashes of the existing bearer-token or IP source keys. Authenticated traffic shares a wider IP ceiling as well as its per-token limit, so changing a caller-controlled identifier or bearer string does not reset every limit. All serverless instances share the same fixed-window counts. Expired source buckets are removed in bounded batches; if the database is unavailable, rate-limited endpoints fail closed rather than falling back to per-instance memory.
+
+The shared IP ceiling for bearer requests is 100 times the per-token budget, allowing multiple classroom devices behind the same school gateway. Device pairing and guest login use the stricter IP-only budget regardless of supplied bearer strings. Forwarded client IP headers must be overwritten by the deployment's trusted ingress proxy; a directly reachable backend must not accept caller-supplied forwarded IPs as trusted identities.
 
 Backups retain device credential hashes with their device records. Pairing codes and pending device commands are not backed up and are cleared on restore. Consequently, restored devices keep their identity while unconsumed pairing codes must be issued again.
 
@@ -27,3 +31,5 @@ Bootstrap without a device credential returns an empty snapshot with an initiali
 Deployment note: previously published public versioned snapshot URLs may remain in an existing CDN cache until purged or expired. Purge those entries when deploying this access change. Older clients that read snapshots anonymously need the updated frontend.
 
 Validation: projection and client cache isolation are covered by unit tests. Local PostgreSQL integration tests cover forged class parameters, anonymous reads, revoked devices, device credential checks, scoped announcement management, administrator recovery, and transactional backup restoration. Backup restoration checks include retaining the saved device credential hash and clearing unconsumed pairing codes. Recovery and backup fixtures reset their own test state so the disposable database can be reused with a new temporary administrator password.
+
+Rate-limit validation: the PostgreSQL integration suite verifies that concurrent requests share exactly one budget and that changing bearer strings cannot reset the shared source-IP ceiling. The local validation run passed 97/97 integration cases; each production environment must still point all API instances at the same PostgreSQL database for the shared limit to apply.

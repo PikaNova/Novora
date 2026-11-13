@@ -212,7 +212,7 @@ async function issueAndEnqueueCode(
   retryAfterMs?: number;
   outboxId?: DatabaseInt8;
 }> {
-  const emailLimit = consumeRateLimit(`email-${purpose}-code:${email.toLowerCase()}`, {
+  const emailLimit = await consumeRateLimit(`email-${purpose}-code:${email.toLowerCase()}`, {
     windowMs: EMAIL_COOLDOWN_MS,
     maxRequests: 1,
   });
@@ -224,7 +224,7 @@ async function issueAndEnqueueCode(
       error: '请等待60秒后再试',
       retryAfterMs: emailLimit.retryAfterMs,
     };
-  const ipLimit = consumeRateLimit(`email-code-ip:${ip}`, {
+  const ipLimit = await consumeRateLimit(`email-code-ip:${ip}`, {
     windowMs: IP_HOURLY_WINDOW_MS,
     maxRequests: IP_HOURLY_MAX,
   });

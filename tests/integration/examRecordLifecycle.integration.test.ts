@@ -92,7 +92,7 @@ async function actThroughEntry(
   headers: Record<string, string> = {},
 ) {
   await openWriteSlot();
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const { res, calls } = makeRes();
   await examsHandler(makeReq(token, { action, ...body }, headers) as unknown as VercelRequest, res);
   return calls;
@@ -110,7 +110,7 @@ async function openWriteSlot() {
  * 前端报「考试详情数据不完整」。
  */
 async function getThroughEntry(token: string, query: Record<string, string>) {
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const { res, calls } = makeRes();
   const req = {
     method: 'GET',
@@ -348,7 +348,7 @@ beforeEach(async () => {
   const login = await authenticateUser('admin', adminPassword);
   assert.ok(login, 'the integration runner must bootstrap the disposable super administrator');
   admin = { id: login.actor.id, token: login.token };
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
 });
 
 after(async () => {

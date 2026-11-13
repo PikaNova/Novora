@@ -18,6 +18,9 @@ test('schema migration: records versions and success logs for both components', 
   assert.equal(state.versions.auth, SCHEMA_COMPONENT_VERSIONS.auth);
   assert.equal(state.versions.exams, SCHEMA_COMPONENT_VERSIONS.exams);
 
+  const rateLimitTable = await database()`SELECT to_regclass('public.api_rate_limit_buckets') AS name`;
+  assert.equal(rateLimitTable[0]?.name, 'api_rate_limit_buckets');
+
   for (const component of ['auth', 'exams'] as const) {
     const log = state.migrations.find((item) => item.component === component && item.status === 'success');
     assert.ok(log, `expected a successful ${component} migration log`);

@@ -7,7 +7,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { requestId, sendDatabaseError, sendRateLimited } from './_apiError.js';
 import { applyCors } from './_cors.js';
-import { consumeRateLimit, getRateLimitKey, isWriteTierExemptAction, readRateLimitSetting } from './_rateLimiter.js';
+import { consumeRequestRateLimit, isWriteTierExemptAction, readRateLimitSetting } from './_rateLimiter.js';
 import {
   handleBootstrap,
   handleClassroomSnapshot,
@@ -134,8 +134,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!applyCors(req, res, { methods: ['GET', 'POST'], public: publicRequest })) return;
 
   try {
-    const rateLimitKey = getRateLimitKey(req);
-    const generalLimit = consumeRateLimit(rateLimitKey, {
+    const generalLimit = await consumeRequestRateLimit('exams:entry', req, {
       windowMs: GENERAL_RATE_LIMIT_WINDOW_MS,
       maxRequests: GENERAL_RATE_LIMIT_MAX_REQUESTS,
     });
@@ -145,7 +144,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (req.method === 'POST' && !isWriteTierExemptAction(action)) {
-      const writeLimit = consumeRateLimit(`${rateLimitKey}:write`, {
+      const writeLimit = await consumeRequestRateLimit('exams:write', req, {
         windowMs: WRITE_RATE_LIMIT_WINDOW_MS,
         maxRequests: WRITE_RATE_LIMIT_MAX_REQUESTS,
       });

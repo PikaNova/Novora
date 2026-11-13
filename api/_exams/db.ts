@@ -270,6 +270,13 @@ export function ensureTableOnce(): Promise<void> {
           next_allowed_at BIGINT NOT NULL DEFAULT 0,
           CHECK (id = 1)
         )`,
+          transaction`CREATE TABLE IF NOT EXISTS api_rate_limit_buckets (
+          bucket_hash TEXT PRIMARY KEY,
+          window_started_at BIGINT NOT NULL,
+          request_count BIGINT NOT NULL,
+          updated_at BIGINT NOT NULL
+        )`,
+          transaction`CREATE INDEX IF NOT EXISTS api_rate_limit_buckets_updated_idx ON api_rate_limit_buckets(updated_at)`,
           transaction`CREATE TABLE IF NOT EXISTS device_commands (
           id TEXT PRIMARY KEY,
           instance_id TEXT NOT NULL REFERENCES device_instances(instance_id) ON DELETE CASCADE,
@@ -374,16 +381,16 @@ export function ensureTableOnce(): Promise<void> {
         await sql.transaction((transaction) => [projectCurrentExamRecords(transaction)]);
         await recordSchemaMigration(sql, {
           component: 'exams',
-          version: 10,
+          version: 11,
           description:
-            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions, hashed device credentials, single-use pairing codes and guest token generations',
+            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions, hashed device credentials, single-use pairing codes, guest token generations, and shared API rate limits',
           startedAt: migrationStartedAt,
         });
       } catch (error) {
         await recordSchemaMigration(sql, {
           component: 'exams',
           description:
-            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions, hashed device credentials, single-use pairing codes and guest token generations',
+            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions, hashed device credentials, single-use pairing codes, guest token generations, and shared API rate limits',
           startedAt: migrationStartedAt,
           error,
         }).catch(() => undefined);

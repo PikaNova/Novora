@@ -113,7 +113,7 @@ async function deviceList(
 
 /** 经顶层 /api/exams 入口调用图片接口，顺带验证动作确实被路由表放行。 */
 async function uploadImageThroughEntry(token: string, body: Record<string, unknown>) {
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const { res, calls } = makeRes();
   await examsHandler(
     makeReq('POST', {
@@ -260,7 +260,7 @@ beforeEach(async () => {
   const login = await authenticateUser('admin', adminPassword);
   assert.ok(login, 'the integration runner must bootstrap the disposable super administrator');
   admin = { id: login.actor.id, token: login.token };
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
 });
 
 after(async () => {
