@@ -7,6 +7,7 @@ import { storageMode } from './_backup/storage.js';
 import { saveGitHubBackupConfig, testGitHubBackupConnection } from './_backup/github.js';
 import { saveEmailBackupConfig, testEmailBackupConnection } from './_backup/email.js';
 import { readWindowsPart } from './_backup/windows.js';
+import { backupKeyStatus, exportBackupKeys, importBackupKeyFile, initializeBackupKey } from './_backup/keyStore.js';
 import { BackupError, CHUNK_BYTES, validId } from './_backup/format.js';
 import {
   backupStatus,
@@ -75,11 +76,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ),
       });
     }
-    if (req.method === 'GET')
-      return res.status(200).json({ ok: true, ...(await backupStatus(Number(req.query.offset ?? 0))) });
+    if (req.method === 'GET') {
+      const status = await backupStatus(Number(req.query.offset ?? 0));
+      const backupKey = ['local', 'vercel'].includes(storageMode())
+        ? await backupKeyStatus()
+        : { ready: false, source: 'missing' as const };
+      return res.status(200).json({ ok: true, ...status, backupKey });
+    }
     if (storageMode() === 'windows')
       throw new BackupError('Windows 备份创建、自动任务和恢复请使用 Windows 控制中心', 409);
     const body = input(req);
+    if (
+      req.method === 'POST' &&
+      ['key-generate', 'key-export', 'key-import'].includes(String(body.action)) &&
+      !['local', 'vercel'].includes(storageMode())
+    )
+      throw new BackupError('当前部署平台不支持 Web 备份密钥管理', 409);
+    if (req.method === 'POST' && body.action === 'key-generate') {
+      const content = await initializeBackupKey();
+      await writeAudit(actor, 'backup.key.exported', 'backup', 'encryption-key');
+      return res.status(200).json({ ok: true, content, filename: 'novora-backup-recovery-key.json' });
+    }
+    if (req.method === 'POST' && body.action === 'key-export') {
+      const content = await exportBackupKeys();
+      await writeAudit(actor, 'backup.key.exported', 'backup', 'encryption-key');
+      return res.status(200).json({ ok: true, content, filename: 'novora-backup-recovery-keys.json' });
+    }
+    if (req.method === 'POST' && body.action === 'key-import') {
+      if (typeof body.content !== 'string') throw new BackupError('请选择恢复密钥文件');
+      await importBackupKeyFile(body.content);
+      await writeAudit(actor, 'backup.key.imported', 'backup', 'encryption-key');
+      return res.status(200).json({ ok: true });
+    }
     if (req.method === 'POST' && body.action === 'create') {
       if (storageMode() === 'vercel')
         return res.status(201).json({ ok: true, ...(await createTransientBackup(actor.id)) });

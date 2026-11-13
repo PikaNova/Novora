@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../services/auth/client';
 import { clearPendingExamSync } from '../../services/examOutbox';
 import { clearAuthSession } from '../../services/auth/session';
@@ -8,12 +8,14 @@ import { Switch } from './Switch';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Clock3,
   Cloud,
   Download,
   Github,
   HardDrive,
   Info,
+  KeyRound,
   LockKeyhole,
   Mail,
   Play,
@@ -51,6 +53,7 @@ type Status = {
   maxBytes: number;
   runs: BackupRun[];
   hasMore: boolean;
+  backupKey?: { ready: boolean; source: 'environment' | 'managed' | 'missing' | 'recovery' };
   github?: {
     owner: string;
     repository: string;
@@ -166,6 +169,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   const [emailRecipient, setEmailRecipient] = useState('');
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
+  const recoveryKeyInput = useRef<HTMLInputElement>(null);
   const refresh = async () => {
     const next = await request('/api/backups');
     setStatus(next);
@@ -228,6 +232,29 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'configure', enabled: automatic, retention }),
       });
+    });
+  const backupKeyAction = (action: 'key-generate' | 'key-export') =>
+    act(
+      async () => {
+        const result = await request('/api/backups', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action }),
+        });
+        saveDownload(result.filename, new Blob([result.content], { type: 'application/json' }));
+        if (action === 'key-generate') setNotice('备份密钥已就绪，请将恢复密钥文件保存在当前设备以外的安全位置。');
+      },
+      true,
+      '正在准备恢复密钥文件…',
+    );
+  const importBackupKey = (file: File) =>
+    act(async () => {
+      await request('/api/backups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'key-import', content: await file.text() }),
+      });
+      setNotice('恢复密钥已导入，可以校验并恢复对应的加密备份。');
     });
   const saveGitHubConfig = () =>
     act(async () => {
@@ -559,18 +586,155 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           </div>
         </div>
       )}
-      {webBackupEnabled && (
-        <div className="set-backup__target">
+      {(status?.mode === 'local' || status?.mode === 'vercel') && (
+        <div className="set-backup__target set-backup__actions">
+          <div className="set-backup__section-heading">
+            <div>
+              <h3>创建备份</h3>
+              <p>{status.mode === 'vercel' ? '生成后立即下载一份全量备份。' : '立即创建并保存一份全量备份。'}</p>
+            </div>
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <button
+              className="set-btn set-btn--primary"
+              disabled={busy || !status || status.busy}
+              onClick={() => void create()}
+            >
+              <Play size={15} />
+              {status.mode === 'vercel' ? '生成并下载备份' : '立即备份'}
+            </button>
+            <button className="set-btn" disabled={busy} onClick={() => void act(async () => {})}>
+              <RefreshCw size={15} />
+              刷新记录
+            </button>
+          </div>
+        </div>
+      )}
+      {status?.mode === 'local' && (
+        <div className="set-backup__target set-backup__schedule">
           <div className="set-backup__target-head">
             <div className="set-backup__target-title">
               <span className="set-backup__target-icon">
-                <Github size={17} />
+                <Clock3 size={17} />
               </span>
               <div>
-                <h3 className="set-card__title">GitHub 仓库</h3>
-                <p className="set-backup__target-kicker">加密后提交到私有仓库，可从提交历史恢复</p>
+                <h3 className="set-card__title">自动备份计划</h3>
+                <p className="set-backup__target-kicker">每天自动创建；需先确保 Linux worker 已运行</p>
               </div>
             </div>
+            <span className={`set-backup__status is-${status.schedulerReady ? 'good' : 'warn'}`}>
+              {status.schedulerReady ? '已就绪' : '需配置 worker'}
+            </span>
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-automatic">
+              每日自动备份
+            </label>
+            <Switch
+              id="backup-automatic"
+              ariaLabel="每日自动备份"
+              checked={automatic}
+              disabled={!status || busy || (!status.schedulerReady && !automatic)}
+              onChange={setAutomatic}
+            />
+            <span className="set-note">{status?.schedulerReady ? '每天自动执行' : '需配置持久存储和任务运行器'}</span>
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label">自动备份保留份数</label>
+            <InlineSelect
+              className="set-input set-backup__retention"
+              value={String(retention)}
+              disabled={busy}
+              ariaLabel="自动备份保留份数"
+              onChange={(value) => setRetention(Number(value))}
+              options={RETENTION_OPTIONS}
+            />
+            <button
+              className="set-btn"
+              disabled={busy || !status || (automatic && !status.schedulerReady)}
+              onClick={() => void saveConfig()}
+            >
+              保存
+            </button>
+          </div>
+        </div>
+      )}
+      {webBackupEnabled && (
+        <div className="set-backup__section-heading">
+          <div>
+            <h3>异地备份</h3>
+            <p>先准备加密密钥，再按需启用 GitHub 或邮件投递。</p>
+          </div>
+        </div>
+      )}
+      {(status?.mode === 'local' || status?.mode === 'vercel') && (
+        <details className="set-backup__target" open={!status.backupKey?.ready}>
+          <summary className="set-backup__target-head">
+            <span className="set-backup__target-title">
+              <span className="set-backup__target-icon">
+                <KeyRound size={17} />
+              </span>
+              <span>
+                <strong className="set-card__title">备份加密密钥</strong>
+                <small className="set-backup__target-kicker">用于 GitHub 和邮件备份，恢复前需校验并解密</small>
+              </span>
+            </span>
+            <span className={`set-backup__status is-${status.backupKey?.ready ? 'good' : 'warn'}`}>
+              {status.backupKey?.ready ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
+              {status.backupKey?.source === 'environment'
+                ? '由部署配置管理'
+                : status.backupKey?.ready
+                  ? '密钥已就绪'
+                  : '尚未初始化'}
+            </span>
+            <ChevronDown className="set-backup__disclosure-icon" size={16} aria-hidden="true" />
+          </summary>
+          <p className="set-note">
+            {status.backupKey?.source === 'environment'
+              ? '当前部署继续使用已有 BACKUP_ENCRYPTION_KEY，不会自动换钥。请保管好该密钥；下载恢复文件可把当前密钥带到新部署。'
+              : status.backupKey?.source === 'recovery'
+                ? '服务端无法读取已保存的密钥。请导入原先下载的恢复密钥文件，校验通过后即可继续使用。'
+                : '首次生成后会下载恢复密钥文件。请保存在服务器和数据库之外；更换部署或数据库丢失时，需要在新部署导入它才能恢复 GitHub 或邮件备份。丢失密钥且原部署不可用时，加密备份将无法解密。'}
+          </p>
+          <div className="set-row set-backup__settings-row">
+            {status.backupKey?.source === 'missing' ? (
+              <button className="set-btn" disabled={busy} onClick={() => void backupKeyAction('key-generate')}>
+                生成并下载恢复密钥
+              </button>
+            ) : status.backupKey?.source !== 'recovery' ? (
+              <button className="set-btn" disabled={busy} onClick={() => void backupKeyAction('key-export')}>
+                下载全部恢复密钥
+              </button>
+            ) : null}
+            <button className="set-btn" disabled={busy} onClick={() => recoveryKeyInput.current?.click()}>
+              导入恢复密钥
+            </button>
+            <input
+              ref={recoveryKeyInput}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void importBackupKey(file);
+              }}
+            />
+          </div>
+        </details>
+      )}
+      {webBackupEnabled && (
+        <details className="set-backup__target" open={!!status?.backupKey?.ready && !githubConfigured}>
+          <summary className="set-backup__target-head">
+            <span className="set-backup__target-title">
+              <span className="set-backup__target-icon">
+                <Github size={17} />
+              </span>
+              <span>
+                <strong className="set-card__title">GitHub 仓库</strong>
+                <small className="set-backup__target-kicker">加密后提交到私有仓库，可从提交历史恢复</small>
+              </span>
+            </span>
             <span className={`set-backup__status is-${githubState.tone}`}>
               {githubState.tone === 'good' ? (
                 <CheckCircle2 size={13} />
@@ -579,14 +743,15 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
               ) : null}
               {githubState.label}
             </span>
-          </div>
+            <ChevronDown className="set-backup__disclosure-icon" size={16} aria-hidden="true" />
+          </summary>
           <p className="set-note">
             备份文件包含学校数据与管理员密码哈希，请使用私有仓库；令牌只需要此仓库的 Contents 读写权限。
             {githubConfigured ? ' 已保存访问令牌，留空即可保留。' : ''}
           </p>
           {!status?.github?.encryptionReady && (
             <p className="set-note set-backup__warning">
-              启用前请配置独立的 32 字节随机密钥 BACKUP_ENCRYPTION_KEY；密钥不保存到数据库，丢失后无法解密 GitHub 备份。
+              启用前请先在上方生成或导入恢复密钥；没有对应密钥无法解密 GitHub 备份。
             </p>
           )}
           {!status?.schedulerReady && (
@@ -702,20 +867,23 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
               </button>
             </div>
           )}
-        </div>
+        </details>
       )}
       {(status?.mode === 'local' || status?.mode === 'vercel') && (
-        <div className="set-backup__target">
-          <div className="set-backup__target-head">
-            <div className="set-backup__target-title">
+        <details
+          className="set-backup__target"
+          open={!!status?.backupKey?.ready && githubConfigured && !emailConfigured}
+        >
+          <summary className="set-backup__target-head">
+            <span className="set-backup__target-title">
               <span className="set-backup__target-icon">
                 <Mail size={17} />
               </span>
-              <div>
-                <h3 className="set-card__title">邮件附件</h3>
-                <p className="set-backup__target-kicker">发送加密附件和校验文件，适合异地留存</p>
-              </div>
-            </div>
+              <span>
+                <strong className="set-card__title">邮件附件</strong>
+                <small className="set-backup__target-kicker">发送加密附件和校验文件，适合异地留存</small>
+              </span>
+            </span>
             <span className={`set-backup__status is-${emailState.tone}`}>
               {emailState.tone === 'good' ? (
                 <CheckCircle2 size={13} />
@@ -724,7 +892,8 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
               ) : null}
               {emailState.label}
             </span>
-          </div>
+            <ChevronDown className="set-backup__disclosure-icon" size={16} aria-hidden="true" />
+          </summary>
           <p className="set-note">
             启用后，手动和每日自动备份都会发送 AES-256-GCM 加密附件及 .sha256
             校验文件；恢复时需同时选择这两个文件。附件上限为 12 MiB，邮件服务使用系统 SMTP 配置。
@@ -733,7 +902,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           {(!status?.email?.encryptionReady || !status?.schedulerReady) && (
             <p className="set-note set-backup__warning">
               {!status?.email?.encryptionReady
-                ? '启用前需配置 BACKUP_ENCRYPTION_KEY；加密密钥不保存到数据库，丢失后无法解密邮件附件。'
+                ? '启用前请先在上方生成或导入恢复密钥；没有对应密钥无法解密邮件附件。'
                 : `当前仍可手动发送；${status?.mode === 'vercel' ? '配置 CRON_SECRET 后才会每日自动备份。' : '启动 backup worker 后才会每日自动备份。'}`}
             </p>
           )}
@@ -772,120 +941,96 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
               发送测试邮件
             </button>
           </div>
-        </div>
+        </details>
       )}
       {busy && (
         <p className="set-note" role="status" aria-live="polite">
           {busyMessage}
         </p>
       )}
-      {status?.mode === 'local' && (
-        <>
-          <div className="set-row set-backup__settings-row">
-            <label className="set-label" htmlFor="backup-automatic">
-              每日自动备份
-            </label>
-            <Switch
-              id="backup-automatic"
-              ariaLabel="每日自动备份"
-              checked={automatic}
-              disabled={!status || busy || (!status.schedulerReady && !automatic)}
-              onChange={setAutomatic}
-            />
-            <span className="set-note">{status?.schedulerReady ? '每天自动执行' : '需配置持久存储和任务运行器'}</span>
+      {!!status?.runs.length && (
+        <div className="set-backup__history">
+          <div className="set-backup__section-heading">
+            <div>
+              <h3>备份记录</h3>
+              <p>
+                {status.mode === 'vercel'
+                  ? 'Vercel 仅保留生成记录与文件签名，不保留可再次下载的备份文件。'
+                  : '查看本机保存的备份、投递状态和校验信息。'}
+              </p>
+            </div>
+            <span className="set-backup__count">{status.runs.length} 份</span>
           </div>
-          <div className="set-row set-backup__settings-row">
-            <label className="set-label">自动备份保留份数</label>
-            <InlineSelect
-              className="set-input set-backup__retention"
-              value={String(retention)}
-              disabled={busy}
-              ariaLabel="自动备份保留份数"
-              onChange={(value) => setRetention(Number(value))}
-              options={RETENTION_OPTIONS}
-            />
-            <button
-              className="set-btn"
-              disabled={busy || !status || (automatic && !status.schedulerReady)}
-              onClick={() => void saveConfig()}
-            >
-              保存
-            </button>
-          </div>
-        </>
-      )}
-      {(status?.mode === 'local' || status?.mode === 'vercel') && (
-        <div className="set-row">
-          <button className="set-btn" disabled={busy || !status || status.busy} onClick={() => void create()}>
-            <Play size={15} />
-            {status.mode === 'vercel' ? '生成并下载备份' : '立即备份'}
-          </button>
-          <button className="set-btn" disabled={busy} onClick={() => void act(async () => {})}>
-            <RefreshCw size={15} />
-            刷新
-          </button>
-        </div>
-      )}
-      {status?.runs.map((run) => (
-        <div className="set-row" key={run.id}>
-          <div className="set-backup__run-info">
-            <strong>
-              {run.kind === 'windows'
-                ? 'Windows 数据库备份'
-                : run.kind === 'protection'
-                  ? '恢复前保护备份'
-                  : run.kind === 'automatic'
-                    ? '自动备份'
-                    : '手动备份'}
-            </strong>
-            <div className="set-note">
-              {run.filename && <span>{run.filename} · </span>}
-              {formatDate(Number(run.created_at))} · {formatSize(Number(run.size_bytes))} ·{' '}
-              {run.status === 'success' ? '完成' : run.status === 'running' ? '执行中' : '失败'} {run.error}
-              {run.github_status && (
-                <span className={`set-backup__delivery is-${run.github_status}`}>
-                  {' '}
-                  · GitHub{' '}
-                  {run.github_status === 'success' ? '已投递' : run.github_status === 'pending' ? '投递中' : '投递失败'}
-                  {run.github_commit_sha ? ` · ${run.github_commit_sha.slice(0, 8)}` : ''}
-                  {run.github_error ? ` · ${run.github_error}` : ''}
-                </span>
+          {status.runs.map((run) => (
+            <div className="set-backup__run" key={run.id}>
+              <div className="set-backup__run-info">
+                <strong>
+                  {run.kind === 'windows'
+                    ? 'Windows 数据库备份'
+                    : run.kind === 'protection'
+                      ? '恢复前保护备份'
+                      : run.kind === 'automatic'
+                        ? '自动备份'
+                        : '手动备份'}
+                </strong>
+                <div className="set-note">
+                  {run.filename && <span>{run.filename} · </span>}
+                  {formatDate(Number(run.created_at))} · {formatSize(Number(run.size_bytes))} ·{' '}
+                  {run.status === 'success' ? '完成' : run.status === 'running' ? '执行中' : '失败'} {run.error}
+                  {run.github_status && (
+                    <span className={`set-backup__delivery is-${run.github_status}`}>
+                      {' '}
+                      · GitHub{' '}
+                      {run.github_status === 'success'
+                        ? '已投递'
+                        : run.github_status === 'pending'
+                          ? '投递中'
+                          : '投递失败'}
+                      {run.github_commit_sha ? ` · ${run.github_commit_sha.slice(0, 8)}` : ''}
+                      {run.github_error ? ` · ${run.github_error}` : ''}
+                    </span>
+                  )}
+                  {run.email_status && (
+                    <span className={`set-backup__delivery is-${run.email_status}`}>
+                      {' '}
+                      · 邮件{' '}
+                      {run.email_status === 'success'
+                        ? '已发送'
+                        : run.email_status === 'pending'
+                          ? '发送中'
+                          : '发送失败'}
+                      {run.email_error ? ` · ${run.email_error}` : ''}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {run.status === 'success' && status.mode !== 'vercel' && (
+                <button
+                  className="set-btn"
+                  title="下载备份"
+                  aria-label="下载备份"
+                  disabled={busy}
+                  onClick={() => void download(run)}
+                >
+                  <Download size={16} />
+                  下载
+                </button>
               )}
-              {run.email_status && (
-                <span className={`set-backup__delivery is-${run.email_status}`}>
-                  {' '}
-                  · 邮件{' '}
-                  {run.email_status === 'success' ? '已发送' : run.email_status === 'pending' ? '发送中' : '发送失败'}
-                  {run.email_error ? ` · ${run.email_error}` : ''}
-                </span>
+              {status.mode !== 'windows' && (
+                <button
+                  className="set-btn"
+                  title={status.mode === 'vercel' ? '删除备份记录' : '删除备份'}
+                  aria-label={status.mode === 'vercel' ? '删除备份记录' : '删除备份'}
+                  disabled={busy}
+                  onClick={() => remove(run)}
+                >
+                  <Trash2 size={16} />
+                </button>
               )}
             </div>
-          </div>
-          {run.status === 'success' && status.mode !== 'vercel' && (
-            <button
-              className="set-btn"
-              title="下载备份"
-              aria-label="下载备份"
-              disabled={busy}
-              onClick={() => void download(run)}
-            >
-              <Download size={16} />
-              下载
-            </button>
-          )}
-          {status.mode !== 'windows' && (
-            <button
-              className="set-btn"
-              title={status.mode === 'vercel' ? '删除备份记录' : '删除备份'}
-              aria-label={status.mode === 'vercel' ? '删除备份记录' : '删除备份'}
-              disabled={busy}
-              onClick={() => remove(run)}
-            >
-              <Trash2 size={16} />
-            </button>
-          )}
+          ))}
         </div>
-      ))}
+      )}
       {status?.hasMore && (
         <button
           className="set-btn"
@@ -909,88 +1054,96 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           </button>
         </>
       )}
-      <div className="set-row">
-        <input
-          id="backup-file-input"
-          type="file"
-          accept=".novora-backup,.enc,.sha256,application/json"
-          multiple
-          hidden
-          disabled={busy}
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.currentTarget.value = '';
-            if (files.length) void uploadFile(files[0], files);
-          }}
-        />
-        <button
-          className="set-btn"
-          disabled={busy || !status || status.mode === 'windows' || status.mode === 'unconfigured'}
-          onClick={chooseFile}
-        >
-          <Upload size={15} />
-          1. 选择备份文件
-        </button>
-        <span className="set-note">
-          普通备份选择 .novora-backup；邮件备份同时选择 .novora-backup.enc 和对应的
-          .sha256。上传后先校验再展示内容（单文件最大 {formatSize(status?.maxBytes ?? 20 * 1024 * 1024)}）。
-        </span>
-      </div>
-      {preview && (
-        <div className="set-backup__preview">
-          <h3 className="set-card__title">2. 检查备份内容</h3>
-          <p className="set-note">文件：{preview.filename}</p>
-          <p className="set-note">
-            创建于 {formatDate(preview.createdAt)} · {formatSize(preview.bytes)} · SHA-256{' '}
-            {preview.checksum.slice(0, 16)}…
-          </p>
-          <p className="set-note">这份备份包含以下内容</p>
-          <ul className="set-backup__contents">
-            {preview.tables.map((item) => (
-              <li key={item.table}>
-                {CONTENT_LABELS[item.table] ?? '其他应用数据'} <span>{item.rows} 项</span>
-              </li>
-            ))}
-          </ul>
-          <p className="set-note">备份中的管理员：{preview.administrators.join('、')}</p>
-          <p className="set-note set-backup__warning">
-            3. 确认后将覆盖当前学校数据和账号；恢复前会先生成一份可下载的保护备份。
-          </p>
-          <div className="set-backup__restore-form">
-            <label className="set-backup__field">
-              <span>当前超级管理员密码</span>
-              <input
-                aria-label="当前超级管理员密码"
-                className="set-input"
-                type="password"
-                autoComplete="current-password"
-                placeholder="输入当前密码"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
-            <label className="set-backup__field">
-              <span>确认恢复</span>
-              <input
-                aria-label="输入 RESTORE 确认恢复"
-                className="set-input"
-                placeholder="输入 RESTORE"
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="set-row set-backup__restore-actions">
-            <button className="set-btn" disabled={busy || !password || confirm !== 'RESTORE'} onClick={restore}>
-              <RotateCcw size={15} />
-              确认恢复
-            </button>
-            <button className="set-btn" disabled={busy} onClick={() => setPreview(null)}>
-              取消
-            </button>
+      <div className="set-backup__target set-backup__restore">
+        <div className="set-backup__section-heading">
+          <div>
+            <h3>从备份恢复</h3>
+            <p>先校验文件并预览内容，确认后才会替换当前数据。</p>
           </div>
         </div>
-      )}
+        <div className="set-row set-backup__file-row">
+          <input
+            id="backup-file-input"
+            type="file"
+            accept=".novora-backup,.enc,.sha256,application/json"
+            multiple
+            hidden
+            disabled={busy}
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.currentTarget.value = '';
+              if (files.length) void uploadFile(files[0], files);
+            }}
+          />
+          <button
+            className="set-btn"
+            disabled={busy || !status || status.mode === 'windows' || status.mode === 'unconfigured'}
+            onClick={chooseFile}
+          >
+            <Upload size={15} />
+            选择备份文件
+          </button>
+          <span className="set-note">
+            普通备份选择 .novora-backup；邮件备份同时选择 .novora-backup.enc 和对应的
+            .sha256。上传后先校验再展示内容（单文件最大 {formatSize(status?.maxBytes ?? 20 * 1024 * 1024)}）。
+          </span>
+        </div>
+        {preview && (
+          <div className="set-backup__preview">
+            <h3 className="set-card__title">2. 检查备份内容</h3>
+            <p className="set-note">文件：{preview.filename}</p>
+            <p className="set-note">
+              创建于 {formatDate(preview.createdAt)} · {formatSize(preview.bytes)} · SHA-256{' '}
+              {preview.checksum.slice(0, 16)}…
+            </p>
+            <p className="set-note">这份备份包含以下内容</p>
+            <ul className="set-backup__contents">
+              {preview.tables.map((item) => (
+                <li key={item.table}>
+                  {CONTENT_LABELS[item.table] ?? '其他应用数据'} <span>{item.rows} 项</span>
+                </li>
+              ))}
+            </ul>
+            <p className="set-note">备份中的管理员：{preview.administrators.join('、')}</p>
+            <p className="set-note set-backup__warning">
+              3. 确认后将覆盖当前学校数据和账号；恢复前会先生成一份可下载的保护备份。
+            </p>
+            <div className="set-backup__restore-form">
+              <label className="set-backup__field">
+                <span>当前超级管理员密码</span>
+                <input
+                  aria-label="当前超级管理员密码"
+                  className="set-input"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="输入当前密码"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+              <label className="set-backup__field">
+                <span>确认恢复</span>
+                <input
+                  aria-label="输入 RESTORE 确认恢复"
+                  className="set-input"
+                  placeholder="输入 RESTORE"
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="set-row set-backup__restore-actions">
+              <button className="set-btn" disabled={busy || !password || confirm !== 'RESTORE'} onClick={restore}>
+                <RotateCcw size={15} />
+                确认恢复
+              </button>
+              <button className="set-btn" disabled={busy} onClick={() => setPreview(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
       {error && (
         <p className="set-note set-note--warn" role="alert">
           {error}

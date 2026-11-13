@@ -14,8 +14,8 @@ export type PublicEmailBackupConfig = EmailBackupConfig & { configured: boolean;
 
 export type EmailMessageSender = (smtp: SmtpConfig, message: EmailMessage, timeoutMs?: number) => Promise<void>;
 
-export function buildEncryptedEmailBackup(id: string, createdAt: number, text: string) {
-  const bytes = Buffer.from(encryptBackup(text), 'utf8');
+export async function buildEncryptedEmailBackup(id: string, createdAt: number, text: string) {
+  const bytes = Buffer.from(await encryptBackup(text), 'utf8');
   if (bytes.length > EMAIL_BACKUP_MAX_BYTES)
     throw new BackupError(`邮件备份超过 ${EMAIL_BACKUP_MAX_BYTES / 1024 / 1024} MiB 附件安全上限`, 413);
   const fileSha256 = createHash('sha256').update(bytes).digest('hex');
@@ -66,15 +66,15 @@ function validRecipient(value: unknown) {
 export async function getEmailBackupConfig(): Promise<PublicEmailBackupConfig> {
   const config = await readConfig();
   return config
-    ? { ...config, configured: Boolean(config.recipient), encryptionReady: isBackupEncryptionReady() }
-    : { recipient: '', enabled: false, configured: false, encryptionReady: isBackupEncryptionReady() };
+    ? { ...config, configured: Boolean(config.recipient), encryptionReady: await isBackupEncryptionReady() }
+    : { recipient: '', enabled: false, configured: false, encryptionReady: await isBackupEncryptionReady() };
 }
 
 export async function saveEmailBackupConfig(input: { recipient: unknown; enabled: unknown }) {
   if (typeof input.enabled !== 'boolean') throw new BackupError('邮件备份开关无效');
   const recipient = validRecipient(input.recipient);
   if (input.enabled) {
-    backupEncryptionKey();
+    await backupEncryptionKey();
     if (!(await loadSmtpConfig())) throw new BackupError('启用邮件备份前请先配置 SMTP 邮件服务', 409);
     if (!['local', 'vercel'].includes(storageMode())) throw new BackupError('当前部署平台不支持邮件自动备份', 409);
   }
@@ -109,13 +109,13 @@ export async function publishEmailBackup(
   if (!target?.enabled || !target.recipient) throw new BackupError('邮件备份目标未启用', 409);
   const smtp = smtpConfig === undefined ? await loadSmtpConfig() : smtpConfig;
   if (!smtp) throw new BackupError('邮件服务未配置，无法发送备份', 409);
-  const backup = buildEncryptedEmailBackup(id, createdAt, text);
+  const backup = await buildEncryptedEmailBackup(id, createdAt, text);
   await send(
     smtp,
     {
       to: target.recipient,
       subject: `Novora 数据备份 ${new Date(createdAt).toISOString()}`,
-      text: '备份文件为加密附件；恢复前请使用同一 BACKUP_ENCRYPTION_KEY，并先校验 .sha256 文件。',
+      text: '备份文件为加密附件；恢复前请导入创建备份时下载的恢复密钥文件，并先校验 .sha256 文件。',
       attachments: backup.attachments,
     },
     30_000,

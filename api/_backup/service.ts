@@ -576,7 +576,7 @@ export async function previewEncryptedBackup(
 ) {
   const encrypted = await uploadText(ownerId, input.uploadId);
   const sourceFileSha256 = verifyEncryptedBackupChecksum(encrypted, input.checksumFile, input.filename);
-  const text = decryptBackup(encrypted);
+  const text = await decryptBackup(encrypted);
   const result = await previewText(text);
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > maxBackupBytes()) throw new BackupError('备份超过当前部署的文件上限', 413);

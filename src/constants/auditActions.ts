@@ -67,6 +67,8 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   // 运维
   'database.reset': '重置数据库数据',
   'backup.restore': '恢复备份数据',
+  'backup.key.exported': '导出备份恢复密钥',
+  'backup.key.imported': '导入备份恢复密钥',
   'deployment.trigger': '触发重新部署',
   'diagnostics.runtime.approve': '审批设备日志凭证',
   'diagnostics.runtime.collect': '收集设备运行日志',

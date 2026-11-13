@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,8 @@ import test from 'node:test';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateUser, authSql, getActor } from '../../api/_auth.js';
 import { pack, unpack } from '../../api/_backup/format.js';
+import { backupEncryptionKey, encryptBackup, decryptBackup } from '../../api/_backup/crypto.js';
+import { backupKeyStatus } from '../../api/_backup/keyStore.js';
 import {
   applyRestore,
   backupStatus,
@@ -61,6 +63,7 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
   const folder = await mkdtemp(join(tmpdir(), 'novora-backup-integration-'));
   delete process.env.VERCEL;
   delete process.env.NOVORA_BACKUP_MODE;
+  delete process.env.BACKUP_ENCRYPTION_KEY;
   process.env.BACKUP_STORAGE_DIR = folder;
   process.env.BACKUP_WORKER_ENABLED = '1';
   const sql = authSql();
@@ -70,6 +73,51 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
     await sql`TRUNCATE app_backup_runs,app_backup_uploads,app_audit_logs,app_user_scopes,app_users,app_auth,exam_announcement_images,exam_records RESTART IDENTITY CASCADE`;
     const login = await authenticateUser('admin', process.env.ADMIN_PASSWORD ?? '');
     assert.ok(login, 'disposable database must bootstrap the test administrator');
+    await backupKeyStatus();
+    await sql`DELETE FROM app_backup_keys`;
+    await sql`UPDATE app_backup_key_settings SET active_key_id='' WHERE id=1`;
+    const emptyStatus = await call(login.token);
+    assert.equal((emptyStatus.body.backupKey as { source: string }).source, 'missing');
+    const generatedResponse = await call(login.token, 'POST', { action: 'key-generate' });
+    assert.equal(generatedResponse.status, 200);
+    const firstKeyFile = String(generatedResponse.body.content);
+    const firstKey = JSON.parse(firstKeyFile) as { format: string; id: string; key: string };
+    assert.equal(firstKey.format, 'novora-backup-key-v1');
+    assert.match(firstKey.key, /^[a-f0-9]{64}$/);
+    assert.equal(firstKey.id, createHash('sha256').update(Buffer.from(firstKey.key, 'hex')).digest('hex').slice(0, 24));
+    const repeated = await call(login.token, 'POST', { action: 'key-generate' });
+    assert.equal((JSON.parse(String(repeated.body.content)) as { key: string }).key, firstKey.key);
+    const encrypted = await encryptBackup('key lifecycle test');
+    assert.equal(JSON.parse(encrypted).keyId, firstKey.id);
+    assert.equal(await decryptBackup(encrypted), 'key lifecycle test');
+    await sql`DELETE FROM app_backup_keys`;
+    await sql`UPDATE app_backup_key_settings SET active_key_id='' WHERE id=1`;
+    const migrated = await call(login.token, 'POST', { action: 'key-import', content: firstKeyFile });
+    assert.equal(migrated.status, 200);
+    assert.deepEqual(await backupKeyStatus(), { ready: true, source: 'managed' });
+    assert.equal(await decryptBackup(encrypted), 'key lifecycle test');
+    const extraKey = randomBytes(32);
+    const extraKeyId = createHash('sha256').update(extraKey).digest('hex').slice(0, 24);
+    const imported = await call(login.token, 'POST', {
+      action: 'key-import',
+      content: JSON.stringify({ format: 'novora-backup-key-v1', id: extraKeyId, key: extraKey.toString('hex') }),
+    });
+    assert.equal(imported.status, 200);
+    assert.equal((await backupEncryptionKey(extraKeyId)).key.toString('hex'), extraKey.toString('hex'));
+    const keyringContent = String((await call(login.token, 'POST', { action: 'key-export' })).body.content);
+    const keyring = JSON.parse(keyringContent) as { format: string; keys: Array<{ id: string; key: string }> };
+    assert.equal(keyring.format, 'novora-backup-keyring-v1');
+    assert.deepEqual(keyring.keys.map((entry) => entry.id).sort(), [firstKey.id, extraKeyId].sort());
+    await sql`DELETE FROM app_backup_keys`;
+    await sql`UPDATE app_backup_key_settings SET active_key_id='' WHERE id=1`;
+    const importedKeyring = await call(login.token, 'POST', { action: 'key-import', content: keyringContent });
+    assert.equal(importedKeyring.status, 200);
+    assert.equal((await backupEncryptionKey(firstKey.id)).key.toString('hex'), firstKey.key);
+    assert.equal((await backupEncryptionKey(extraKeyId)).key.toString('hex'), extraKey.toString('hex'));
+    assert.equal(await decryptBackup(encrypted), 'key lifecycle test');
+    process.env.BACKUP_ENCRYPTION_KEY = 'a'.repeat(64);
+    assert.equal((await backupEncryptionKey()).key.toString('hex'), 'a'.repeat(64));
+    delete process.env.BACKUP_ENCRYPTION_KEY;
     await sql`UPDATE exam_data SET title='备份学校',revisions='{"school":1}'::jsonb WHERE id=1`;
     const image = Buffer.from([0, 255, 128, 10, 13, 0, 42]);
     await sql`INSERT INTO exam_announcement_images(filename,mime_type,data,size_bytes,created_at) VALUES('中文.png','image/png',${image},${image.length},${Date.now()})`;
@@ -238,7 +286,13 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
       () => undefined,
     );
     await rm(folder, { recursive: true, force: true });
-    for (const key of ['BACKUP_STORAGE_DIR', 'BACKUP_WORKER_ENABLED', 'VERCEL', 'NOVORA_BACKUP_MODE']) {
+    for (const key of [
+      'BACKUP_STORAGE_DIR',
+      'BACKUP_WORKER_ENABLED',
+      'VERCEL',
+      'NOVORA_BACKUP_MODE',
+      'BACKUP_ENCRYPTION_KEY',
+    ]) {
       if (originalEnv[key] === undefined) delete process.env[key];
       else process.env[key] = originalEnv[key];
     }

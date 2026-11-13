@@ -103,7 +103,7 @@ async function readConfig(
   let token = '';
   if (rows[0].token_enc) {
     try {
-      token = decryptBackupSecret(String(rows[0].token_enc));
+      token = await decryptBackupSecret(String(rows[0].token_enc));
     } catch {
       if (!options.tolerateUndecryptableToken) throw new BackupError('GitHub 凭据无法解密，请重新保存访问令牌', 409);
     }
@@ -130,7 +130,7 @@ export async function getGitHubBackupConfig(): Promise<PublicGitHubBackupConfig>
         directory: config.directory,
         enabled: config.enabled,
         configured: config.tokenConfigured,
-        encryptionReady: isGitHubBackupEncryptionReady(),
+        encryptionReady: await isGitHubBackupEncryptionReady(),
       }
     : {
         owner: '',
@@ -139,7 +139,7 @@ export async function getGitHubBackupConfig(): Promise<PublicGitHubBackupConfig>
         directory: 'novora-backups',
         enabled: false,
         configured: false,
-        encryptionReady: isGitHubBackupEncryptionReady(),
+        encryptionReady: await isGitHubBackupEncryptionReady(),
       };
 }
 
@@ -156,10 +156,10 @@ export async function saveGitHubBackupConfig(input: SaveGitHubBackupInput): Prom
   if (fields.enabled && !token) throw new BackupError('启用 GitHub 备份前请先保存访问令牌');
   if (fields.enabled) {
     if (!['local', 'vercel'].includes(storageMode())) throw new BackupError('当前部署平台不支持 GitHub 自动投递', 409);
-    backupEncryptionKey();
+    await backupEncryptionKey();
     await testGitHubBackupConnection({ ...fields, token });
   }
-  const encrypted = suppliedToken ? encryptBackupSecret(suppliedToken) : (old?.tokenEnc ?? '');
+  const encrypted = suppliedToken ? await encryptBackupSecret(suppliedToken) : (old?.tokenEnc ?? '');
   await authSql()`INSERT INTO app_backup_github(id,owner,repository,branch,directory,token_enc,enabled,updated_at)
     VALUES(1,${fields.owner},${fields.repository},${fields.branch},${fields.directory},${encrypted},${fields.enabled},${Date.now()})
     ON CONFLICT(id) DO UPDATE SET owner=EXCLUDED.owner,repository=EXCLUDED.repository,branch=EXCLUDED.branch,
@@ -293,7 +293,7 @@ export async function publishGitHubBackup(
   const repository = (await repositoryResponse.json()) as { private?: boolean; archived?: boolean };
   if (repository.private !== true) throw new BackupError('GitHub 仓库必须保持为 Private，避免学校数据公开', 409);
   if (repository.archived) throw new BackupError('GitHub 仓库已归档，不能写入备份', 409);
-  const bytes = Buffer.from(encryptBackup(text), 'utf8');
+  const bytes = Buffer.from(await encryptBackup(text), 'utf8');
   const fileSha256 = createHash('sha256').update(bytes).digest('hex');
   if (bytes.length > 50 * 1024 * 1024)
     throw new BackupError('备份文件超过 GitHub 单文件安全上限（50 MiB），本地备份仍已保留', 413);
@@ -435,7 +435,7 @@ export async function readGitHubBackup(
   if (!expected || expected[2] !== segments.at(-1)) throw new BackupError('GitHub SHA-256 校验文件格式无效');
   const remoteFileSha256 = createHash('sha256').update(text, 'utf8').digest('hex');
   if (remoteFileSha256 !== expected[1]) throw new BackupError('GitHub 备份 SHA-256 校验失败');
-  const clearText = decryptBackup(text);
+  const clearText = await decryptBackup(text);
   const fileSha256 = createHash('sha256').update(clearText, 'utf8').digest('hex');
   return { text: clearText, fileSha256 };
 }

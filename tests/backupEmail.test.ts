@@ -15,12 +15,12 @@ test('email backup encrypts its attachment and verifies the matching sidecar bef
   const source = JSON.stringify({ format: 'novora-backup', school: 'confidential test fixture' });
   const id = '4a1d8ad3-f51a-42ca-9a07-107ba187de20';
   const createdAt = Date.UTC(2026, 10, 8);
-  const backup = buildEncryptedEmailBackup(id, createdAt, source);
+  const backup = await buildEncryptedEmailBackup(id, createdAt, source);
   const encrypted = backup.attachments[0].content as Uint8Array;
   const encryptedText = Buffer.from(encrypted).toString('utf8');
   assert.equal(JSON.parse(encryptedText).format, 'novora-backup-encrypted-v1');
   assert.ok(!encryptedText.includes('confidential test fixture'));
-  assert.equal(decryptBackup(encryptedText), source);
+  assert.equal(await decryptBackup(encryptedText), source);
   assert.equal(backup.fileSha256, createHash('sha256').update(encrypted).digest('hex'));
   assert.equal(
     verifyEncryptedBackupChecksum(encryptedText, String(backup.attachments[1].content), backup.filename),
@@ -82,15 +82,15 @@ test('email delivery sends encrypted backup and checksum attachments only', asyn
   assert.ok(!String(sent?.text).includes('not in the email body'));
 });
 
-test('email backup rejects files above the attachment limit', (t) => {
+test('email backup rejects files above the attachment limit', async (t) => {
   const previousKey = process.env.BACKUP_ENCRYPTION_KEY;
   process.env.BACKUP_ENCRYPTION_KEY = 'd'.repeat(64);
   t.after(() => {
     if (previousKey === undefined) delete process.env.BACKUP_ENCRYPTION_KEY;
     else process.env.BACKUP_ENCRYPTION_KEY = previousKey;
   });
-  assert.throws(
-    () => buildEncryptedEmailBackup('backup-id', Date.now(), 'x'.repeat(EMAIL_BACKUP_MAX_BYTES)),
+  await assert.rejects(
+    buildEncryptedEmailBackup('backup-id', Date.now(), 'x'.repeat(EMAIL_BACKUP_MAX_BYTES)),
     /附件安全上限/,
   );
 });

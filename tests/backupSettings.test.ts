@@ -44,11 +44,16 @@ test('backup settings displays records across modes and only allows downloads wh
   let mode = 'local';
   let schedulerReady = true;
   let previewMode = false;
+  let backupKey: { ready: boolean; source: 'environment' | 'managed' | 'missing' | 'recovery' } = {
+    ready: false,
+    source: 'missing',
+  };
   const restoreRequests: Record<string, unknown>[] = [];
   const downloadedIds: string[] = [];
   const completedDownloads: Record<string, unknown>[] = [];
   const configs: Record<string, unknown>[] = [];
   const encryptedPreviews: Record<string, unknown>[] = [];
+  const keyActions: Record<string, unknown>[] = [];
   const kinds = ['manual', 'automatic', 'protection'];
   t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
     const parsed = new URL(url, 'http://localhost');
@@ -71,6 +76,14 @@ test('backup settings displays records across modes and only allows downloads wh
     }
     if (init?.method === 'POST') {
       const payload = JSON.parse(String(init.body));
+      if (['key-generate', 'key-export', 'key-import'].includes(payload.action)) {
+        keyActions.push(payload);
+        return Response.json({
+          ok: true,
+          content: JSON.stringify({ format: 'novora-backup-key-v1', id: 'test-key', key: 'a'.repeat(64) }),
+          filename: 'novora-backup-recovery-key.json',
+        });
+      }
       if (mode === 'vercel' && payload.action === 'create')
         return Response.json({
           ok: true,
@@ -136,6 +149,7 @@ test('backup settings displays records across modes and only allows downloads wh
         configured: true,
         encryptionReady: true,
       },
+      backupKey,
       hasMore: false,
       runs: [
         ...kinds.map((kind) => ({
@@ -228,6 +242,48 @@ test('backup settings displays records across modes and only allows downloads wh
           id: '3f456d23-dc88-4954-ad88-9b5fc77f3c70',
           fileSha256,
         });
+      } finally {
+        act(() => renderer.unmount());
+      }
+    });
+    await t.test('backup key setup downloads a recovery key file from settings', async () => {
+      mode = 'local';
+      backupKey = { ready: false, source: 'missing' };
+      const count = downloads.length;
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+      });
+      try {
+        const generate = renderer.root
+          .findAllByType('button')
+          .find((button) => button.children.includes('生成并下载恢复密钥'))!;
+        await act(async () => {
+          await generate.props.onClick();
+        });
+        assert.deepEqual(keyActions.at(-1), { action: 'key-generate' });
+        assert.equal(downloads.length, count + 1);
+        assert.equal(downloads.at(-1)?.filename, 'novora-backup-recovery-key.json');
+        assert.match(await downloads.at(-1)!.blob.text(), /novora-backup-key-v1/);
+        assert.ok(
+          renderer.root.findAllByType('p').some((node) => node.children.join('').includes('保存在当前设备以外')),
+        );
+      } finally {
+        act(() => renderer.unmount());
+      }
+    });
+    await t.test('backup setup keeps only the next required section expanded', async () => {
+      mode = 'local';
+      backupKey = { ready: false, source: 'missing' };
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+      });
+      try {
+        assert.deepEqual(
+          renderer.root.findAllByType('details').map((section) => section.props.open),
+          [true, false, false],
+        );
       } finally {
         act(() => renderer.unmount());
       }
