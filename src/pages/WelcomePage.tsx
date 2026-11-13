@@ -6,7 +6,6 @@ import { subscribeClock, nowMs, parseZonedTime, formatDateTimeInZone } from '../
 import { canInstallPwa, isStandalonePwa, promptInstallPwa } from '../services/pwa';
 import Watermark from '../components/Watermark';
 import BrandMark from '../components/BrandMark';
-import ClassMultiPicker from '../components/ClassMultiPicker';
 import Skeleton from '../components/Skeleton';
 import DevicePairingForm from '../components/DevicePairingForm';
 import type { ExamItem } from '../types';

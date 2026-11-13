@@ -1,5 +1,12 @@
 # 进度日志
 
+## 会话：2026-11-13 Future 主线认证与设备权限合并
+
+- 已在 Future 仓库创建源分支副本 `future/auth-scope-source-copy`，提交 `84c52c69`；future 集成分支 `future/auth-scope-hardening` 基于 `origin/main`（`3ba314b7`）包含设备认证、权限收紧和绑定班级只读快照改动，提交 `cd5263a6`。
+- 保留 Future main 的备份调度、恢复密钥、备份 UI 与更新页面改动；欢迎页合并后的改动仅移除一个未使用导入。
+- 验证：`npm run verify:full` 通过，单测 1008/1008、Vite build 和 API typecheck 通过；`npx tsc -p tsconfig.json --noEmit`、`npm run serve:build` 通过；`npm run test:integration` 使用新建隔离 PostgreSQL 数据库，95/95 通过。
+- 本机旧数据库未触碰；临时集成数据库验证完成后清理。Future main 的合并提交与推送结果以本记录后续更新为准。
+
 ## 会话：2026-09-06 双端进度理、对话归档与远端同步
 
 - 已核对学校端 `nas-upload-worktree/upload/main`：提交 `1fea6b8`（手动诊断日志上传），远端 `Novora-future/future/upload/main` 已存在，工作树干净。

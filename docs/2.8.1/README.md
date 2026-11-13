@@ -46,6 +46,7 @@
 ### 考试、同步和设备代码
 
 - `api/_exams/`：考试 API 的内部模块；路由、数据库、payload、权限、考试记录、公告、设备和时间控制均在此处。
+- [DEVICE-AUTH-AND-SCOPES.md](../DEVICE-AUTH-AND-SCOPES.md)：设备凭据、管理员绑定/可选配对码、班级范围快照读取与认证验证说明。
 - `api/exams.ts`、`api/announcements.ts`：对外 API 入口。
 - `src/services/examService.ts`、`src/services/examOutbox.ts`、`src/services/examRecords.ts`：考试读写、离线队列和考试记录。
 - `src/sync/transport.ts`、`src/hooks/useExamSync.ts`、`src/hooks/admin/useAdminSyncEngine.ts`：同步传输和管理端同步。
