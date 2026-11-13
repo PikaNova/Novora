@@ -272,14 +272,16 @@ export default function DeviceDetailDialog({
               <p>转换会立即影响该设备的班级占用和 ClassIsland 配对。</p>
             </div>
             {!classFlowOpen && (
-              <button
-                type="button"
-                className="admin-btn"
-                disabled={saving}
-                onClick={() => (isManagement ? setClassFlowOpen(true) : void convertToManagement())}
-              >
-                转换设备角色
-              </button>
+              <div className="device-detail__role-actions">
+                <button
+                  type="button"
+                  className="admin-btn"
+                  disabled={saving}
+                  onClick={() => (isManagement ? setClassFlowOpen(true) : void convertToManagement())}
+                >
+                  转换设备角色
+                </button>
+              </div>
             )}
             {classFlowOpen && (
               <div className="device-role-flow">

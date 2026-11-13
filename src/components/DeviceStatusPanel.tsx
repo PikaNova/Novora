@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import HelpTip from './HelpTip';
 import {
@@ -22,6 +23,8 @@ import InlineSelect from './InlineSelect';
 import DesignPolicyManager from './DesignPolicyManager';
 import { getAdminUser, logoutAdmin } from '../services/examService';
 import DeviceDetailDialog from './DeviceDetailDialog';
+import DevicePairingCodePanel from './DevicePairingCodePanel';
+import DeviceLocalBindingPanel from './DeviceLocalBindingPanel';
 import Skeleton from './Skeleton';
 import { deviceIsInScope, resolveDeviceScope } from '../utils/deviceScope';
 import {
@@ -32,6 +35,7 @@ import {
 } from '../shared/deviceContracts';
 
 const ONLINE_MS = DEVICE_ONLINE_WINDOW_MS;
+const PAIRING_CODES_ENABLED_KEY = 'novora_admin_pairing_codes_enabled';
 const formatTime = (value: number) =>
   value > 0 ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '从未上线';
 const statusLabel = (item?: DeviceBindingInfo) =>
@@ -79,6 +83,9 @@ export default function DeviceStatusPanel({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [detailKey, setDetailKey] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [pairingCodesEnabled, setPairingCodesEnabled] = useState(
+    () => localStorage.getItem(PAIRING_CODES_ENABLED_KEY) === 'true',
+  );
   const { grades, classes } = getAppSettings().exam;
   const currentInstanceId = getClassBindingInstanceId();
   const currentAdmin = getAdminUser();
@@ -347,6 +354,31 @@ export default function DeviceStatusPanel({
         devices={bindings}
         canEdit={canEditDesign}
       />
+      {canBind && (
+        <DeviceLocalBindingPanel
+          grades={selectableGrades}
+          classes={selectableClasses}
+          onBound={() => void load(true)}
+        />
+      )}
+      {canBind && (
+        <section className="device-status__pairing-option">
+          <button
+            type="button"
+            className="admin-btn admin-btn--ghost"
+            aria-expanded={pairingCodesEnabled}
+            onClick={() => {
+              const enabled = !pairingCodesEnabled;
+              setPairingCodesEnabled(enabled);
+              localStorage.setItem(PAIRING_CODES_ENABLED_KEY, String(enabled));
+            }}
+          >
+            {pairingCodesEnabled ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            {pairingCodesEnabled ? '关闭远程配对码' : '启用远程配对码'}
+          </button>
+          {pairingCodesEnabled && <DevicePairingCodePanel grades={selectableGrades} classes={selectableClasses} />}
+        </section>
+      )}
       <div className="device-status__stats">
         <div>
           <span>设备总数</span>

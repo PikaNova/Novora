@@ -1,6 +1,8 @@
 // 核心考试数据读写路由：初始化引导信息、带 ETag 的读取、乐观并发写入。
 // 从 api/exams.ts 拆分而来，逻辑与对外行为保持不变。
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { hashDeviceSecret, readDeviceCredential } from '../deviceCredentials.js';
+import { projectClassroomSnapshot, projectScopedSnapshot } from '../classroomSnapshot.js';
 import {
   acquireWriteSlotOrReject,
   database,
@@ -10,7 +12,7 @@ import {
   updatedAtIntegerOverflow,
 } from '../db.js';
 import { examPayload } from '../payload.js';
-import { examEtag, isCurrentSnapshotRequest, matchesIfNoneMatch } from '../../../src/shared/examContracts.js';
+import { examEtag, matchesIfNoneMatch } from '../../../src/shared/examContracts.js';
 import { examSnapshotDelta, parseSinceRevisions } from '../../../src/shared/examSnapshotDelta.js';
 import {
   EXAM_REVISION_DOMAINS,
@@ -19,7 +21,6 @@ import {
   parseExamRevisions,
   type ExamRevisionDomain,
 } from '../../../src/shared/examSaveDiff.js';
-import { isEdgeDeployment } from '../../_deployTarget.js';
 import {
   freezeArchivedMajors,
   isolateQuickMajorCreate,
@@ -37,6 +38,7 @@ import {
   type AdminActor,
   authSql,
   ensureGeneratedRecoveryKey,
+  hasPermission,
   isPasswordRequired,
   requireActor,
   writeAudit,
@@ -59,11 +61,7 @@ export async function handleBootstrap(req: VercelRequest, res: VercelResponse, s
   const selectBootstrap = async (): Promise<ExamRow[]> =>
     (await sql`
       SELECT items, title, majors, active_major_id, alerts, weekly_plans, schedule_mode,
-             active_weekly_plan_id, active_weekly_plan_by_class, weekly_conflict_policy, grades, classes, initialization, design_policy, major_batch_presets, exam_metadata, lifecycle, revisions, updated_at,
-             (SELECT grade_id FROM device_instances WHERE instance_id = ${instanceId}) AS bound_grade_id,
-             (SELECT class_id FROM device_instances WHERE instance_id = ${instanceId}) AS bound_class_id,
-             (SELECT revoked FROM device_instances WHERE instance_id = ${instanceId}) AS binding_revoked,
-             (SELECT is_management FROM device_instances WHERE instance_id = ${instanceId}) AS binding_is_management
+             active_weekly_plan_id, active_weekly_plan_by_class, weekly_conflict_policy, grades, classes, initialization, design_policy, major_batch_presets, exam_metadata, lifecycle, revisions, updated_at
       FROM exam_data
       WHERE id = 1
     `) as unknown as ExamRow[];
@@ -76,23 +74,104 @@ export async function handleBootstrap(req: VercelRequest, res: VercelResponse, s
     rows = await selectBootstrap();
   }
   const row = rows[0] ?? {};
+  let payload = examPayload(row);
+  let binding = null;
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (credential) {
+    await ensureTableOnce();
+    const [device] = await sql`SELECT grade_id, class_id, is_management FROM device_instances
+      WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${hashDeviceSecret(credential)}`;
+    if (!device) {
+      res.status(401).json({ ok: false, error: 'Invalid device credential' });
+      return;
+    }
+    binding = {
+      gradeId: device.grade_id,
+      classId: device.class_id,
+      isManagement: device.is_management,
+      revoked: false,
+    };
+    if (!device.is_management) {
+      payload = projectClassroomSnapshot(
+        payload,
+        String(device.grade_id ?? ''),
+        String(device.class_id ?? ''),
+        instanceId,
+      );
+    } else {
+      payload = projectClassroomSnapshot(payload, '', '', instanceId);
+    }
+  } else {
+    // Bootstrap is also used before pairing; it may identify a device, but must not disclose school data.
+    payload = projectClassroomSnapshot(payload, '', '', instanceId);
+  }
   res.setHeader('Server-Timing', `app;dur=${Date.now() - startedAt}`);
-  const hasDeviceBinding = row.bound_class_id != null || row.binding_is_management === true;
-  res.status(200).json({
-    ...examPayload(row),
-    binding: hasDeviceBinding
-      ? {
-          gradeId: row.bound_grade_id ?? '',
-          classId: row.bound_class_id ?? '',
-          revoked: row.binding_revoked === true,
-          isManagement: row.binding_is_management === true,
-        }
-      : null,
-  });
+  res.status(200).json({ ...payload, binding });
   return;
 }
 
+export async function handleClassroomSnapshot(
+  req: VercelRequest,
+  res: VercelResponse,
+  startedAt: number,
+): Promise<void> {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (req.method !== 'GET') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  const instanceId = String(req.query?.instanceId ?? '')
+    .trim()
+    .slice(0, 128);
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (!instanceId || !credential) {
+    res.status(401).json({ ok: false, error: 'Device authentication required' });
+    return;
+  }
+  const sql = database();
+  await ensureTableOnce();
+  const devices = (await sql`SELECT grade_id, class_id, is_management FROM device_instances
+    WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${hashDeviceSecret(credential)}
+    LIMIT 1`) as unknown as Array<{ grade_id?: string | null; class_id?: string | null; is_management?: boolean }>;
+  const device = devices[0];
+  if (!device || device.is_management || !device.grade_id || !device.class_id) {
+    res.status(403).json({ ok: false, error: 'Device is not bound to a classroom' });
+    return;
+  }
+  const rows =
+    (await sql`SELECT items, title, majors, active_major_id, alerts, weekly_plans, schedule_mode, active_weekly_plan_id, active_weekly_plan_by_class, weekly_conflict_policy, grades, classes, initialization, design_policy, major_batch_presets, exam_metadata, lifecycle, revisions, updated_at FROM exam_data WHERE id=1`) as unknown as ExamRow[];
+  const payload = projectClassroomSnapshot(
+    examPayload(rows[0] ?? {}),
+    String(device.grade_id),
+    String(device.class_id),
+    instanceId,
+  );
+  res.setHeader('Server-Timing', `app;dur=${Date.now() - startedAt}`);
+  res.status(200).json(payload);
+}
+
 export async function handleExamDataGet(req: VercelRequest, res: VercelResponse, startedAt: number): Promise<void> {
+  const deviceCredential = readDeviceCredential(req.headers.authorization);
+  let deviceBinding: { instanceId: string; gradeId: string; classId: string } | null = null;
+  if (deviceCredential) {
+    const deviceSql = database();
+    await ensureTableOnce();
+    const devices = (await deviceSql`SELECT instance_id, grade_id, class_id FROM device_instances
+      WHERE device_credential_hash=${hashDeviceSecret(deviceCredential)} AND revoked=FALSE AND is_management=FALSE
+      LIMIT 1`) as unknown as Array<{ instance_id: string; grade_id: string | null; class_id: string | null }>;
+    const device = devices[0];
+    if (!device?.grade_id || !device.class_id) {
+      res.status(401).json({ ok: false, error: 'Invalid classroom device credential' });
+      return;
+    }
+    deviceBinding = { instanceId: device.instance_id, gradeId: device.grade_id, classId: device.class_id };
+  }
+  const actor = deviceBinding ? null : await requireActor(req, res);
+  if (!deviceBinding && !actor) return;
+  if (actor && actor.id !== 0 && !hasPermission(actor, 'major.read')) {
+    res.status(403).json({ ok: false, code: 'PERMISSION_DENIED', error: '当前账号没有查看考试数据的权限' });
+    return;
+  }
   const sql = database();
   // 已移除按实例内存缓存 GET 响应体的机制（原 getCache/GET_CACHE_MS）：
   // Vercel 上同一部署会有多个独立的“热”函数实例，写入只会让
@@ -115,17 +194,9 @@ export async function handleExamDataGet(req: VercelRequest, res: VercelResponse,
     versionRows = await selectUpdatedAt();
   }
   const currentVersion = versionRows[0]?.updated_at;
-  const edgeDeployment = isEdgeDeployment();
-  const snapshotRequest = String(req.query?.resource ?? '') === 'snapshot';
-  if (isCurrentSnapshotRequest({ edgeDeployment, requestedVersion: req.query?.v, currentVersion })) {
-    // 版本化快照（仅 Vercel）：URL 里带着版本号，数据变化后客户端会换用新 URL，
-    // 所以这一份内容可以交给边缘长期缓存，命中时既不进函数也不查 Neon。
-    // 不使用 ETag 协商：这里要的就是「边缘直接返回整份快照」。
-    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=86400, stale-while-revalidate=3600');
-  } else {
-    // 改造前的行为：只做 ETag 协商缓存。版本已过期的快照请求也落到这里，
-    // 并显式 no-store，避免把当前内容错误地缓存到旧版本 URL 下。
-    if (edgeDeployment && snapshotRequest) res.setHeader('Cache-Control', 'private, no-store');
+  // Authenticated snapshots must never enter a shared edge cache.
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!deviceBinding && actor?.id !== 0) {
     const etag = examEtag(currentVersion);
     res.setHeader('ETag', etag);
     // 用弱比较：反代 gzip 后会把强 ETag 改写成 W/ 形式，严格相等会让 304 永远不命中。
@@ -158,6 +229,26 @@ export async function handleExamDataGet(req: VercelRequest, res: VercelResponse,
     updated_at: 0,
   };
   const payload = examPayload(row);
+  if (deviceBinding || actor?.id === 0) {
+    const scope = deviceBinding ?? actor?.scopes.find((scope) => scope.type === 'class');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res
+      .status(200)
+      .json(
+        projectClassroomSnapshot(
+          payload,
+          scope?.gradeId ?? '',
+          scope?.classId ?? '',
+          deviceBinding?.instanceId ?? actor?.username ?? '',
+        ),
+      );
+    return;
+  }
+  if (actor && !actor.permissions.includes('*') && !actor.scopes.some((scope) => scope.type === 'all')) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).json(projectScopedSnapshot(payload, actor.scopes));
+    return;
+  }
   // 域级增量读：客户端带着「我手上各域的修订号」来时，只回真的变了的域。
   // 整份快照 ~135KB，改个提醒设置也要重下整份（线上实测 1.17s），这里用写路径同一把尺子收敛。
   const since = parseSinceRevisions(req.query?.since);

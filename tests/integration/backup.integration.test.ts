@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateUser, authSql, getActor } from '../../api/_auth.js';
+import { createDeviceCredential, hashDeviceSecret } from '../../api/_exams/deviceCredentials.js';
 import { pack, unpack } from '../../api/_backup/format.js';
 import { backupEncryptionKey, encryptBackup, decryptBackup } from '../../api/_backup/crypto.js';
 import { backupKeyStatus } from '../../api/_backup/keyStore.js';
@@ -70,7 +71,8 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
   try {
     await ensureBackupTables();
     await sql`UPDATE app_backup_settings SET lease_until=0,restore_until=0,enabled=FALSE WHERE id=1`;
-    await sql`TRUNCATE app_backup_runs,app_backup_uploads,app_audit_logs,app_user_scopes,app_users,app_auth,exam_announcement_images,exam_records RESTART IDENTITY CASCADE`;
+    await sql`TRUNCATE app_backup_runs,app_backup_uploads,app_audit_logs,app_user_scopes,app_users,app_auth,
+      device_pairing_codes,device_instances,exam_announcement_images,exam_records RESTART IDENTITY CASCADE`;
     const login = await authenticateUser('admin', process.env.ADMIN_PASSWORD ?? '');
     assert.ok(login, 'disposable database must bootstrap the test administrator');
     await backupKeyStatus();
@@ -118,6 +120,10 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
     process.env.BACKUP_ENCRYPTION_KEY = 'a'.repeat(64);
     assert.equal((await backupEncryptionKey()).key.toString('hex'), 'a'.repeat(64));
     delete process.env.BACKUP_ENCRYPTION_KEY;
+    const deviceCredential = createDeviceCredential();
+    await sql`INSERT INTO device_instances(instance_id,grade_id,class_id,revoked,is_management,
+      device_credential_hash,updated_at)
+      VALUES('backup-restore-device','backup-grade','backup-class',FALSE,FALSE,${hashDeviceSecret(deviceCredential)},${Date.now()})`;
     await sql`UPDATE exam_data SET title='备份学校',revisions='{"school":1}'::jsonb WHERE id=1`;
     const image = Buffer.from([0, 255, 128, 10, 13, 0, 42]);
     await sql`INSERT INTO exam_announcement_images(filename,mime_type,data,size_bytes,created_at) VALUES('中文.png','image/png',${image},${image.length},${Date.now()})`;
@@ -236,6 +242,11 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
       'successful restore replaces data, keeps encryption secret, invalidates sessions and advances sequences',
       async () => {
         const oldSecret = (await sql`SELECT token_secret FROM app_auth WHERE id=1`)[0].token_secret;
+        const expectedCredentialHash = hashDeviceSecret(deviceCredential);
+        await sql`INSERT INTO device_pairing_codes(code_hash,grade_id,class_id,created_by,created_at,expires_at)
+          VALUES('restore-clears-pairing-code','backup-grade','backup-class',${login.actor.id},${Date.now()},${Date.now() + 60_000})`;
+        await sql`UPDATE device_instances SET revoked=TRUE,device_credential_hash='rotated-after-backup'
+          WHERE instance_id='backup-restore-device'`;
         await sql`UPDATE exam_announcement_images SET data=${Buffer.from('changed')}`;
         await sql`SELECT setval('app_users_id_seq',1000,true)`;
         const preview = await previewBackup(login.actor.id, { id: manual });
@@ -251,6 +262,16 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
         assert.equal((await sql`SELECT title FROM exam_data WHERE id=1`)[0].title, '备份学校');
         assert.deepEqual((await sql`SELECT data FROM exam_announcement_images`)[0].data, image);
         assert.equal((await sql`SELECT token_secret FROM app_auth WHERE id=1`)[0].token_secret, oldSecret);
+        assert.deepEqual(
+          (await sql`SELECT revoked,device_credential_hash FROM device_instances WHERE instance_id='backup-restore-device'`)[0],
+          { revoked: false, device_credential_hash: expectedCredentialHash },
+          'restore must preserve the enrolled credential hash and binding from the backup',
+        );
+        assert.equal(
+          Number((await sql`SELECT COUNT(*)::int AS count FROM device_pairing_codes WHERE code_hash='restore-clears-pairing-code'`)[0].count),
+          0,
+          'restore must discard unconsumed pairing codes',
+        );
         assert.equal(await getActor(login.token), null);
         assert.equal((await call(login.token)).status, 401);
         await sql`UPDATE app_backup_settings SET restore_until=0 WHERE id=1`;

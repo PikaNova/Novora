@@ -1,0 +1,67 @@
+.device-pairing {
+  display: grid;
+  gap: 12px;
+  text-align: left;
+}
+.device-pairing p {
+  margin: 0;
+  line-height: 1.6;
+}
+.device-pairing label {
+  font-weight: 600;
+}
+.device-pairing input,
+.device-pairing select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #172033;
+  font: inherit;
+}
+.device-pairing input:focus,
+.device-pairing select:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+.device-pairing button {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #2563eb;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.device-pairing button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.device-pairing small {
+  color: #526176;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.device-pairing__error {
+  color: #b91c1c;
+}
+.device-pairing--admin {
+  margin: 20px 0;
+  padding: 20px;
+  border: 1px solid #dce3ed;
+  border-radius: 12px;
+  max-width: 620px;
+}
+.device-pairing--admin h3 {
+  margin: 0;
+}
+.device-pairing__result {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+}

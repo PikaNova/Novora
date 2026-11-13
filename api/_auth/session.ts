@@ -7,12 +7,13 @@
 // 不必再动 getActor。
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { ensureTableOnce } from '../_exams/db.js';
 import { hasPermission, type Permission } from '../../src/shared/permissionRules.js';
 import { assertRows } from '../_validation.js';
 import { authSql, config } from './db.js';
 import { actorFromUserRow, userById } from './identities.js';
 import { parsePermissions } from './roles.js';
-import { isGuestDeviceRow, isGuestRoleRow, isUserIdRow, type AdminActor, type AuthRow } from './shapes.js';
+import { isGuestRoleRow, isUserIdRow, type AdminActor, type AuthRow } from './shapes.js';
 import {
   extractBearer,
   guestSignature,
@@ -79,25 +80,22 @@ const guestCredential: CredentialResolver = {
       guestVersion !== auth.token_version
     )
       return null;
+    await ensureTableOnce();
+    const [generation] = await authSql()`SELECT device_credential_hash, guest_token_version FROM device_instances
+      WHERE instance_id=${guestInstanceId} AND revoked=FALSE AND is_management=FALSE
+        AND grade_id=${guestGradeId} AND class_id=${guestClassId}`;
+    if (!generation?.device_credential_hash) return null;
     const expectedGuest = guestSignature(
       guestInstanceId,
       guestGradeId,
       guestClassId,
       guestExpiresAt,
       guestVersion,
-      auth.token_secret,
+      `${auth.token_secret}:${generation.device_credential_hash}:${generation.guest_token_version}`,
     );
     const guestA = Buffer.from(guestReceived || '');
     const guestB = Buffer.from(expectedGuest);
     if (guestA.length !== guestB.length || !timingSafeEqual(guestA, guestB)) return null;
-    const deviceRows = assertRows(
-      await authSql()`SELECT revoked, grade_id, class_id, is_management FROM device_instances WHERE instance_id=${guestInstanceId} LIMIT 1`,
-      isGuestDeviceRow,
-      'device_instances',
-    );
-    const guestDevice = deviceRows[0];
-    if (!guestDevice || guestDevice.revoked !== false || guestDevice.is_management === true) return null;
-    if (String(guestDevice.grade_id) !== guestGradeId || String(guestDevice.class_id) !== guestClassId) return null;
     const guestRoleRows = assertRows(
       await authSql()`SELECT name, permissions FROM app_roles WHERE id='viewer' LIMIT 1`,
       isGuestRoleRow,

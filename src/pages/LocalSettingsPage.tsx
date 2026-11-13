@@ -2,10 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, MonitorCog, Palette, School, Type } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DESIGNS } from '../designs/registry';
-import { fetchOccupiedClassIds, saveDeviceBinding } from '../services/classBinding';
+import { getCachedDeviceBinding } from '../services/classBinding';
 import { useExamSync } from '../hooks/useExamSync';
 import { notify } from '../services/notify';
-import { confirmDialog } from '../services/appDialog';
 import {
   DEFAULT_TYPOGRAPHY,
   getAppSettings,
@@ -20,7 +19,7 @@ import { getDesignId, setDesignId } from '../utils/designPref';
 import { applyMotionSettings } from '../utils/motionSettings';
 import { applyTypographySettings, loadTypographyFont, TYPOGRAPHY_FONT_OPTIONS } from '../utils/typographySettings';
 import '../styles/settings.css';
-import ClassMultiPicker from '../components/ClassMultiPicker';
+import DevicePairingForm from '../components/DevicePairingForm';
 import InlineSelect from '../components/InlineSelect';
 import AboutSection from '../components/settings/AboutSection';
 
@@ -39,30 +38,13 @@ export default function LocalSettingsPage() {
   const { syncState, refresh } = useExamSync({ onUpdate: () => setDataVersion((value) => value + 1) });
   const exam = getAppSettings().exam;
   const schoolDesignRule = exam.designPolicy.rules.find((rule) => rule.scope === 'school');
-  const [gradeId, setGradeId] = useState(initial.exam.selectedGradeId);
   const [classId, setClassId] = useState(initial.exam.selectedClassId);
-  const [occupiedClassIds, setOccupiedClassIds] = useState<string[]>([]);
-  const [bindingClassId, setBindingClassId] = useState('');
   const [design, setDesign] = useState(getDesignId());
   const [motion, setMotion] = useState<MotionMode>(initial.general.motionMode);
   const [fonts, setFonts] = useState<TypographySettings>(initial.general.typography);
   useEffect(() => {
     const latest = getAppSettings().exam;
-    setGradeId((value) => (latest.grades.some((item) => item.id === value) ? value : latest.selectedGradeId));
     setClassId((value) => (latest.classes.some((item) => item.id === value) ? value : latest.selectedClassId));
-  }, [dataVersion]);
-  useEffect(() => {
-    let active = true;
-    void fetchOccupiedClassIds()
-      .then((ids) => {
-        if (active) setOccupiedClassIds(ids);
-      })
-      .catch(() => {
-        if (active) setOccupiedClassIds([]);
-      });
-    return () => {
-      active = false;
-    };
   }, [dataVersion]);
   const patchFont = (key: keyof TypographySettings, value: TypographyFontId) => {
     const next = { ...fonts, [key]: value };
@@ -71,51 +53,6 @@ export default function LocalSettingsPage() {
     applyTypographySettings(next);
     void loadTypographyFont(value);
   };
-  const bind = async (value: string) => {
-    if (!value || bindingClassId) return;
-    setBindingClassId(value);
-    try {
-      let replaceExisting = occupiedClassIds.includes(value);
-      if (
-        replaceExisting &&
-        !(await confirmDialog({
-          title: '该班级已绑定其他设备',
-          message: '继续后将解除原考试端及其 ClassIsland 配对，并将当前设备设为该班级的新考试端。',
-          tone: 'warning',
-          confirmLabel: '解除旧设备并绑定本机',
-        }))
-      )
-        return;
-      let result = await saveDeviceBinding(gradeId, value, replaceExisting);
-      if (!result.ok && result.conflict && !replaceExisting) {
-        replaceExisting = await confirmDialog({
-          title: '该班级已绑定其他设备',
-          message: '继续后将解除原考试端及其 ClassIsland 配对，并将当前设备设为该班级的新考试端。',
-          tone: 'warning',
-          confirmLabel: '解除旧设备并绑定本机',
-        });
-        if (!replaceExisting) return;
-        result = await saveDeviceBinding(gradeId, value, true);
-      }
-      if (!result.ok) {
-        notify('error', result.error);
-        return;
-      }
-      setClassId(value);
-      updateExamSettings({ selectedGradeId: gradeId, selectedClassId: value });
-      setOccupiedClassIds((ids) => ids.filter((id) => id !== value));
-      notify('success', result.replaced ? '已解除旧设备并将本机绑定为新的班级考试端。' : '本机已切换为该班级考试端。');
-    } finally {
-      setBindingClassId('');
-    }
-  };
-  const classOptions = exam.classes.map((item) => ({
-    id: item.id,
-    gradeId: item.gradeId,
-    gradeName: exam.grades.find((grade) => grade.id === item.gradeId)?.name || '未知年级',
-    className: item.name,
-    statusLabel: occupiedClassIds.includes(item.id) ? '已绑定' : undefined,
-  }));
   return (
     <div className="set-page">
       <header className="set-header">
@@ -135,7 +72,7 @@ export default function LocalSettingsPage() {
           <div className="set-card__head">
             <h2 className="set-card__title">
               <School />
-              班级选择
+              设备配对
             </h2>
             {!exam.grades.length && (
               <button className="set-btn set-btn--ghost" onClick={() => void refresh(true)}>
@@ -150,34 +87,19 @@ export default function LocalSettingsPage() {
                 : '暂时没有可选择的班级，请检查网络或由管理员完成初始化。'}
             </p>
           )}
-          <div className="set-row">
-            <label className="set-label">年级</label>
-            <InlineSelect
-              className="set-input"
-              value={gradeId}
-              disabled={!exam.grades.length}
-              onChange={(value) => {
-                setGradeId(value);
-                setClassId('');
-                updateExamSettings({ selectedGradeId: value, selectedClassId: '' });
-              }}
-              options={[
-                { value: '', label: '请选择年级' },
-                ...exam.grades.map((item) => ({ value: item.id, label: item.name })),
-              ]}
-            />
-          </div>
-          <div className="set-row set-row--picker">
-            <label className="set-label">班级</label>
-            <ClassMultiPicker
-              options={classOptions}
-              gradeId={gradeId}
-              selectedIds={bindingClassId ? [bindingClassId] : classId ? [classId] : []}
-              onChange={(ids) => void bind(ids[0] || '')}
-              disabled={!gradeId || Boolean(bindingClassId)}
-              single
-            />
-          </div>
+          <p className="set-card__lead">
+            当前班级：
+            {getCachedDeviceBinding()?.classId
+              ? exam.classes.find((item) => item.id === classId)?.name || '已绑定'
+              : '未配对'}
+          </p>
+          <DevicePairingForm
+            onPaired={(binding) => {
+              setClassId(binding.classId);
+              updateExamSettings({ selectedGradeId: binding.gradeId, selectedClassId: binding.classId });
+              notify('success', '本机已完成设备配对。');
+            }}
+          />
         </section>
         <section className="set-card">
           <div className="set-card__head">

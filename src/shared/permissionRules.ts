@@ -1,3 +1,8 @@
+import {
+  ALL_PERMISSIONS as CATALOG_PERMISSIONS,
+  ALL_SCOPE_ONLY_PERMISSIONS as CATALOG_ALL_SCOPE_ONLY,
+} from './permissionCatalog.js';
+
 /**
  * 权限判断的唯一实现。前端（src/services/examService.ts）与后端
  * （api/_auth.ts、api/exams.ts）都从这里导入，避免同一套判断逻辑
@@ -7,52 +12,7 @@
  * 因此可以被 Vite 前端打包与 Vercel serverless 函数同时安全导入。
  */
 
-export const ALL_PERMISSIONS = [
-  'overview.read',
-  'major.read',
-  'major.create',
-  'major.quick_create',
-  'major.edit',
-  'major.delete',
-  'major.import',
-  'major.export',
-  'weekly.read',
-  'weekly.create',
-  'weekly.edit',
-  'weekly.delete',
-  'weekly.copy',
-  'weekly.override',
-  'weekly.import',
-  'weekly.export',
-  'school.read',
-  'school.grade_manage',
-  'school.class_manage',
-  'device.read',
-  'device.bind',
-  'device.revoke',
-  'schedule.mode_edit',
-  'schedule.conflict_edit',
-  'alerts.read',
-  'alerts.edit',
-  'settings.read',
-  'settings.edit',
-  'majorBatch.preset_edit',
-  'initialization.run',
-  'demo_data.delete',
-  'user.read',
-  'user.create',
-  'user.edit',
-  'user.disable',
-  'user.delete',
-  'user.reset_password',
-  'role.manage',
-  'audit.read',
-  'deployment.trigger',
-  'diagnostics.read',
-  'diagnostics.upload',
-  'diagnostics.download',
-  'diagnostics.settings',
-] as const;
+export const ALL_PERMISSIONS = CATALOG_PERMISSIONS;
 
 export type Permission = (typeof ALL_PERMISSIONS)[number] | '*';
 
@@ -76,7 +36,7 @@ export function hasAllScope(subject: PermissionSubject | null | undefined): bool
   return subject.permissions.includes('*') || subject.scopes.some((scope) => scope.type === 'all');
 }
 
-/** 是否可以管理指定年级（全校范围，或该年级本身的年级/班级授权）。 */
+/** 是否可访问指定年级的数据上下文（包含班级授权的父年级只读上下文）。 */
 export function canAccessGrade(subject: PermissionSubject | null | undefined, gradeId: string): boolean {
   if (!subject) return false;
   if (hasAllScope(subject)) return true;
@@ -110,13 +70,7 @@ export function canAccessClass(
 
 // These permissions are enforced only for all-school actors by their server routes.
 // Rejecting scoped assignments prevents a role UI/API mismatch that would fail on save.
-export const ALL_SCOPE_ONLY_PERMISSIONS: readonly Permission[] = [
-  'school.grade_manage',
-  'schedule.mode_edit',
-  'schedule.conflict_edit',
-  'settings.edit',
-  'initialization.run',
-];
+export const ALL_SCOPE_ONLY_PERMISSIONS: readonly Permission[] = CATALOG_ALL_SCOPE_ONLY;
 
 export function allScopeOnlyPermissionError(
   permissions: readonly string[],

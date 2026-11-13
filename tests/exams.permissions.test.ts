@@ -49,6 +49,50 @@ function makeCurrent(overrides: Record<string, unknown> = {}): ExamPayload {
   } as ExamPayload;
 }
 
+test('class scope cannot edit a sibling class or create classes in its parent grade', () => {
+  const actor = makeActor({
+    permissions: ['school.class_manage'],
+    scopes: [scope({ type: 'class', gradeId: 'g1', classId: 'c1' })],
+  });
+  const classes = [
+    { id: 'c1', gradeId: 'g1', name: 'Own' },
+    { id: 'c2', gradeId: 'g1', name: 'Sibling' },
+  ];
+  const current = makeCurrent({ classes });
+  for (const submitted of [
+    [classes[0], { ...classes[1], name: 'Changed' }],
+    [...classes, { id: 'c3', gradeId: 'g1', name: 'New' }],
+    [classes[0]],
+  ]) {
+    assert.equal(validateMutation(actor, current, { classes: submitted }).ok, false);
+    const clean = sanitizeStaleSnapshot(actor, current, { classes: submitted });
+    assert.deepEqual(clean.classes, classes);
+    assert.equal(validateMutation(actor, current, clean).ok, true);
+  }
+  assert.equal(
+    validateMutation(actor, current, { classes: [{ ...classes[0], name: 'Own renamed' }, classes[1]] }).ok,
+    true,
+  );
+  assert.equal(validateMutation(actor, current, { classes: [{ ...classes[0], gradeId: 'g2' }, classes[1]] }).ok, false);
+  assert.equal(validateMutation(actor, current, { classes: [classes[1]] }).ok, false);
+});
+
+test('class scope cannot edit parent-grade exams through validation or stale snapshot merge', () => {
+  const actor = makeActor({
+    permissions: ['major.edit'],
+    scopes: [scope({ type: 'class', gradeId: 'g1', classId: 'c1' })],
+  });
+  const major = { id: 'm1', name: 'Grade exam', items: [], targetGradeIds: ['g1'], targetClassIds: [] };
+  const current = makeCurrent({ majors: [major], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  const body = { majors: [{ ...major, name: 'Changed' }] };
+  assert.equal(validateMutation(actor, current, body).ok, false);
+  const clean = sanitizeStaleSnapshot(actor, current, body);
+  assert.deepEqual(clean.majors, [major]);
+  assert.equal(validateMutation(actor, current, clean).ok, true);
+  const gradeActor = makeActor({ permissions: ['major.edit'], scopes: [scope({ type: 'grade', gradeId: 'g1' })] });
+  assert.equal(validateMutation(gradeActor, current, body).ok, true);
+});
+
 test('allScope: true for wildcard permission or an explicit all-type scope, false otherwise', () => {
   assert.equal(allScope(makeActor({ permissions: ['*'] })), true);
   assert.equal(allScope(makeActor({ scopes: [scope({ type: 'all' })] })), true);

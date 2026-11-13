@@ -8,20 +8,20 @@ import Watermark from '../components/Watermark';
 import BrandMark from '../components/BrandMark';
 import ClassMultiPicker from '../components/ClassMultiPicker';
 import Skeleton from '../components/Skeleton';
+import DevicePairingForm from '../components/DevicePairingForm';
 import type { ExamItem } from '../types';
 import { sortExamItemsByTime } from '../utils/examSchedule';
 import { APP_SETTINGS_CHANGED_EVENT, APP_SETTINGS_KEY } from '../utils/appSettings';
 import { publicSecurityUrl } from '../utils/settings/site';
 import {
   cacheDeviceBinding,
-  fetchOccupiedClassIds,
   getCachedDeviceBinding,
+  getDeviceCredential,
   getClassBindingInstanceId,
   hasConfirmedDevicePurpose,
   markClassChoiceConfirmed,
   markDevicePurposeConfirmed,
   markPendingManagementSetup,
-  saveDeviceBinding,
   setupManagedDevice,
   type DeviceBinding,
 } from '../services/classBinding';
@@ -30,7 +30,6 @@ import { useExamSync } from '../hooks/useExamSync';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { hasValidLocalToken } from '../services/examService';
 import { notify } from '../services/notify';
-import { confirmDialog } from '../services/appDialog';
 import '../styles/welcome.css';
 import { CalendarDays, Gauge, LogIn, MonitorCog, X } from 'lucide-react';
 
@@ -76,6 +75,15 @@ export default function WelcomePage() {
       /* ignore */
     }
   }, []);
+  useEffect(() => {
+    const requirePairing = () => {
+      setRemoteBinding({ gradeId: '', classId: '', revoked: true, isManagement: false });
+      setClassPromptOpen(true);
+      resetIdle();
+    };
+    window.addEventListener('exam-board:device-pair-required', requirePairing);
+    return () => window.removeEventListener('exam-board:device-pair-required', requirePairing);
+  }, []);
   const [now, setNow] = useState(() => nowMs());
   const [nextExam, setNextExam] = useState<ReturnType<typeof getNextExam>>(() =>
     getNextExam(getResolvedExamItems(nowMs()), nowMs()),
@@ -86,19 +94,21 @@ export default function WelcomePage() {
   const [idleLeft, setIdleLeft] = useState(10);
   const [pwaAvailable, setPwaAvailable] = useState(false);
   const [classPromptOpen, setClassPromptOpen] = useState(
-    () => getCachedDeviceBinding()?.revoked === true || new URLSearchParams(location.search).get('selectClass') === '1',
+    () =>
+      !getDeviceCredential() ||
+      getCachedDeviceBinding()?.revoked === true ||
+      new URLSearchParams(location.search).get('selectClass') === '1',
   );
   const initialExam = getAppSettings().exam;
   const [remoteBinding, setRemoteBinding] = useState<DeviceBinding | null | undefined>(() => getCachedDeviceBinding());
   const [grades, setGrades] = useState(() => sortedGrades(initialExam.grades));
   const [classes, setClasses] = useState(() => sortedClasses(initialExam.classes));
-  const [promptGradeId, setPromptGradeId] = useState(initialExam.selectedGradeId || '');
-  const [occupiedClassIds, setOccupiedClassIds] = useState<string[]>([]);
-  const [bindingClassId, setBindingClassId] = useState('');
   const { syncState, refresh } = useExamSync({
     intervalMs: 10000,
     minRefreshMs: 5000,
     bootstrapInstanceId: hasConfirmedDevicePurpose() ? undefined : getClassBindingInstanceId(),
+    classroomInstanceId:
+      remoteBinding && !remoteBinding.revoked && !remoteBinding.isManagement ? getClassBindingInstanceId() : undefined,
     onBootstrapBinding: (binding) => {
       cacheDeviceBinding(binding);
       if (binding && !binding.revoked) markDevicePurposeConfirmed();
@@ -178,10 +188,14 @@ export default function WelcomePage() {
     return () => window.removeEventListener('exam-board:binding-updated', updated);
   }, []);
   const currentExamSettings = getAppSettings().exam;
-  const isInitialized = grades.length > 0 && classes.length > 0;
+  const isInitialized =
+    (grades.length > 0 && classes.length > 0) || getAppSettings().exam.initialization.completedAt > 0;
   const isManagement = remoteBinding?.isManagement === true;
   const isBound = Boolean(
-    currentExamSettings.selectedClassId && classes.some((item) => item.id === currentExamSettings.selectedClassId),
+    getDeviceCredential() &&
+    !remoteBinding?.revoked &&
+    currentExamSettings.selectedClassId &&
+    classes.some((item) => item.id === currentExamSettings.selectedClassId),
   );
   const classDataLoading = !isInitialized && (syncState === 'local' || syncState === 'syncing');
   useEffect(() => {
@@ -217,20 +231,6 @@ export default function WelcomePage() {
     setClassPromptOpen(true);
   }, [isInitialized, remoteBinding, syncState]);
   useEffect(() => {
-    if (!classPromptOpen || !isInitialized) return;
-    let active = true;
-    void fetchOccupiedClassIds()
-      .then((ids) => {
-        if (active) setOccupiedClassIds(ids);
-      })
-      .catch(() => {
-        if (active) setOccupiedClassIds([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [classPromptOpen, isInitialized]);
-  useEffect(() => {
     const wantsManagement = new URLSearchParams(location.search).get('management') === '1';
     if (!wantsManagement || managementSetupRef.current || !hasValidLocalToken()) return;
     managementSetupRef.current = true;
@@ -257,48 +257,7 @@ export default function WelcomePage() {
     setPwaAvailable(false);
     resetIdle();
   };
-  const chooseClass = async (classId: string) => {
-    if (!promptGradeId || !classId || bindingClassId) return;
-    setBindingClassId(classId);
-    try {
-      let replaceExisting = occupiedClassIds.includes(classId);
-      if (
-        replaceExisting &&
-        !(await confirmDialog({
-          title: '该班级已绑定其他设备',
-          message: '继续后将解除原考试端及其 ClassIsland 配对，并将当前设备设为该班级的新考试端。',
-          tone: 'warning',
-          confirmLabel: '解除旧设备并绑定本机',
-        }))
-      )
-        return;
-      let result = await saveDeviceBinding(promptGradeId, classId, replaceExisting);
-      if (!result.ok && result.conflict && !replaceExisting) {
-        replaceExisting = await confirmDialog({
-          title: '该班级已绑定其他设备',
-          message: '继续后将解除原考试端及其 ClassIsland 配对，并将当前设备设为该班级的新考试端。',
-          tone: 'warning',
-          confirmLabel: '解除旧设备并绑定本机',
-        });
-        if (!replaceExisting) return;
-        result = await saveDeviceBinding(promptGradeId, classId, true);
-      }
-      if (!result.ok) {
-        notify('error', result.error);
-        return;
-      }
-      const binding: DeviceBinding = { gradeId: promptGradeId, classId, revoked: false, isManagement: false };
-      updateExamSettings({ selectedGradeId: promptGradeId, selectedClassId: classId });
-      setRemoteBinding(binding);
-      setClassPromptOpen(false);
-      notify('success', result.replaced ? '已解除旧设备并将本机绑定为新的班级考试端。' : '本机已绑定为该班级考试端。');
-      resetIdle();
-    } finally {
-      setBindingClassId('');
-    }
-  };
   const openClassPrompt = () => {
-    setPromptGradeId(currentExamSettings.selectedGradeId || '');
     setClassPromptOpen(true);
     resetIdle();
   };
@@ -472,7 +431,7 @@ export default function WelcomePage() {
                   : classDataLoading
                     ? '正在同步班级设置'
                     : !isBound
-                      ? '进入时选择本机班级'
+                      ? '输入配对码绑定本机班级'
                       : '暂无考试，可先进行安排'}
             </span>
           </span>
@@ -522,7 +481,7 @@ export default function WelcomePage() {
         ) : isManagement ? (
           '管理设备不会自动进入考试大屏'
         ) : (
-          '完成初始化并选择班级后启用自动进入大屏'
+          '完成初始化并配对设备后启用自动进入大屏'
         )}
       </p>
       {filing?.showIcon && (filing.icp || (filing.publicSecurity && policeFilingUrl)) && (
@@ -550,50 +509,23 @@ export default function WelcomePage() {
               </button>
             )}
             <span className="welcome-class-dialog__eyebrow">本设备用途</span>
-            <h2 id="welcome-class-title">绑定班级考试端</h2>
+            <h2 id="welcome-class-title">配对班级考试端</h2>
             <p>
               {remoteBinding?.revoked
                 ? '此设备已被管理员删除，请重新选择设备用途。'
-                : '标记“已绑定”的班级仍可选择，确认后会由本机接替原考试端。'}
+                : '通过管理员提供的配对码绑定本机班级。'}
             </p>
-            {isInitialized ? (
+            {!classDataLoading ? (
               <div className="welcome-class-options">
-                <div className="welcome-class-step">
-                  <span>1. 选择年级</span>
-                  <div className="welcome-class-choices" role="listbox" aria-label="选择年级">
-                    {grades.map((item) => (
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={promptGradeId === item.id}
-                        className={promptGradeId === item.id ? 'is-selected' : ''}
-                        key={item.id}
-                        onClick={() => setPromptGradeId(item.id)}
-                      >
-                        {item.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {promptGradeId && (
-                  <div className="welcome-class-step">
-                    <span>2. 搜索并选择班级</span>
-                    <ClassMultiPicker
-                      options={classes.map((item) => ({
-                        id: item.id,
-                        gradeId: item.gradeId,
-                        gradeName: grades.find((grade) => grade.id === item.gradeId)?.name || '未知年级',
-                        className: item.name,
-                        statusLabel: occupiedClassIds.includes(item.id) ? '已绑定' : undefined,
-                      }))}
-                      gradeId={promptGradeId}
-                      selectedIds={bindingClassId ? [bindingClassId] : []}
-                      onChange={(ids) => void chooseClass(ids[0] || '')}
-                      disabled={Boolean(bindingClassId)}
-                      single
-                    />
-                  </div>
-                )}
+                <DevicePairingForm
+                  onPaired={(binding) => {
+                    updateExamSettings({ selectedGradeId: binding.gradeId, selectedClassId: binding.classId });
+                    setRemoteBinding(binding);
+                    setClassPromptOpen(false);
+                    notify('success', '本机已完成设备配对。');
+                    resetIdle();
+                  }}
+                />
                 <div className="welcome-class-management">
                   <span>本机仅用于管理？</span>
                   <button type="button" onClick={bindAsManagement}>
@@ -601,28 +533,9 @@ export default function WelcomePage() {
                   </button>
                 </div>
               </div>
-            ) : classDataLoading ? (
+            ) : (
               <div className="welcome-class-loading" role="status">
                 <Skeleton variant="panel" />
-              </div>
-            ) : (
-              <div className="welcome-class-empty">
-                <strong>{syncState === 'synced' ? '尚未创建可选择的班级' : '班级配置暂时不可用'}</strong>
-                <span>
-                  {syncState === 'synced'
-                    ? '请先由超级管理员完成学校、年级和班级初始化。'
-                    : '请检查网络后重新同步，避免覆盖已有云端配置。'}
-                </span>
-                <div>
-                  <button type="button" onClick={() => void refresh(true)}>
-                    重新同步
-                  </button>
-                  {syncState === 'synced' && (
-                    <button type="button" className="is-primary" onClick={openInitialization}>
-                      开始初始化
-                    </button>
-                  )}
-                </div>
               </div>
             )}
           </div>

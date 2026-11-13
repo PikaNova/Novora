@@ -1,7 +1,7 @@
 import { getInstanceId } from './telemetry';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { runQueued } from './syncQueue';
-import { authHeaders } from './auth/session';
+import { authHeaders, deviceAuthHeaders } from './auth/session';
 import {
   parseDeviceBinding,
   parseDeviceBindingInfo,
@@ -22,6 +22,7 @@ const CLASS_CHOICE_KEY = 'exam_board_class_choice_confirmed';
 const BINDING_CACHE_KEY = 'exam_board_device_binding_cache';
 const DEVICE_PURPOSE_KEY = 'exam_board_device_purpose_confirmed';
 const PENDING_MANAGEMENT_SETUP_KEY = 'novora_pending_management_setup';
+const DEVICE_CREDENTIAL_KEY = 'novora_device_credential_v1';
 let heartbeatInFlight = false;
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -34,6 +35,76 @@ function errorMessage(value: unknown, fallback: string): string {
 }
 
 export type { DeviceBinding, DeviceBindingInfo, DeviceCommand, DeviceSetupConflict, PluginBindingInfo };
+
+export function getDeviceCredential(): string {
+  try {
+    return localStorage.getItem(DEVICE_CREDENTIAL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function storeDeviceCredential(value: unknown): void {
+  if (typeof value !== 'string' || !value.startsWith('dv1.')) throw new Error('服务器未返回有效设备凭据');
+  try {
+    localStorage.setItem(DEVICE_CREDENTIAL_KEY, value);
+    if (localStorage.getItem(DEVICE_CREDENTIAL_KEY) !== value) throw new Error('storage unavailable');
+  } catch {
+    throw new Error('无法保存设备凭据，请允许浏览器使用本地存储后重新配对');
+  }
+}
+
+export async function pairDeviceWithCode(code: string): Promise<{ binding: DeviceBinding }> {
+  const probe = 'novora_pairing_storage_probe';
+  try {
+    localStorage.setItem(probe, '1');
+    localStorage.removeItem(probe);
+  } catch {
+    throw new Error('无法保存设备凭据，请先允许浏览器使用本地存储');
+  }
+  const response = await fetchWithTimeout(
+    API_URL,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'device-pair', instanceId: getInstanceId(), code: code.trim() }),
+    },
+    15_000,
+  );
+  const source = asRecord(await response.json().catch(() => null));
+  if (!response.ok) throw new Error(errorMessage(source, '设备配对失败'));
+  const binding = parseDeviceBinding(source.binding);
+  if (!binding || binding.revoked || binding.isManagement || !binding.classId)
+    throw new Error('服务器返回了无效的设备配对信息');
+  storeDeviceCredential(source.deviceCredential);
+  if (!getDeviceCredential()) throw new Error('无法在此设备保存配对凭据，请检查浏览器存储权限后重试');
+  cacheDeviceBinding(binding);
+  clearPendingManagementSetup();
+  markClassChoiceConfirmed();
+  markDevicePurposeConfirmed();
+  return { binding };
+}
+
+export async function createDevicePairingCode(
+  gradeId: string,
+  classId: string,
+): Promise<{ code: string; expiresAt: number }> {
+  const { response, data } = await sendWithRateLimitRetry(() =>
+    fetchWithTimeout(
+      API_URL,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ action: 'device-pairing-code', gradeId, classId }),
+      },
+      15_000,
+    ),
+  );
+  const source = asRecord(data);
+  if (!response.ok) throw new Error(errorMessage(source, '配对码生成失败'));
+  if (typeof source.code !== 'string' || !source.code) throw new Error('服务器未返回有效配对码');
+  return { code: source.code, expiresAt: Number(source.expiresAt) };
+}
 
 async function sendWithRateLimitRetry(send: () => Promise<Response>): Promise<{ response: Response; data: unknown }> {
   let response = await send();
@@ -79,7 +150,7 @@ export function hasPendingManagementSetup(): boolean {
 export async function fetchOccupiedClassIds(): Promise<string[]> {
   const response = await fetchWithTimeout(
     `${API_URL}?action=device-binding-options&instanceId=${encodeURIComponent(getInstanceId())}`,
-    { cache: 'no-store' },
+    { cache: 'no-store', headers: authHeaders() },
     12_000,
   );
   const data = await response.json().catch(() => null);
@@ -114,6 +185,7 @@ export async function setupManagedDevice(input: {
   if (response.status === 409 && source.code === 'CLASS_DEVICE_EXISTS')
     return { conflict: parseDeviceSetupConflict(source.existing) ?? undefined };
   if (!response.ok) throw new Error(errorMessage(source, '设备登记失败'));
+  storeDeviceCredential(source.deviceCredential);
   if (input.bindManagement) {
     cacheDeviceBinding({ gradeId: '', classId: '', revoked: false, isManagement: true });
     clearPendingManagementSetup();
@@ -204,7 +276,7 @@ export function clearClassChoiceConfirmation(): void {
 
 export function hasConfirmedDevicePurpose(): boolean {
   try {
-    return localStorage.getItem(DEVICE_PURPOSE_KEY) === 'true';
+    return !!getDeviceCredential() && localStorage.getItem(DEVICE_PURPOSE_KEY) === 'true';
   } catch {
     return false;
   }
@@ -232,6 +304,7 @@ export function getClassBindingInstanceId(): string {
 
 export function getCachedDeviceBinding(): DeviceBinding | null | undefined {
   try {
+    if (!getDeviceCredential()) return null;
     const cached = JSON.parse(localStorage.getItem(BINDING_CACHE_KEY) || 'null');
     if (!cached || cached.instanceId !== getInstanceId()) return undefined;
     return cached.binding === null ? null : (cached.binding as DeviceBinding);
@@ -403,6 +476,7 @@ export async function sendDeviceCommand(
 
 export async function sendDeviceHeartbeat(input: DeviceHeartbeatInput): Promise<{
   revoked: boolean;
+  pairingRequired?: boolean;
   binding: DeviceBinding | null;
   command: DeviceCommand | null;
   /** 服务端当前考试快照版本号；所有部署都返回。 */
@@ -418,12 +492,28 @@ export async function sendDeviceHeartbeat(input: DeviceHeartbeatInput): Promise<
       API_URL,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...deviceAuthHeaders(getDeviceCredential()),
+        },
         body: JSON.stringify({ action: 'device-heartbeat', instanceId: getInstanceId(), ...input }),
       },
       8_000,
     );
-    if (!response.ok) return { revoked: false, binding: null, command: null };
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        try {
+          localStorage.removeItem(DEVICE_CREDENTIAL_KEY);
+        } catch {
+          /* cache may be unavailable */
+        }
+        cacheDeviceBinding({ gradeId: '', classId: '', revoked: true, isManagement: false });
+        window.dispatchEvent(new CustomEvent('exam-board:device-pair-required'));
+        window.dispatchEvent(new CustomEvent('exam-board:device-revoked'));
+        return { revoked: false, pairingRequired: true, binding: null, command: null };
+      }
+      return { revoked: false, binding: null, command: null };
+    }
     const data = asRecord(await response.json().catch(() => null));
     if (data.revoked === true) {
       if (hasPendingManagementSetup()) return { revoked: true, binding: null, command: null };

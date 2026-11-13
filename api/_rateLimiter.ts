@@ -97,16 +97,19 @@ function tokenKey(token: string): string {
 }
 
 export function getRateLimitKey(req: RateLimitRequest): string {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const query = (req.query ?? {}) as Record<string, unknown>;
+  if (req.method === 'POST' && (body.action === 'device-pair' || body.action === 'guest-login')) {
+    const forwarded = req.headers['x-forwarded-for'];
+    const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const ip = boundedString(header?.split(',')[0]) || boundedString(req.socket?.remoteAddress) || 'unknown';
+    return `device-public-ip:${ip}`;
+  }
   const authorization = req.headers.authorization;
   const value = Array.isArray(authorization) ? authorization[0] : authorization;
   const match = value?.match(/^Bearer\s+(.+)$/i);
   const token = boundedString(match?.[1]);
   if (token) return tokenKey(token);
-
-  const body = (req.body ?? {}) as Record<string, unknown>;
-  const query = (req.query ?? {}) as Record<string, unknown>;
-  const instanceId = boundedString(req.method === 'GET' ? query.instanceId : body.instanceId);
-  if (instanceId) return `device:${instanceId}`;
 
   const forwarded = req.headers['x-forwarded-for'];
   const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;

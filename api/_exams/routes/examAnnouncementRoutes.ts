@@ -3,7 +3,8 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { canAccessClass, canAccessGrade, requireActor, writeAudit, type AdminActor } from '../../_auth.js';
 import { database, ensureTableOnce, missingRelation } from '../db.js';
 import { examPayload } from '../payload.js';
-import { hasAllScope } from '../../../src/shared/permissionRules.js';
+import { hasAllScope, hasGradeLevelAccess } from '../../../src/shared/permissionRules.js';
+import { hashDeviceSecret, readDeviceCredential } from '../deviceCredentials.js';
 import {
   ANNOUNCEMENT_ACK_BATCH_MAX,
   ANNOUNCEMENT_BODY_MAX,
@@ -135,6 +136,25 @@ function actorSeesAnnouncement(actor: AdminActor, row: Row, classGradeIds: Map<s
   return false;
 }
 
+/** Write operations must not inherit the read rule that makes school-wide notices visible. */
+function actorCanManageAnnouncement(actor: AdminActor, row: Row, classGradeIds: Map<string, string>): boolean {
+  if (hasAllScope(actor)) return true;
+  const scopeType = text(row.scope_type) || 'all';
+  if (scopeType === 'all') return false;
+  const ids = idList(row.scope_ids);
+  if (!ids.length) return false;
+  if (scopeType === 'grade') return ids.every((id) => hasGradeLevelAccess(actor, id));
+  if (scopeType === 'class') {
+    return ids.every((id) => {
+      const gradeId = classGradeIds.get(id);
+      return gradeId
+        ? canAccessClass(actor, gradeId, id)
+        : actor.scopes.some((scope) => scope.type === 'class' && scope.classId === id);
+    });
+  }
+  return false;
+}
+
 /** 受限范围账号才需要加载学校结构（把 classId 映射回 gradeId）。 */
 async function loadClassGradeIds(sql: ReturnType<typeof database>, actor: AdminActor): Promise<Map<string, string>> {
   if (hasAllScope(actor)) return new Map();
@@ -221,10 +241,16 @@ async function handleDeviceAnnouncements(req: VercelRequest, res: VercelResponse
     error(res, 400, 'INVALID_INSTANCE', 'instanceId is required');
     return;
   }
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (!credential) {
+    error(res, 401, 'DEVICE_AUTH_REQUIRED', 'Device authentication required');
+    return;
+  }
   await ensureTableOnce();
   const sql = database();
   const deviceRows = (await sql`
-    SELECT grade_id, class_id, client_version, revoked FROM device_instances WHERE instance_id = ${instanceId}
+    SELECT grade_id, class_id, client_version, revoked FROM device_instances
+    WHERE instance_id = ${instanceId} AND device_credential_hash = ${hashDeviceSecret(credential)}
   `) as unknown as Row[];
   const device = deviceRows[0];
   if (!device || device.revoked === true) {
@@ -322,6 +348,20 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
 
   await ensureTableOnce();
   const sql = database();
+  const classGradeIds = await loadClassGradeIds(sql, actor);
+  const canPublishScope =
+    hasAllScope(actor) ||
+    (scopeType === 'grade'
+      ? scopeIds.every((gradeId) => hasGradeLevelAccess(actor, gradeId))
+      : scopeType === 'class' &&
+        scopeIds.every((classId) => {
+          const gradeId = classGradeIds.get(classId);
+          return !!gradeId && canAccessClass(actor, gradeId, classId);
+        }));
+  if (!canPublishScope) {
+    error(res, 403, 'SCOPE_DENIED', '公告范围超出当前账号的数据授权');
+    return;
+  }
   try {
     await sql`
       INSERT INTO exam_announcements (id, title, body, level, style, silent, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status)
@@ -386,6 +426,12 @@ async function handleAnnouncementRevoke(req: VercelRequest, res: VercelResponse)
   await ensureTableOnce();
   const sql = database();
   const now = Date.now();
+  const existing =
+    (await sql`SELECT scope_type, scope_ids FROM exam_announcements WHERE id = ${id} AND status = 'sent'`) as unknown as Row[];
+  if (!existing[0] || !actorCanManageAnnouncement(actor, existing[0], await loadClassGradeIds(sql, actor))) {
+    error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已撤回');
+    return;
+  }
   const rows = (await sql`
     UPDATE exam_announcements SET status = 'revoked'
     WHERE id = ${id} AND status = 'sent'
@@ -423,6 +469,12 @@ async function handleAnnouncementRemind(req: VercelRequest, res: VercelResponse)
   await ensureTableOnce();
   const sql = database();
   const now = Date.now();
+  const existing =
+    (await sql`SELECT scope_type, scope_ids FROM exam_announcements WHERE id = ${id} AND status = 'sent'`) as unknown as Row[];
+  if (!existing[0] || !actorCanManageAnnouncement(actor, existing[0], await loadClassGradeIds(sql, actor))) {
+    error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已撤回');
+    return;
+  }
   const rows = (await sql`
     UPDATE exam_announcements SET remind_at = ${now}, remind_scope = ${scope}
     WHERE id = ${id} AND status = 'sent'
@@ -607,11 +659,17 @@ async function handleAnnouncementAck(req: VercelRequest, res: VercelResponse): P
     error(res, 400, 'INVALID_INSTANCE', 'instanceId is required');
     return;
   }
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (!credential) {
+    error(res, 401, 'DEVICE_AUTH_REQUIRED', 'Device authentication required');
+    return;
+  }
   const seen = normalizeSeenItems(req.body?.seen, ANNOUNCEMENT_ACK_BATCH_MAX);
   await ensureTableOnce();
   const sql = database();
   const deviceRows = (await sql`
-    SELECT grade_id, class_id, revoked FROM device_instances WHERE instance_id = ${instanceId}
+    SELECT grade_id, class_id, revoked FROM device_instances
+    WHERE instance_id = ${instanceId} AND device_credential_hash = ${hashDeviceSecret(credential)}
   `) as unknown as Row[];
   const device = deviceRows[0];
   if (!device || device.revoked === true) {

@@ -2,7 +2,7 @@
 // 鉴权校验：validateMutation 与 allScope。从原 api/exams.ts 抽出，保持单一职责。
 // 权限判断逻辑统一来自 src/shared/permissionRules.ts，与 api/_auth.ts、src/services/examService.ts 保持一致。
 
-import { canAccessClass, canAccessGrade, hasPermission, type AdminActor, type Permission } from '../_auth.js';
+import { canAccessClass, hasGradeLevelAccess, hasPermission, type AdminActor, type Permission } from '../_auth.js';
 import { hasAllScope as sharedHasAllScope } from '../../src/shared/permissionRules.js';
 import { isQuickTemporaryMajorFullyInScope } from '../../src/utils/majorOwnership.js';
 import { changedRecords, cleanActiveWeeklyPlanByClass, recordDiff, sameJson } from './diff.js';
@@ -103,7 +103,7 @@ function canControlQuickTemporaryMajorInScope(actor: AdminActor, major: unknown,
       const schoolClass = classesById.get(classId);
       return !!schoolClass && canAccessClass(actor, String(schoolClass.gradeId ?? ''), classId);
     },
-    (gradeId) => canAccessGrade(actor, gradeId),
+    (gradeId) => hasGradeLevelAccess(actor, gradeId),
   );
 }
 
@@ -244,7 +244,7 @@ export function sanitizeStaleSnapshot(
         const record = asRecord(schoolClass);
         const id = String(record.id ?? '');
         seen.add(id);
-        if (canAccessGrade(actor, String(record.gradeId ?? ''))) {
+        if (canAccessClass(actor, String(record.gradeId ?? ''), id)) {
           const submitted = submittedById.get(id);
           if (submitted) merged.push(submitted);
         } else {
@@ -254,7 +254,7 @@ export function sanitizeStaleSnapshot(
       for (const schoolClass of next.classes) {
         const record = asRecord(schoolClass);
         if (seen.has(String(record.id ?? ''))) continue;
-        if (canAccessGrade(actor, String(record.gradeId ?? ''))) {
+        if (hasGradeLevelAccess(actor, String(record.gradeId ?? ''))) {
           merged.push(schoolClass);
         }
       }
@@ -313,11 +313,13 @@ export function sanitizeStaleSnapshot(
       const gradeIds = Array.isArray(major.targetGradeIds) ? major.targetGradeIds.map(String) : [];
       const classIds = Array.isArray(major.targetClassIds) ? major.targetClassIds.map(String) : [];
       if (!gradeIds.length && !classIds.length) return false; // 全校范围：作用域账号不可管理
-      if (!gradeIds.every((id: string) => canAccessGrade(actor, id))) return false;
-      return classIds.every((id: string) => {
-        const schoolClass = classesById.get(id);
-        return !!schoolClass && canAccessClass(actor, String(schoolClass.gradeId ?? ''), id);
-      });
+      if (classIds.length) {
+        return classIds.every((id: string) => {
+          const schoolClass = classesById.get(id);
+          return !!schoolClass && canAccessClass(actor, String(schoolClass.gradeId ?? ''), id);
+        });
+      }
+      return gradeIds.length > 0 && gradeIds.every((id: string) => hasGradeLevelAccess(actor, id));
     };
     const seen = new Set<string>();
     const merged: Array<unknown> = [];
@@ -514,7 +516,7 @@ export function validateMutation(
       const classIds = Array.isArray(major.targetClassIds) ? major.targetClassIds.map(String) : [];
       if (!gradeIds.length && !classIds.length && !allScope(actor))
         return { ok: false, error: '仅全校范围管理员可以修改全校大型考试' };
-      if (gradeIds.some((id: string) => !canAccessGrade(actor, id)))
+      if (!classIds.length && gradeIds.some((id: string) => !hasGradeLevelAccess(actor, id)))
         return { ok: false, error: '大型考试包含当前账号无权管理的年级' };
       if (
         classIds.some((id: string) => {
@@ -588,13 +590,30 @@ export function validateMutation(
   if (body.classes !== undefined && !sameJson(current.classes, body.classes)) {
     const denied = need('school.class_manage', '班级结构');
     if (denied) return denied;
-    for (const rawSchoolClass of changedRecords(
-      current.classes,
+    const classDiff = recordDiff(
+      current.classes as Array<{ id?: unknown }>,
       (body.classes as Array<{ id?: unknown }> | undefined) ?? [],
-    )) {
+    );
+    for (const schoolClass of [...classDiff.added, ...classDiff.removed]) {
+      const record = asRecord(schoolClass);
+      if (!hasGradeLevelAccess(actor, String(record.gradeId ?? '')))
+        return { ok: false, error: '新增或删除班级需要年级管理范围' };
+    }
+    const currentById = new Map(current.classes.map((item) => [String(asRecord(item).id ?? ''), asRecord(item)]));
+    for (const rawSchoolClass of classDiff.updated) {
       const schoolClass = asRecord(rawSchoolClass);
-      if (!canAccessGrade(actor, String(schoolClass.gradeId ?? '')))
-        return { ok: false, error: '班级变更超出当前账号的年级管理范围' };
+      const previous = currentById.get(String(schoolClass.id ?? ''));
+      const previousGradeId = String(previous?.gradeId ?? '');
+      const nextGradeId = String(schoolClass.gradeId ?? '');
+      const classId = String(schoolClass.id ?? '');
+      if (
+        !previous ||
+        !canAccessClass(actor, previousGradeId, classId) ||
+        !canAccessClass(actor, nextGradeId, classId) ||
+        (previousGradeId !== nextGradeId &&
+          (!hasGradeLevelAccess(actor, previousGradeId) || !hasGradeLevelAccess(actor, nextGradeId)))
+      )
+        return { ok: false, error: '班级变更超出当前账号的管理范围' };
     }
   }
   if (body.scheduleMode !== undefined && current.scheduleMode !== body.scheduleMode) {

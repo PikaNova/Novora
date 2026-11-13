@@ -17,6 +17,8 @@ import { examSnapshotQuery, parseExamPayload, parseExamVersion, type ExamPayload
 import { mergeExamSnapshotPartial } from '../shared/examSnapshotDelta';
 import {
   clearAuthSession,
+  authHeaders,
+  deviceAuthHeaders,
   getAuthToken,
   GRADE_ADMIN_FIRST_LOGIN_KEY,
   hasValidLocalSession,
@@ -25,6 +27,7 @@ import {
   writeSessionUser,
 } from './auth/session';
 import { apiFetch } from './auth/client';
+import { getDeviceCredential } from './classBinding';
 import {
   changedExamDomains,
   fullExamSaveBody,
@@ -202,10 +205,12 @@ export function __setSnapshotReuseWindowForTests(ms: number): void {
 
 export async function fetchExamsFromServer(
   bootstrapInstanceId?: string,
-  options: { fresh?: boolean } = {},
+  options: { fresh?: boolean; classroomInstanceId?: string } = {},
 ): Promise<ExamPayload | null> {
   // bootstrap 带设备身份、URL 也不同，单独走，不与普通快照合并。
   if (bootstrapInstanceId) return fetchExamsOnce(bootstrapInstanceId);
+  if (options.classroomInstanceId)
+    return fetchExamsOnce(undefined, null, options.fresh === true, options.classroomInstanceId);
   if (options.fresh && freshSnapshotFlight) return freshSnapshotFlight;
   // 强制读取正在进行时，普通读取也复用它，避免旧的条件请求与强制请求并行，
   // 让旧响应在强制刷新之后回写本地缓存。
@@ -290,18 +295,24 @@ async function fetchExamsOnce(
   bootstrapInstanceId?: string,
   since: Record<string, number> | null = null,
   fresh = false,
+  classroomInstanceId?: string,
 ): Promise<ExamPayload | null> {
   try {
     const headers: Record<string, string> = {};
     const isBootstrap = !!bootstrapInstanceId;
-    const etag = isBootstrap || fresh ? null : localStorage.getItem(CLOUD_ETAG_KEY);
+    const isClassroom = !!classroomInstanceId;
+    if (isBootstrap || isClassroom) Object.assign(headers, deviceAuthHeaders(getDeviceCredential()));
+    else Object.assign(headers, authHeaders());
+    const etag = isBootstrap || isClassroom || fresh ? null : localStorage.getItem(CLOUD_ETAG_KEY);
     if (etag) headers['If-None-Match'] = etag;
     // 只有服务端明确支持版本化边缘缓存且本机已知版本时，才改用版本化快照 URL：
     // 数据没变就是同一个 URL，可被边缘长期缓存；其它情况保持原来的请求形状。
-    const cloudVersion = isBootstrap || fresh ? 0 : getCloudVersion();
+    const cloudVersion = isBootstrap || isClassroom || fresh ? 0 : getCloudVersion();
     let url = API_URL;
     if (isBootstrap) {
       url = `${API_URL}?action=bootstrap&instanceId=${encodeURIComponent(bootstrapInstanceId)}`;
+    } else if (isClassroom) {
+      url = `${API_URL}?action=classroom-snapshot&instanceId=${encodeURIComponent(classroomInstanceId)}`;
     } else if (fresh) {
       url = `${API_URL}?_fresh=${Date.now()}-${Math.random().toString(36).slice(2)}`;
     } else if (since) {
@@ -313,15 +324,20 @@ async function fetchExamsOnce(
 
     const res = await fetchWithTimeout(
       url,
-      { method: 'GET', headers, cache: isBootstrap || fresh ? 'no-store' : 'no-cache' },
+      { method: 'GET', headers, cache: isBootstrap || isClassroom || fresh ? 'no-store' : 'no-cache' },
       15_000,
     );
 
     if (res.status === 304) {
+      if (isClassroom || isBootstrap) return null;
       const snap = getCloudSnapshot();
       if (snap) return snap;
       const fullUrl = fresh ? `${API_URL}?_fresh=${Date.now()}-${Math.random().toString(36).slice(2)}` : API_URL;
-      const full = await fetchWithTimeout(fullUrl, { method: 'GET', cache: fresh ? 'no-store' : 'no-cache' }, 15_000);
+      const full = await fetchWithTimeout(
+        fullUrl,
+        { method: 'GET', headers: authHeaders(), cache: fresh ? 'no-store' : 'no-cache' },
+        15_000,
+      );
       if (!full.ok) {
         lastExamApiError = await apiErrorFromResponse(full, '读取考试与班级数据失败');
         return null;
@@ -347,7 +363,7 @@ async function fetchExamsOnce(
       lastExamApiError = await apiErrorFromResponse(res, '读取考试与班级数据失败');
       return null;
     }
-    const freshEtag = res.headers.get('ETag');
+    const freshEtag = isClassroom ? null : res.headers.get('ETag');
     if (freshEtag) localStorage.setItem(CLOUD_ETAG_KEY, freshEtag);
     const data = await res.json();
     if (!data?.ok) {
@@ -362,16 +378,17 @@ async function fetchExamsOnce(
     // 服务端按域增量回应：与本地缓存叠加后再解析。缓存不可用（被清空/换账号）时
     // 退一次整份读取，绝不拿半份数据当完整快照用。
     if (data?.partial === true) {
+      if (isClassroom || isBootstrap) return null;
       const base = getCloudSnapshot();
       const merged = mergeExamSnapshotPartial(base as unknown as Record<string, unknown> | null, data);
-      if (!merged) return fetchExamsOnce(bootstrapInstanceId, null, fresh);
+      if (!merged) return fetchExamsOnce(bootstrapInstanceId, null, fresh, classroomInstanceId);
       const mergedPayload = parseExamPayload(merged);
       rememberCloudSnapshot(mergedPayload);
       lastExamApiError = null;
       return mergedPayload;
     }
     const payload = parseExamPayload(data);
-    rememberCloudSnapshot(payload);
+    if (!isClassroom && !isBootstrap) rememberCloudSnapshot(payload);
     lastExamApiError = null;
     return payload;
   } catch (err) {
@@ -954,7 +971,10 @@ export async function guestLogin(
       LOGIN_URL,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...deviceAuthHeaders(getDeviceCredential()),
+        },
         body: JSON.stringify({ action: 'guest-login', instanceId, gradeId, classId }),
       },
       15_000,

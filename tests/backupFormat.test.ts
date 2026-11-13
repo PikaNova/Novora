@@ -105,6 +105,16 @@ test('backup sanitizes commands, pairing and heartbeat data without losing bindi
   assert.equal(value.device_instances[0].instance_id, 'binding');
   assert.equal(value.device_instances[0].temporary_command, null);
   assert.equal(value.device_instances[0].last_seen_at, 0);
+  assert.equal(value.device_instances[0].device_credential_hash, '', 'legacy backups need non-null defaults');
+  assert.equal(value.device_instances[0].guest_token_version, 1);
   assert.equal(value.classisland_plugin_instances[0].pair_token_hash, null);
   assert.equal(value.app_time_control[0].sync_request_id, '');
+});
+
+test('backup sanitization preserves enrolled device identity', () => {
+  const value = data();
+  value.device_instances = [{ instance_id: 'enrolled', device_credential_hash: 'hash', guest_token_version: 3 }];
+  sanitizeData(value);
+  assert.equal(value.device_instances[0].device_credential_hash, 'hash');
+  assert.equal(value.device_instances[0].guest_token_version, 3);
 });

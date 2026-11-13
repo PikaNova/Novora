@@ -11,8 +11,18 @@ import {
 } from '../../api/_auth.js';
 import { acquireGlobalWriteSlot, database, ensureTableOnce } from '../../api/_exams/db.js';
 import { examPayload } from '../../api/_exams/payload.js';
-import { handleDeviceRevoke, handleManagedDeviceSetup } from '../../api/_exams/routes/deviceAdminRoutes.js';
-import { handleExamDataPost } from '../../api/_exams/routes/examDataRoutes.js';
+import {
+  handleDevicePairingCode,
+  handleDeviceRevoke,
+  handleManagedDeviceSetup,
+} from '../../api/_exams/routes/deviceAdminRoutes.js';
+import { handleDeviceHeartbeat, handleDevicePair } from '../../api/_exams/routes/deviceSelfRoutes.js';
+import {
+  handleBootstrap,
+  handleClassroomSnapshot,
+  handleExamDataPost,
+} from '../../api/_exams/routes/examDataRoutes.js';
+import { createDeviceCredential, hashDeviceSecret } from '../../api/_exams/deviceCredentials.js';
 import { handleResetData } from '../../api/_exams/routes/settingsRoutes.js';
 import { __resetRateLimiterForTests, readRateLimitSetting } from '../../api/_rateLimiter.js';
 import type { ExamRow } from '../../api/_exams/types.js';
@@ -96,6 +106,7 @@ async function clearDatabase() {
       app_auth,
       app_telemetry_config,
       device_instances,
+      device_pairing_codes,
       classisland_plugin_instances,
       write_throttle,
       exam_data
@@ -778,6 +789,7 @@ test('database reset route: a full reset clears exam and device state together',
 });
 
 test('database device route: replacing a class device revokes and unpairs the old binding', async () => {
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
   const first = makeRes();
   await handleManagedDeviceSetup(
     makeReq(admin.token, {
@@ -824,6 +836,118 @@ test('database device route: replacing a class device revokes and unpairs the ol
   assert.deepEqual(plugins, [{ paired: false, grade_id: '', class_id: '' }]);
 });
 
+test('database device auth: one-time pairing issues a credential and setup rotation invalidates it', async () => {
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  const issued = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), issued.res);
+  assert.equal(issued.calls.statusCode, 200);
+  const code = String(issued.calls.body.code ?? '');
+  assert.ok(code);
+
+  const paired = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'paired-device', code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const credential = String(paired.calls.body.deviceCredential ?? '');
+  assert.ok(credential);
+
+  const reusedCode = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'other-device', code }), reusedCode.res);
+  assert.equal(reusedCode.calls.statusCode, 400, 'pairing codes are single use');
+
+  const anonymousHeartbeat = makeRes();
+  await handleDeviceHeartbeat(makeTopLevelReq('POST', { instanceId: 'paired-device' }), anonymousHeartbeat.res);
+  assert.equal(anonymousHeartbeat.calls.statusCode, 401);
+
+  const authenticatedHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${credential}` }),
+    authenticatedHeartbeat.res,
+  );
+  assert.equal(authenticatedHeartbeat.calls.statusCode, 200);
+
+  const setup = makeRes();
+  await releaseWriteSlot();
+  await handleManagedDeviceSetup(
+    makeReq(admin.token, { instanceId: 'paired-device', gradeId: 'g1', classId: 'c1' }),
+    setup.res,
+  );
+  assert.equal(setup.calls.statusCode, 200);
+  const oldCredentialHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${credential}` }),
+    oldCredentialHeartbeat.res,
+  );
+  assert.equal(oldCredentialHeartbeat.calls.statusCode, 401, 'setup rotation invalidates the prior credential');
+
+  const newCredential = String(setup.calls.body.deviceCredential);
+  const rotatedHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${newCredential}` }),
+    rotatedHeartbeat.res,
+  );
+  assert.equal(rotatedHeartbeat.calls.statusCode, 200);
+  await releaseWriteSlot();
+  const revoked = makeRes();
+  await handleDeviceRevoke(makeReq(admin.token, { instanceId: 'paired-device' }), revoked.res);
+  assert.equal(revoked.calls.statusCode, 200);
+  const revokedHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${newCredential}` }),
+    revokedHeartbeat.res,
+  );
+  assert.equal(revokedHeartbeat.calls.statusCode, 401);
+});
+
+test('classroom snapshot authenticates binding and blocks cross-class and anonymous reads', async () => {
+  await seedExam({
+    grades: [{ id: 'g1' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1' },
+      { id: 'c2', gradeId: 'g1' },
+    ],
+    majors: [
+      { id: 'm1', targetClassIds: ['c1'], items: [] },
+      { id: 'm2', targetClassIds: ['c2'], items: [] },
+    ],
+  });
+  const credential = createDeviceCredential();
+  await database()`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, device_credential_hash, updated_at)
+    VALUES ('scoped-device', 'g1', 'c1', FALSE, FALSE, ${hashDeviceSecret(credential)}, ${Date.now()})`;
+  const query = { action: 'classroom-snapshot', instanceId: 'scoped-device', gradeId: 'g1', classId: 'c2' };
+  const headers = { authorization: `Bearer ${credential}` };
+  const scoped = makeRes();
+  await handleClassroomSnapshot(makeTopLevelReq('GET', {}, headers, query), scoped.res, Date.now());
+  assert.equal(scoped.calls.statusCode, 200);
+  assert.deepEqual(
+    (scoped.calls.body.classes as Array<{ id: string }>).map(({ id }) => id),
+    ['c1'],
+  );
+  assert.deepEqual(
+    (scoped.calls.body.majors as Array<{ id: string }>).map(({ id }) => id),
+    ['m1'],
+  );
+  assert.equal(scoped.calls.headers['Cache-Control'], 'private, no-store');
+  const ordinaryDeviceRead = makeRes();
+  await examsHandler(makeTopLevelReq('GET', {}, headers, { classId: 'c2', gradeId: 'other' }), ordinaryDeviceRead.res);
+  assert.equal(ordinaryDeviceRead.calls.statusCode, 200);
+  assert.deepEqual(
+    (ordinaryDeviceRead.calls.body.classes as Array<{ id: string }>).map(({ id }) => id),
+    ['c1'],
+    'classroom device scope must come from its database credential binding, not query parameters',
+  );
+  const anonymous = makeRes();
+  await examsHandler(makeTopLevelReq('GET'), anonymous.res);
+  assert.equal(anonymous.calls.statusCode, 401);
+  const bootstrap = makeRes();
+  await handleBootstrap(makeTopLevelReq('GET', {}, {}, { instanceId: 'new-device' }), bootstrap.res, Date.now());
+  assert.deepEqual(bootstrap.calls.body.classes, []);
+  assert.deepEqual(bootstrap.calls.body.majors, []);
+  await database()`UPDATE device_instances SET revoked=TRUE WHERE instance_id='scoped-device'`;
+  const revoked = makeRes();
+  await handleClassroomSnapshot(makeTopLevelReq('GET', {}, headers, query), revoked.res, Date.now());
+  assert.equal(revoked.calls.statusCode, 403);
+});
+
 test('database write: the global write slot admits exactly one concurrent acquirer', async () => {
   const results = await Promise.all([acquireGlobalWriteSlot(), acquireGlobalWriteSlot()]);
   assert.equal(results.filter(Boolean).length, 1);
@@ -845,7 +969,7 @@ test('top-level handler: OPTIONS bypasses the rate limiter', async () => {
   );
 
   const next = makeRes();
-  await examsHandler(makeTopLevelReq('GET'), next.res);
+  await examsHandler(makeTopLevelReq('GET', {}, { authorization: `Bearer ${admin.token}` }), next.res);
   assert.equal(next.calls.statusCode, 200);
 });
 
@@ -855,13 +979,23 @@ test('top-level handler: concurrent reads return the same current snapshot', asy
   });
   let responses = Array.from({ length: 5 }, () => makeRes());
   await Promise.all(
-    responses.map(({ res }) => examsHandler(makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11' }), res)),
+    responses.map(({ res }) =>
+      examsHandler(
+        makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11', authorization: `Bearer ${admin.token}` }),
+        res,
+      ),
+    ),
   );
   if (!responses.every(({ calls }) => calls.statusCode === 200)) {
     // Neon pooler can surface a transient transport 500 under parallel load; retry the batch once.
     responses = Array.from({ length: 5 }, () => makeRes());
     await Promise.all(
-      responses.map(({ res }) => examsHandler(makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11' }), res)),
+      responses.map(({ res }) =>
+        examsHandler(
+          makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11', authorization: `Bearer ${admin.token}` }),
+          res,
+        ),
+      ),
     );
   }
   assert.deepEqual(
@@ -905,7 +1039,10 @@ test('top-level handler: the general entry limit rejects the request over its bu
   const maximum = readRateLimitSetting(process.env.ENTRY_RATE_LIMIT_MAX_REQUESTS, 30);
   const responses = Array.from({ length: maximum + 1 }, () => makeRes());
   for (const { res } of responses)
-    await examsHandler(makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.12' }), res);
+    await examsHandler(
+      makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.12', authorization: `Bearer ${admin.token}` }),
+      res,
+    );
   assert.equal(
     responses.slice(0, maximum).every(({ calls }) => calls.statusCode === 200),
     true,

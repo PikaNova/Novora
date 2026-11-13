@@ -93,14 +93,14 @@ test('entry limiter hashes bearer tokens before using them as keys', () => {
   assert.doesNotMatch(key, /sensitive-token/);
 });
 
-test('entry limiter falls back from device identity to the client IP', () => {
+test('entry limiter keys unauthenticated requests by IP instead of caller-controlled device id', () => {
   assert.equal(
     getRateLimitKey({
       headers: {},
       method: 'POST',
       body: { instanceId: 'device-a' },
     }),
-    'device:device-a',
+    'ip:unknown',
   );
   assert.equal(
     getRateLimitKey({

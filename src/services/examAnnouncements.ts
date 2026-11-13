@@ -1,5 +1,7 @@
 import { apiErrorFromResponse, networkApiError } from './apiError';
 import { authHeaders as sessionAuthHeaders } from './auth/session';
+import { deviceAuthHeaders } from './auth/session';
+import { getDeviceCredential } from './classBinding';
 import {
   ANNOUNCEMENT_LEVELS,
   ANNOUNCEMENT_SCOPE_TYPES,
@@ -186,7 +188,10 @@ export async function fetchDeviceExamAnnouncements(
   if (options.limit) params.set('limit', String(options.limit));
   let response: Response;
   try {
-    response = await fetch(`/api/exams?${params.toString()}`, { cache: 'no-store' });
+    response = await fetch(`/api/exams?${params.toString()}`, {
+      cache: 'no-store',
+      headers: deviceAuthHeaders(getDeviceCredential()),
+    });
   } catch {
     return [];
   }
@@ -334,7 +339,7 @@ export async function sendAnnouncementAck(input: {
   try {
     response = await fetch('/api/exams', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...deviceAuthHeaders(getDeviceCredential()) },
       body: JSON.stringify({ action: 'announce-ack', instanceId: input.instanceId, seen: input.seen }),
     });
   } catch {

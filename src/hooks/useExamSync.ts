@@ -21,6 +21,7 @@ import {
 import { flushPendingExamSync, getPendingExamSync } from '../services/examOutbox';
 import { getResolvedExamItems } from '../utils/appSchedule';
 import type { DeviceBinding } from '../services/classBinding';
+import { getCachedDeviceBinding, getClassBindingInstanceId } from '../services/classBinding';
 import { ApiError, formatApiError, getSyncNotifyTitle } from '../services/apiError';
 import { notify } from '../services/notify';
 import { jitteredIntervalMs } from '../shared/polling';
@@ -31,6 +32,7 @@ interface Options {
   intervalMs?: number;
   minRefreshMs?: number;
   bootstrapInstanceId?: string;
+  classroomInstanceId?: string;
   onBootstrapBinding?: (binding: DeviceBinding | null) => void;
 }
 
@@ -50,6 +52,7 @@ export function useExamSync({
   intervalMs = 60000,
   minRefreshMs = AUTO_REFRESH_COOLDOWN_MS,
   bootstrapInstanceId,
+  classroomInstanceId,
   onBootstrapBinding,
 }: Options = {}) {
   const lastApplied = useRef(0);
@@ -64,7 +67,10 @@ export function useExamSync({
   const versionDriven = useRef(false);
   const lastAdvertisedVersion = useRef(0);
   const bootstrapInstanceIdRef = useRef(bootstrapInstanceId);
+  const classroomInstanceIdRef = useRef(classroomInstanceId);
+  const classroomSnapshotScope = useRef('');
   if (!bootstrapResolved.current && bootstrapInstanceId) bootstrapInstanceIdRef.current = bootstrapInstanceId;
+  classroomInstanceIdRef.current = classroomInstanceId;
   const onUpdateRef = useRef(onUpdate);
   onUpdateRef.current = onUpdate;
   const onBootstrapBindingRef = useRef(onBootstrapBinding);
@@ -233,8 +239,17 @@ export function useExamSync({
           return;
         }
 
-        const bootstrapId = bootstrapResolved.current ? undefined : bootstrapInstanceIdRef.current;
-        const remote = await fetchExamsFromServer(bootstrapId, { fresh: force });
+        const cachedBinding = getCachedDeviceBinding();
+        const bootstrapId = bootstrapResolved.current && cachedBinding ? undefined : bootstrapInstanceIdRef.current;
+        const effectiveClassroomId =
+          classroomInstanceIdRef.current ??
+          (cachedBinding && !cachedBinding.revoked && !cachedBinding.isManagement && cachedBinding.classId
+            ? getClassBindingInstanceId()
+            : undefined);
+        const remote = await fetchExamsFromServer(bootstrapId, {
+          fresh: force,
+          classroomInstanceId: bootstrapId ? undefined : effectiveClassroomId,
+        });
         if (bootstrapId && remote) {
           onBootstrapBindingRef.current?.(remote.binding ?? null);
           bootstrapResolved.current = true;
@@ -258,9 +273,17 @@ export function useExamSync({
           '收到远端数据版本',
           syncOperation.current,
         );
-        if (remote.updatedAt > baseline) {
+        const classroomScope = effectiveClassroomId
+          ? `${effectiveClassroomId}:${remote.classes?.map((item) => `${item.gradeId}/${item.id}`).join(',')}`
+          : '';
+        if (
+          bootstrapId ||
+          remote.updatedAt > baseline ||
+          (!!classroomScope && classroomSnapshotScope.current !== classroomScope)
+        ) {
           lastApplied.current = remote.updatedAt;
           applyPayload(remote);
+          classroomSnapshotScope.current = classroomScope;
         } else if (
           baseline === 0 &&
           !staleFirstSyncRetryDone.current &&

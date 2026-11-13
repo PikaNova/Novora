@@ -71,6 +71,39 @@ function snapshotResponse(title: string): Response {
   });
 }
 
+test('classroom reads bypass full snapshot caches and never fall back to an anonymous snapshot', async () => {
+  testGlobals.localStorage?.clear();
+  __resetSnapshotFlightForTests();
+  localStorage.setItem('novora_device_credential_v1', 'dv1.test');
+  localStorage.setItem('exam_cloud_snapshot', JSON.stringify({ ok: true, title: 'all classes', updatedAt: 99 }));
+  localStorage.setItem('exam_cloud_etag', 'all-classes');
+  const { calls, restore } = installFetch(async () => snapshotResponse('Class one'));
+  try {
+    const result = await fetchExamsFromServer(undefined, { classroomInstanceId: 'dev1' });
+    assert.equal(result?.title, 'Class one');
+    assert.match(calls[0].url, /action=classroom-snapshot&instanceId=dev1/);
+    assert.equal(new Headers(calls[0].init?.headers).get('Authorization'), 'Bearer dv1.test');
+    assert.equal(new Headers(calls[0].init?.headers).has('If-None-Match'), false);
+    assert.equal(calls[0].init?.cache, 'no-store');
+    assert.equal(localStorage.getItem('exam_cloud_etag'), 'all-classes');
+    assert.match(localStorage.getItem('exam_cloud_snapshot') ?? '', /all classes/);
+  } finally {
+    restore();
+  }
+  for (const response of [
+    new Response(null, { status: 304 }),
+    new Response(JSON.stringify({ ok: true, partial: true }), { status: 200 }),
+  ]) {
+    const intercepted = installFetch(async () => response);
+    try {
+      assert.equal(await fetchExamsFromServer(undefined, { classroomInstanceId: 'dev1' }), null);
+      assert.equal(intercepted.calls.length, 1);
+    } finally {
+      intercepted.restore();
+    }
+  }
+});
+
 test('快照单飞：并发调用只发一次网络，且都拿到同一份结果', async () => {
   testGlobals.localStorage?.clear();
   __resetSnapshotFlightForTests();

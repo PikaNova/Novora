@@ -139,6 +139,8 @@ export function sanitizeData(data: BackupData): BackupData {
   for (const user of data.app_users) user.last_login_at = null;
   for (const device of data.device_instances)
     Object.assign(device, {
+      device_credential_hash: String(device.device_credential_hash ?? ''),
+      guest_token_version: Number(device.guest_token_version ?? 1),
       temporary_command: null,
       last_seen_at: 0,
       status: '',

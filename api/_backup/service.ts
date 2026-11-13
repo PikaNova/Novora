@@ -42,7 +42,14 @@ function query(sql: SqlTx, text: string, values: unknown[] = []) {
   parts.push(text.slice(end));
   return sql(Object.assign(parts, { raw: [...parts] }) as unknown as TemplateStringsArray, ...args);
 }
-const GUARDED_TABLES = [...BACKUP_TABLES, 'app_auth', 'device_commands', 'email_verification_codes', 'email_outbox'];
+const GUARDED_TABLES = [
+  ...BACKUP_TABLES,
+  'app_auth',
+  'device_commands',
+  'device_pairing_codes',
+  'email_verification_codes',
+  'email_outbox',
+];
 let setup: Promise<void> | undefined;
 export function ensureBackupTables(): Promise<void> {
   if (!setup)
@@ -681,6 +688,7 @@ export async function applyRestore(file: BackupFile, owner: string) {
     // Trigger also verifies the owner on every write while maintenance is active.
     tx`UPDATE app_auth SET session_secret=${randomBytes(32).toString('base64url')},token_version=token_version+1,updated_at=${now} WHERE id=1`,
     tx`DELETE FROM device_commands`,
+    tx`DELETE FROM device_pairing_codes`,
     tx`DELETE FROM email_outbox`,
     tx`DELETE FROM email_verification_codes`,
     ...[...BACKUP_TABLES].reverse().map((table) => query(tx, `DELETE FROM ${table}`)),

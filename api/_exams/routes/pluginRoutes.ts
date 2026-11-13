@@ -2,6 +2,7 @@
 // 从 api/exams.ts 拆分而来，逻辑与对外行为保持不变。
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { database, ensureTableOnce } from '../db.js';
+import { hashDeviceSecret, readDeviceCredential } from '../deviceCredentials.js';
 import { examPayload } from '../payload.js';
 import {
   CLASSISLAND_API_VERSION,
@@ -97,7 +98,8 @@ export async function handlePluginPairInfo(req: VercelRequest, res: VercelRespon
   const examRows = (await sql`SELECT grades, classes FROM exam_data WHERE id=1`) as unknown as ExamRow[];
   const payload = examPayload(examRows[0] ?? {});
   const deviceRows = viewerInstanceId
-    ? ((await sql`SELECT grade_id, class_id, revoked, is_management, last_seen_at FROM device_instances WHERE instance_id=${viewerInstanceId}`) as unknown as Array<{
+    ? ((await sql`SELECT grade_id, class_id, revoked, is_management, last_seen_at FROM device_instances WHERE instance_id=${viewerInstanceId}
+        AND revoked=FALSE AND device_credential_hash<>'' AND device_credential_hash=${hashDeviceSecret(readDeviceCredential(req.headers.authorization))}`) as unknown as Array<{
         grade_id: string;
         class_id: string;
         revoked: boolean;
@@ -151,7 +153,8 @@ export async function handlePluginPairConfirm(req: VercelRequest, res: VercelRes
   const examRows = (await sql`SELECT grades, classes FROM exam_data WHERE id=1`) as unknown as ExamRow[];
   const payload = examPayload(examRows[0] ?? {});
   const deviceRows =
-    (await sql`SELECT grade_id, class_id, revoked, is_management FROM device_instances WHERE instance_id=${viewerInstanceId}`) as unknown as Array<{
+    (await sql`SELECT grade_id, class_id, revoked, is_management FROM device_instances WHERE instance_id=${viewerInstanceId}
+      AND revoked=FALSE AND device_credential_hash<>'' AND device_credential_hash=${hashDeviceSecret(readDeviceCredential(req.headers.authorization))}`) as unknown as Array<{
       grade_id: string;
       class_id: string;
       revoked: boolean;
@@ -178,7 +181,16 @@ export async function handlePluginPairConfirm(req: VercelRequest, res: VercelRes
     res.status(400).json({ ok: false, error: 'Invalid class binding' });
     return;
   }
-  await sql`UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, viewer_instance_id=${viewerInstanceId}, paired=TRUE, pair_token_hash=NULL, pair_expires_at=NULL, updated_at=${Date.now()} WHERE plugin_instance_id=${plugin.plugin_instance_id}`;
+  const paired =
+    await sql`UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, viewer_instance_id=${viewerInstanceId}, paired=TRUE, pair_token_hash=NULL, pair_expires_at=NULL, updated_at=${Date.now()}
+    WHERE plugin_instance_id=${plugin.plugin_instance_id} AND pair_token_hash=${sha256(pairToken)} AND pair_expires_at>${Date.now()}
+      AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${viewerInstanceId} AND revoked=FALSE AND is_management=FALSE
+        AND grade_id=${gradeId} AND class_id=${classId} AND device_credential_hash=${hashDeviceSecret(readDeviceCredential(req.headers.authorization))})
+    RETURNING plugin_instance_id`;
+  if (!paired.length) {
+    res.status(409).json({ ok: false, error: '配对请求或设备绑定已变化，请重试' });
+    return;
+  }
   res.status(200).json({
     ok: true,
     ...classIslandApiMeta(),
@@ -332,6 +344,11 @@ export async function handlePluginViewerHeartbeat(req: VercelRequest, res: Verce
     res.status(400).json({ ok: false, error: 'Invalid plugin instance' });
     return;
   }
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (!credential) {
+    res.status(401).json({ ok: false, error: '需要重新配对设备' });
+    return;
+  }
   await ensureTableOnce();
   const pluginRows =
     (await sql`SELECT viewer_instance_id, paired FROM classisland_plugin_instances WHERE plugin_instance_id=${instanceId}`) as unknown as PluginInstanceRow[];
@@ -347,13 +364,18 @@ export async function handlePluginViewerHeartbeat(req: VercelRequest, res: Verce
     return;
   }
   const deviceRows =
-    (await sql`SELECT grade_id, class_id, revoked, is_management FROM device_instances WHERE instance_id=${linkedViewerId}`) as unknown as Array<{
+    (await sql`SELECT grade_id, class_id, revoked, is_management FROM device_instances WHERE instance_id=${linkedViewerId}
+      AND device_credential_hash=${hashDeviceSecret(credential)} AND revoked=FALSE`) as unknown as Array<{
       grade_id: string;
       class_id: string;
       revoked: boolean;
       is_management: boolean;
     }>;
   const device = deviceRows[0];
+  if (!device) {
+    res.status(401).json({ ok: false, error: '设备凭据无效或已撤销，请重新配对' });
+    return;
+  }
   if (!device || device.revoked || device.is_management || !device.grade_id || !device.class_id) {
     await sql`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${Date.now()} WHERE plugin_instance_id=${instanceId}`;
     res.status(409).json({

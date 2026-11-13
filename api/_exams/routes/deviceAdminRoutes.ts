@@ -17,7 +17,18 @@ import {
   type PluginInstanceRow,
 } from '../../../src/shared/deviceContracts.js';
 import { formatDateTimeInZone } from '../../../src/utils/zonedTime.js';
-import { type AdminActor, canAccessClass, isPasswordRequired, requireActor, writeAudit } from '../../_auth.js';
+import { type AdminActor, canAccessClass, requireActor, writeAudit } from '../../_auth.js';
+import { createDevicePairingCode, DEVICE_PAIRING_CODE_TTL_MS, hashDeviceSecret } from '../deviceCredentials.js';
+import { createDeviceCredential } from '../deviceCredentials.js';
+
+function canManageDevice(
+  actor: AdminActor,
+  device: { grade_id: string; class_id: string; is_management?: boolean; management_actor_id?: unknown },
+): boolean {
+  return device.is_management
+    ? allScope(actor) || Number(device.management_actor_id) === actor.id
+    : canAccessClass(actor, device.grade_id, device.class_id);
+}
 
 /** 设备列表里那条"最近指令"的对外形状。 */
 function commandJson(row: DeviceCommandRow): DeviceLastCommand | null {
@@ -38,14 +49,8 @@ export async function handleDeviceBindings(req: VercelRequest, res: VercelRespon
     res.status(405).json({ ok: false, error: 'Method not allowed' });
     return;
   }
-  const currentInstanceId = String(req.query?.currentInstanceId ?? '')
-    .trim()
-    .slice(0, 128);
-  let deviceActor: AdminActor | null = null;
-  if (await isPasswordRequired()) {
-    deviceActor = await requireActor(req, res, 'device.read');
-    if (!deviceActor) return;
-  }
+  const deviceActor = await requireActor(req, res, 'device.read');
+  if (!deviceActor) return;
   await ensureTableOnce();
   const [deviceRows, pluginRows, commandRows] = await Promise.all([
     sql`SELECT * FROM device_instances ORDER BY updated_at DESC LIMIT 2001` as unknown as Promise<DeviceInstanceRow[]>,
@@ -59,37 +64,17 @@ export async function handleDeviceBindings(req: VercelRequest, res: VercelRespon
   ]);
   const commandByInstance = new Map<string, DeviceCommandRow>();
   for (const row of commandRows ?? []) commandByInstance.set(String(row.instance_id ?? ''), row);
-  const currentManagement =
-    deviceActor &&
-    deviceRows.find((row) => String(row.instance_id ?? '') === currentInstanceId && row.is_management === true);
-  if (deviceActor && currentManagement) {
-    const scopeRows = (await sql`SELECT grades, classes FROM exam_data WHERE id=1`) as unknown as ExamRow[];
-    const managementScopeLabel = actorScopeLabel(deviceActor, examPayload(scopeRows[0] ?? {}));
-    const identityChanged =
-      Number(currentManagement.management_actor_id ?? 0) !== deviceActor.id ||
-      String(currentManagement.management_role_name ?? '') !== deviceActor.roleName ||
-      String(currentManagement.management_scope_label ?? '') !== managementScopeLabel;
-    if (identityChanged)
-      await sql`UPDATE device_instances SET management_actor_id=${deviceActor.id}, management_role_name=${deviceActor.roleName}, management_scope_label=${managementScopeLabel}, updated_at=${Date.now()} WHERE instance_id=${currentInstanceId} AND is_management=TRUE`;
-    currentManagement.management_actor_id = deviceActor.id;
-    currentManagement.management_role_name = deviceActor.roleName;
-    currentManagement.management_scope_label = managementScopeLabel;
-  }
   let rows = deviceRows;
   let visiblePluginRows = pluginRows;
   if (deviceActor)
-    rows = rows.filter(
-      (row) =>
-        String(row.instance_id ?? '') === currentInstanceId ||
-        (row.is_management === true
-          ? allScope(deviceActor!) || Number(row.management_actor_id ?? 0) === deviceActor!.id
-          : canAccessClass(deviceActor!, String(row.grade_id ?? ''), String(row.class_id ?? ''))),
+    rows = rows.filter((row) =>
+      row.is_management === true
+        ? allScope(deviceActor!) || Number(row.management_actor_id ?? 0) === deviceActor!.id
+        : canAccessClass(deviceActor!, String(row.grade_id ?? ''), String(row.class_id ?? '')),
     );
   if (deviceActor)
-    visiblePluginRows = visiblePluginRows.filter(
-      (row) =>
-        String(row.viewer_instance_id ?? '') === currentInstanceId ||
-        canAccessClass(deviceActor!, String(row.grade_id ?? ''), String(row.class_id ?? '')),
+    visiblePluginRows = visiblePluginRows.filter((row) =>
+      canAccessClass(deviceActor!, String(row.grade_id ?? ''), String(row.class_id ?? '')),
     );
   const truncated = rows.length > 500 || visiblePluginRows.length > 500;
   res.status(200).json({
@@ -145,26 +130,71 @@ export async function handleDeviceBindingOptions(req: VercelRequest, res: Vercel
     res.status(400).json({ ok: false, error: 'instanceId is required' });
     return;
   }
+  const actor = await requireActor(req, res, 'device.bind');
+  if (!actor) return;
   await ensureTableOnce();
   const rows = (await sql`
-    SELECT DISTINCT class_id
+    SELECT DISTINCT grade_id, class_id
     FROM device_instances
     WHERE class_id<>'' AND revoked=FALSE AND is_management=FALSE AND instance_id<>${instanceId}
-  `) as unknown as Array<{ class_id: string }>;
+  `) as unknown as Array<{ grade_id: string; class_id: string }>;
   res.status(200).json({
     ok: true,
-    occupiedClassIds: rows.map((row) => row.class_id).filter(Boolean),
+    occupiedClassIds: rows
+      .filter((row) => canAccessClass(actor, row.grade_id, row.class_id))
+      .map((row) => row.class_id)
+      .filter(Boolean),
   });
   return;
 }
 
+export async function handleDevicePairingCode(req: VercelRequest, res: VercelResponse): Promise<void> {
+  if (req.method !== 'POST') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  const actor = await requireActor(req, res, 'device.bind');
+  if (!actor) return;
+  const gradeId = String(req.body?.gradeId ?? '')
+    .trim()
+    .slice(0, 128);
+  const classId = String(req.body?.classId ?? '')
+    .trim()
+    .slice(0, 128);
+  if (!gradeId || !classId) {
+    res.status(400).json({ ok: false, error: '请选择要配对的年级和班级' });
+    return;
+  }
+  if (!canAccessClass(actor, gradeId, classId)) {
+    res.status(403).json({ ok: false, error: '所选班级超出当前账号的管理范围' });
+    return;
+  }
+  const sql = database();
+  await ensureTableOnce();
+  const schoolRows = (await sql`SELECT grades, classes FROM exam_data WHERE id=1`) as unknown as ExamRow[];
+  const targetClass = examPayload(schoolRows[0] ?? {}).classes.find(
+    (item) => item.id === classId && item.gradeId === gradeId,
+  );
+  if (!targetClass) {
+    res.status(400).json({ ok: false, error: '所选班级不存在或年级信息不匹配' });
+    return;
+  }
+  const now = Date.now();
+  const code = createDevicePairingCode();
+  const expiresAt = now + DEVICE_PAIRING_CODE_TTL_MS;
+  await sql.transaction((transaction) => [
+    transaction`DELETE FROM device_pairing_codes WHERE expires_at < ${now - 86_400_000} OR consumed_at < ${now - 86_400_000}`,
+    transaction`INSERT INTO device_pairing_codes (code_hash, grade_id, class_id, created_by, created_at, expires_at)
+      VALUES (${hashDeviceSecret(code)}, ${gradeId}, ${classId}, ${actor.id}, ${now}, ${expiresAt})`,
+  ]);
+  await writeAudit(actor, 'device.pairing-code.issue', 'class', classId, { gradeId, expiresAt });
+  res.status(200).json({ ok: true, code, expiresAt });
+}
+
 export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelResponse): Promise<void> {
   const sql = database();
-  let setupActor: AdminActor | null = null;
-  if (await isPasswordRequired()) {
-    setupActor = await requireActor(req, res, 'device.bind');
-    if (!setupActor) return;
-  }
+  const setupActor = await requireActor(req, res, 'device.bind');
+  if (!setupActor) return;
   const instanceId = String(req.body?.instanceId ?? '')
     .trim()
     .slice(0, 128);
@@ -180,12 +210,36 @@ export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelRe
     res.status(400).json({ ok: false, error: '请选择至少一种设备用途' });
     return;
   }
-  if (classId && (!gradeId || (setupActor && !canAccessClass(setupActor, gradeId, classId)))) {
+  if (classId && (!gradeId || !canAccessClass(setupActor, gradeId, classId))) {
     res.status(403).json({ ok: false, error: '所选班级超出当前账号的管理范围' });
     return;
   }
   await ensureTableOnce();
-  let existingToReplace: string | null = null;
+  const schoolRows = (await sql`SELECT grades, classes FROM exam_data WHERE id=1`) as unknown as ExamRow[];
+  const schoolPayload = examPayload(schoolRows[0] ?? {});
+  if (classId && !schoolPayload.classes.some((item) => item.id === classId && item.gradeId === gradeId)) {
+    res.status(400).json({ ok: false, error: '所选班级不存在或年级信息不匹配' });
+    return;
+  }
+  const existingTarget = (await sql`SELECT is_management, management_actor_id, grade_id, class_id, revoked
+    FROM device_instances WHERE instance_id=${instanceId} LIMIT 1`) as unknown as Array<{
+    is_management: boolean;
+    management_actor_id: number | string;
+    grade_id: string;
+    class_id: string;
+    revoked: boolean;
+  }>;
+  const target = existingTarget[0];
+  if (
+    target &&
+    !target.revoked &&
+    (target.is_management
+      ? !allScope(setupActor) && Number(target.management_actor_id ?? 0) !== setupActor.id
+      : !canAccessClass(setupActor, target.grade_id ?? '', target.class_id ?? ''))
+  ) {
+    res.status(403).json({ ok: false, error: '不能覆盖其他账号管理的设备' });
+    return;
+  }
   if (classId) {
     const existing =
       (await sql`SELECT instance_id, last_seen_at, status FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId} ORDER BY updated_at DESC LIMIT 1`) as unknown as Array<{
@@ -208,7 +262,6 @@ export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelRe
       });
       return;
     }
-    existingToReplace = existing[0]?.instance_id ?? null;
   }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
   const now = Date.now();
@@ -216,21 +269,23 @@ export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelRe
   const nextClassId = bindManagement ? '' : classId;
   const managementActorId = bindManagement ? Number(setupActor?.id ?? 0) : 0;
   const managementRoleName = bindManagement ? String(setupActor?.roleName ?? '管理设备') : '';
-  let managementScopeLabel = bindManagement ? '管理范围未记录' : '';
-  if (bindManagement && setupActor) {
-    const scopeRows = (await sql`SELECT grades, classes FROM exam_data WHERE id=1`) as unknown as ExamRow[];
-    managementScopeLabel = actorScopeLabel(setupActor, examPayload(scopeRows[0] ?? {}));
-  }
-  await sql.transaction((transaction) => [
-    ...(existingToReplace
-      ? [
-          transaction`UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', updated_at=${now} WHERE instance_id=${existingToReplace}`,
-          transaction`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now} WHERE viewer_instance_id=${existingToReplace}`,
-        ]
-      : []),
-    transaction`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, management_actor_id, management_role_name, management_scope_label, updated_at)
-      VALUES (${instanceId}, ${nextGradeId}, ${nextClassId}, FALSE, ${bindManagement}, ${managementActorId}, ${managementRoleName}, ${managementScopeLabel}, ${now})
+  const managementScopeLabel = bindManagement ? actorScopeLabel(setupActor, schoolPayload) : '';
+  const deviceCredential = createDeviceCredential();
+  const results = await sql.transaction((transaction) => [
+    transaction`SELECT pg_advisory_xact_lock(780214031)`,
+    transaction`WITH bound AS (
+      INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, management_actor_id, management_role_name, management_scope_label, device_credential_hash, updated_at)
+      SELECT ${instanceId}, ${nextGradeId}, ${nextClassId}, FALSE, ${bindManagement}, ${managementActorId}, ${managementRoleName}, ${managementScopeLabel}, ${hashDeviceSecret(deviceCredential)}, ${now}
+      WHERE (${replaceExisting} OR ${nextClassId}='' OR NOT EXISTS (
+        SELECT 1 FROM device_instances WHERE class_id=${nextClassId} AND revoked=FALSE AND instance_id<>${instanceId}
+      )) AND NOT EXISTS (
+        SELECT 1 FROM device_instances WHERE instance_id=${instanceId}
+          AND (grade_id<>${target?.grade_id ?? ''} OR class_id<>${target?.class_id ?? ''}
+            OR is_management<>${target?.is_management ?? false} OR management_actor_id<>${Number(target?.management_actor_id ?? 0)}
+            OR revoked<>${target?.revoked ?? true})
+      )
       ON CONFLICT (instance_id) DO UPDATE SET
+        guest_token_version=device_instances.guest_token_version+1,
         grade_id=EXCLUDED.grade_id,
         class_id=EXCLUDED.class_id,
         revoked=FALSE,
@@ -238,11 +293,29 @@ export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelRe
         management_actor_id=EXCLUDED.management_actor_id,
         management_role_name=EXCLUDED.management_role_name,
         management_scope_label=EXCLUDED.management_scope_label,
-        updated_at=EXCLUDED.updated_at`,
+        device_credential_hash=EXCLUDED.device_credential_hash,
+        updated_at=EXCLUDED.updated_at
+      RETURNING instance_id
+    ), replaced AS (
+      UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', device_credential_hash='', updated_at=${now}
+      WHERE ${replaceExisting} AND ${nextClassId}<>'' AND class_id=${nextClassId} AND instance_id<>${instanceId}
+        AND revoked=FALSE AND EXISTS (SELECT 1 FROM bound)
+      RETURNING instance_id
+    ), plugins AS (
+      UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
+      WHERE viewer_instance_id IN (SELECT instance_id FROM replaced)
+      RETURNING plugin_instance_id
+    ) SELECT instance_id FROM bound`,
     bindManagement
-      ? transaction`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now} WHERE viewer_instance_id=${instanceId}`
-      : transaction`UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, updated_at=${now} WHERE viewer_instance_id=${instanceId} AND paired=TRUE`,
+      ? transaction`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now} WHERE viewer_instance_id=${instanceId}
+          AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND device_credential_hash=${hashDeviceSecret(deviceCredential)})`
+      : transaction`UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, updated_at=${now} WHERE viewer_instance_id=${instanceId} AND paired=TRUE
+          AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND device_credential_hash=${hashDeviceSecret(deviceCredential)})`,
   ]);
+  if (!(results[1] as unknown[]).length) {
+    res.status(409).json({ ok: false, error: '设备绑定已变化或班级已有设备，请刷新后重试' });
+    return;
+  }
   await writeAudit(setupActor, 'device.setup', 'device', instanceId, {
     bindManagement,
     gradeId,
@@ -257,6 +330,7 @@ export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelRe
       revoked: false,
       isManagement: bindManagement,
     },
+    deviceCredential,
     updatedAt: now,
   });
   return;
@@ -312,8 +386,23 @@ export async function handleDeviceRoleUpdate(req: VercelRequest, res: VercelResp
   if (targetRole === 'management') {
     const managementScopeLabel = actorScopeLabel(roleActor, payload);
     if (!(await acquireWriteSlotOrReject(req, res))) return;
-    await sql`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now} WHERE viewer_instance_id=${instanceId}`;
-    await sql`UPDATE device_instances SET grade_id='', class_id='', revoked=FALSE, is_management=TRUE, management_actor_id=${roleActor.id}, management_role_name=${roleActor.roleName}, management_scope_label=${managementScopeLabel}, updated_at=${now} WHERE instance_id=${instanceId}`;
+    const results = await sql.transaction((transaction) => [
+      transaction`SELECT pg_advisory_xact_lock(780214031)`,
+      transaction`WITH changed AS (
+        UPDATE device_instances SET guest_token_version=guest_token_version+1, grade_id='', class_id='', revoked=FALSE, is_management=TRUE,
+          management_actor_id=${roleActor.id}, management_role_name=${roleActor.roleName}, management_scope_label=${managementScopeLabel}, updated_at=${now}
+        WHERE instance_id=${instanceId} AND grade_id=${target.grade_id} AND class_id=${target.class_id}
+          AND is_management=${target.is_management} AND management_actor_id=${Number(target.management_actor_id)} AND revoked=${target.revoked}
+        RETURNING instance_id
+      ), plugins AS (
+        UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
+        WHERE viewer_instance_id IN (SELECT instance_id FROM changed) RETURNING plugin_instance_id
+      ) SELECT instance_id FROM changed`,
+    ]);
+    if (!(results[1] as unknown[]).length) {
+      res.status(409).json({ ok: false, error: '设备绑定已变化，请刷新后重试' });
+      return;
+    }
     await writeAudit(roleActor, 'device.role.management', 'device', instanceId, {
       previousRole: target.is_management ? 'management' : 'class-terminal',
       previousGradeId: target.grade_id,
@@ -365,12 +454,31 @@ export async function handleDeviceRoleUpdate(req: VercelRequest, res: VercelResp
     return;
   }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
-  if (occupied[0]) {
-    await sql`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now} WHERE viewer_instance_id IN (SELECT instance_id FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId})`;
-    await sql`UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', updated_at=${now} WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId}`;
+  const results = await sql.transaction((transaction) => [
+    transaction`SELECT pg_advisory_xact_lock(780214031)`,
+    transaction`WITH changed AS (
+      UPDATE device_instances SET guest_token_version=guest_token_version+1, grade_id=${gradeId}, class_id=${classId}, revoked=FALSE,
+        is_management=FALSE, management_actor_id=0, management_role_name='', management_scope_label='', updated_at=${now}
+      WHERE instance_id=${instanceId} AND grade_id=${target.grade_id} AND class_id=${target.class_id}
+        AND is_management=${target.is_management} AND management_actor_id=${Number(target.management_actor_id)} AND revoked=${target.revoked}
+        AND (${replaceExisting} OR NOT EXISTS (SELECT 1 FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId}))
+      RETURNING instance_id
+    ), replaced AS (
+      UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', device_credential_hash='', updated_at=${now}
+      WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId} AND EXISTS (SELECT 1 FROM changed)
+      RETURNING instance_id
+    ), plugins AS (
+      UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
+      WHERE viewer_instance_id IN (SELECT instance_id FROM replaced) RETURNING plugin_instance_id
+    ), linked AS (
+      UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, updated_at=${now}
+      WHERE viewer_instance_id IN (SELECT instance_id FROM changed) AND paired=TRUE RETURNING plugin_instance_id
+    ) SELECT instance_id FROM changed`,
+  ]);
+  if (!(results[1] as unknown[]).length) {
+    res.status(409).json({ ok: false, error: '设备绑定已变化或班级已有设备，请刷新后重试' });
+    return;
   }
-  await sql`UPDATE device_instances SET grade_id=${gradeId}, class_id=${classId}, revoked=FALSE, is_management=FALSE, management_actor_id=0, management_role_name='', management_scope_label='', updated_at=${now} WHERE instance_id=${instanceId}`;
-  await sql`UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, updated_at=${now} WHERE viewer_instance_id=${instanceId} AND paired=TRUE`;
   await writeAudit(
     roleActor,
     'device.role.class-terminal',
@@ -404,17 +512,20 @@ export async function handleDeviceCommand(req: VercelRequest, res: VercelRespons
     res.status(400).json({ ok: false, error: 'Invalid device command' });
     return;
   }
+  const deviceActor = await requireActor(req, res, 'device.revoke');
+  if (!deviceActor) return;
   await ensureTableOnce();
-  let deviceActor: AdminActor | null = null;
-  if (await isPasswordRequired()) {
-    deviceActor = await requireActor(req, res, 'device.revoke');
-    if (!deviceActor) return;
+  {
     const bindings =
-      (await sql`SELECT grade_id, class_id FROM device_instances WHERE instance_id=${instanceId}`) as unknown as Array<{
+      (await sql`SELECT grade_id, class_id, is_management, management_actor_id FROM device_instances WHERE instance_id=${instanceId}`) as unknown as Array<{
         grade_id: string;
         class_id: string;
       }>;
-    if (bindings[0] && !canAccessClass(deviceActor, bindings[0].grade_id, bindings[0].class_id)) {
+    if (!bindings[0]) {
+      res.status(404).json({ ok: false, error: '设备不存在' });
+      return;
+    }
+    if (!canManageDevice(deviceActor, bindings[0])) {
       res.status(403).json({ ok: false, error: '设备超出当前账号的管理范围' });
       return;
     }
@@ -533,18 +644,17 @@ export async function handleDeviceRevoke(req: VercelRequest, res: VercelResponse
     res.status(400).json({ ok: false, error: 'Device instance is required' });
     return;
   }
+  const deviceActor = await requireActor(req, res, 'device.revoke');
+  if (!deviceActor) return;
   await ensureTableOnce();
-  let deviceActor: AdminActor | null = null;
-  if (await isPasswordRequired()) {
-    deviceActor = await requireActor(req, res, 'device.revoke');
-    if (!deviceActor) return;
+  {
     const bindings = instanceId
-      ? ((await sql`SELECT grade_id, class_id FROM device_instances WHERE instance_id=${instanceId}`) as unknown as Array<{
+      ? ((await sql`SELECT grade_id, class_id, is_management, management_actor_id FROM device_instances WHERE instance_id=${instanceId}`) as unknown as Array<{
           grade_id: string;
           class_id: string;
         }>)
       : [];
-    if (bindings[0] && !canAccessClass(deviceActor, bindings[0].grade_id, bindings[0].class_id)) {
+    if (bindings[0] && !canManageDevice(deviceActor, bindings[0])) {
       res.status(403).json({ ok: false, error: '设备超出当前账号的管理范围' });
       return;
     }
@@ -562,7 +672,7 @@ export async function handleDeviceRevoke(req: VercelRequest, res: VercelResponse
   }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
   if (instanceId)
-    await sql`UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', is_management=FALSE, updated_at=${Date.now()} WHERE instance_id=${instanceId}`;
+    await sql`UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', is_management=FALSE, device_credential_hash='', updated_at=${Date.now()} WHERE instance_id=${instanceId}`;
   if (pluginInstanceIds.length && instanceId) {
     await sql`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${Date.now()} WHERE plugin_instance_id=ANY(${pluginInstanceIds}) OR viewer_instance_id=${instanceId}`;
   } else if (pluginInstanceIds.length) {

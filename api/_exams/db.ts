@@ -208,6 +208,7 @@ export function ensureTableOnce(): Promise<void> {
           management_actor_id BIGINT NOT NULL DEFAULT 0,
           management_role_name TEXT NOT NULL DEFAULT '',
           management_scope_label TEXT NOT NULL DEFAULT '',
+          device_credential_hash TEXT NOT NULL DEFAULT '',
           page TEXT NOT NULL DEFAULT '',
           client_version TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT '',
@@ -224,6 +225,18 @@ export function ensureTableOnce(): Promise<void> {
           last_seen_at BIGINT NOT NULL DEFAULT 0,
           updated_at BIGINT NOT NULL
         )`,
+          transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS device_credential_hash TEXT NOT NULL DEFAULT ''`,
+          transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS guest_token_version BIGINT NOT NULL DEFAULT 1`,
+          transaction`CREATE TABLE IF NOT EXISTS device_pairing_codes (
+          code_hash TEXT PRIMARY KEY,
+          grade_id TEXT NOT NULL DEFAULT '',
+          class_id TEXT NOT NULL DEFAULT '',
+          created_by BIGINT NOT NULL,
+          created_at BIGINT NOT NULL,
+          expires_at BIGINT NOT NULL,
+          consumed_at BIGINT
+        )`,
+          transaction`CREATE INDEX IF NOT EXISTS device_pairing_codes_expiry_idx ON device_pairing_codes(expires_at)`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_control_revision BIGINT NOT NULL DEFAULT 0`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_sync_request_id TEXT NOT NULL DEFAULT ''`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_sync_request_status TEXT NOT NULL DEFAULT ''`,
@@ -361,16 +374,16 @@ export function ensureTableOnce(): Promise<void> {
         await sql.transaction((transaction) => [projectCurrentExamRecords(transaction)]);
         await recordSchemaMigration(sql, {
           component: 'exams',
-          version: 9,
+          version: 10,
           description:
-            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions',
+            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions, hashed device credentials, single-use pairing codes and guest token generations',
           startedAt: migrationStartedAt,
         });
       } catch (error) {
         await recordSchemaMigration(sql, {
           component: 'exams',
           description:
-            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions',
+            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions, hashed device credentials, single-use pairing codes and guest token generations',
           startedAt: migrationStartedAt,
           error,
         }).catch(() => undefined);

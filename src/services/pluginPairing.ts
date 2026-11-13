@@ -1,4 +1,5 @@
-import { getClassBindingInstanceId } from './classBinding';
+import { getClassBindingInstanceId, getDeviceCredential } from './classBinding';
+import { deviceAuthHeaders } from './auth/session';
 import { fetchWithTimeout } from './fetchWithTimeout';
 
 const API_URL = '/api/exams';
@@ -24,7 +25,7 @@ async function readError(response: Response, fallback: string): Promise<string> 
 export async function fetchPluginPairInfo(token: string): Promise<PluginPairInfo> {
   const response = await fetchWithTimeout(
     `${API_URL}?action=plugin-pair-info&token=${encodeURIComponent(token)}&viewerInstanceId=${encodeURIComponent(getClassBindingInstanceId())}`,
-    { cache: 'no-store' },
+    { cache: 'no-store', headers: deviceAuthHeaders(getDeviceCredential()) },
     12_000,
   );
   if (!response.ok) throw new Error(await readError(response, '无法读取配对请求'));
@@ -50,7 +51,7 @@ export async function confirmPluginPairing(token: string): Promise<void> {
     API_URL,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...deviceAuthHeaders(getDeviceCredential()) },
       body: JSON.stringify({
         action: 'plugin-pair-confirm',
         pairToken: token,
@@ -76,7 +77,7 @@ export async function sendPluginViewerHeartbeat(pluginInstanceId: string, viewer
       API_URL,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...deviceAuthHeaders(getDeviceCredential()) },
         body: JSON.stringify({ action: 'plugin-viewer-heartbeat', pluginInstanceId, viewerInstanceId }),
       },
       8_000,

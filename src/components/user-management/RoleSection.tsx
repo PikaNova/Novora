@@ -3,6 +3,7 @@ import Mascot from '../Mascot';
 import { ROLE_MODULES, moduleLevel, permissionMeta, type RoleLevel } from '../../constants/permissions';
 import type { ManagedRole } from '../../services/adminUsers';
 import type { RoleDraft } from './types';
+import PermissionEditor from './PermissionEditor';
 
 export interface RoleSectionProps {
   canManageRoles: boolean;
@@ -108,7 +109,10 @@ export default function RoleSection(props: RoleSectionProps) {
                           <small>{canManage ? '查看或管理整个模块' : '仅控制显示'}</small>
                         </span>
                         {(['none', 'read', 'manage'] as const).map((levelKey) => {
-                          const disabled = readonly || (!canManage && levelKey === 'manage');
+                          const disabled =
+                            readonly ||
+                            (!canManage && levelKey === 'manage') ||
+                            (!module.read.length && levelKey === 'read');
                           const notDelegable = !readonly && !canGrantLevel(module, levelKey);
                           return (
                             <button
@@ -137,6 +141,14 @@ export default function RoleSection(props: RoleSectionProps) {
                     );
                   })}
                 </div>
+                {!selectedRole.builtIn && draft && (
+                  <PermissionEditor
+                    permissions={draft.permissions}
+                    onChange={(permissions) => setMatrixDraft((value) => value && { ...value, permissions })}
+                    canGrantLevel={canGrantLevel}
+                    disabled={busy}
+                  />
+                )}
                 {!selectedRole.builtIn && (
                   <div className="user-management__matrix-actions">
                     <button
