@@ -406,7 +406,7 @@ export async function handleDeviceHeartbeat(req: VercelRequest, res: VercelRespo
     // 直接取回绑定与命令状态，省掉原来紧跟其后的那次 SELECT。
     const writtenRows =
       (await sql`UPDATE device_instances SET page=${value('page')}, client_version=${value('clientVersion', 40)},
-        status=${value('status', 40)}, current_exam=${value('currentExam')}, current_subject=${value('currentSubject')},
+        status=${value('status', 40)}, current_exam=${value('currentExam')}, current_exam_kind=${value('currentExamKind', 40)}, current_subject=${value('currentSubject')},
         exam_start=${value('examStart', 40)}, exam_end=${value('examEnd', 40)},
         time_control_revision=GREATEST(time_control_revision, ${timeControlRevision}),
         time_sync_request_id=CASE WHEN ${timeSyncRequestId} <> '' THEN ${timeSyncRequestId} ELSE time_sync_request_id END,
@@ -420,6 +420,7 @@ export async function handleDeviceHeartbeat(req: VercelRequest, res: VercelRespo
         OR client_version IS DISTINCT FROM ${value('clientVersion', 40)}
         OR status IS DISTINCT FROM ${value('status', 40)}
         OR current_exam IS DISTINCT FROM ${value('currentExam')}
+        OR current_exam_kind IS DISTINCT FROM ${value('currentExamKind', 40)}
         OR current_subject IS DISTINCT FROM ${value('currentSubject')}
         OR exam_start IS DISTINCT FROM ${value('examStart', 40)}
         OR exam_end IS DISTINCT FROM ${value('examEnd', 40)}
