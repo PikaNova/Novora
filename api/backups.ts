@@ -125,7 +125,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .json(await completeTransientDownload(actor.id, String(body.id ?? ''), String(body.fileSha256 ?? '')));
     }
     if (req.method === 'POST' && body.action === 'configure') {
-      await configureBackup(body.enabled, body.retention);
+      await configureBackup(body.enabled, body.retention, body.frequency);
       return res.status(200).json({ ok: true });
     }
     if (req.method === 'POST' && body.action === 'github-configure') {

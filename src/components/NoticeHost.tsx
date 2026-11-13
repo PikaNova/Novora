@@ -30,10 +30,11 @@ export default function NoticeHost() {
           ? current.map((item) => (item.id === detail.id ? { ...item, ...detail, updatedAt } : item))
           : [...current.slice(-3), { ...detail, updatedAt }];
       });
-      window.setTimeout(
-        () => setItems((current) => current.filter((item) => item.id !== detail.id || item.updatedAt !== updatedAt)),
-        detail.durationMs ?? (detail.tone === 'error' ? 6500 : 4200),
-      );
+      if (detail.durationMs !== 0)
+        window.setTimeout(
+          () => setItems((current) => current.filter((item) => item.id !== detail.id || item.updatedAt !== updatedAt)),
+          detail.durationMs ?? (detail.tone === 'error' ? 6500 : 4200),
+        );
     };
     const dismiss = (event: Event) => {
       const { id } = (event as CustomEvent<{ id: string }>).detail || {};

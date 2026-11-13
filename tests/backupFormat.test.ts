@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   BACKUP_TABLES,
   backupDay,
+  backupScheduleSlot,
   digest,
   pack,
   unpack,
@@ -88,6 +89,12 @@ test('backup date uses Shanghai midnight and identifiers reject path injection',
   assert.equal(backupDay(Date.parse('2026-10-30T16:00:00Z')), '2026-10-31');
   assert.equal(validId('12345678-1234-1234-1234-123456789abc'), '12345678-1234-1234-1234-123456789abc');
   for (const value of ['../file', 'x', undefined]) assert.throws(() => validId(value));
+});
+test('automatic backup slots follow daily or Monday-based weekly cadence in Shanghai time', () => {
+  assert.equal(backupScheduleSlot('daily', Date.parse('2026-11-01T15:59:59Z')), '2026-11-01');
+  assert.equal(backupScheduleSlot('daily', Date.parse('2026-11-01T16:00:00Z')), '2026-11-02');
+  assert.equal(backupScheduleSlot('weekly', Date.parse('2026-11-01T15:59:59Z')), 'week:2026-10-26');
+  assert.equal(backupScheduleSlot('weekly', Date.parse('2026-11-01T16:00:00Z')), 'week:2026-11-02');
 });
 test('backup sanitizes commands, pairing and heartbeat data without losing bindings', () => {
   const value = data();

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import InlineSelect from '../src/components/InlineSelect.js';
 
 Object.assign(globalThis, { __APP_VERSION__: 'test', __COMMIT_SHA__: 'test' });
 const { default: BackupRestoreSection } = await import('../src/components/settings/BackupRestoreSection.js');
@@ -43,6 +44,7 @@ test('backup settings displays records across modes and only allows downloads wh
   const fileSha256 = createHash('sha256').update(content).digest('hex');
   let mode = 'local';
   let schedulerReady = true;
+  let historyMode = false;
   let previewMode = false;
   let backupKey: { ready: boolean; source: 'environment' | 'managed' | 'missing' | 'recovery' } = {
     ready: false,
@@ -52,6 +54,7 @@ test('backup settings displays records across modes and only allows downloads wh
   const downloadedIds: string[] = [];
   const completedDownloads: Record<string, unknown>[] = [];
   const configs: Record<string, unknown>[] = [];
+  let failNextConfig = false;
   const encryptedPreviews: Record<string, unknown>[] = [];
   const keyActions: Record<string, unknown>[] = [];
   const kinds = ['manual', 'automatic', 'protection'];
@@ -124,13 +127,38 @@ test('backup settings displays records across modes and only allows downloads wh
       }
       if (previewMode && payload.action === 'restore') restoreRequests.push(payload);
       else configs.push(payload);
+      if (payload.action === 'configure' && failNextConfig) {
+        failNextConfig = false;
+        return Response.json({ ok: false, error: '自动备份设置保存失败' }, { status: 409 });
+      }
       return Response.json({ ok: true });
     }
+    const allRuns = historyMode
+      ? Array.from({ length: 12 }, (_, index) => ({
+          id: `run-${index + 1}`,
+          kind: 'manual',
+          status: 'success',
+          created_at: 1234 - index,
+          size_bytes: content.length,
+        }))
+      : [
+          ...kinds.map((kind) => ({
+            id: kind,
+            kind: mode === 'windows' ? 'windows' : kind,
+            status: 'success',
+            created_at: 1234,
+            size_bytes: content.length,
+          })),
+          { id: 'failed', kind: 'manual', status: 'failed', created_at: 1234, size_bytes: 0 },
+        ];
+    const offset = Number(parsed.searchParams.get('offset') ?? 0);
+    const runs = allRuns.slice(offset, offset + 10);
     return Response.json({
       ok: true,
       mode,
       enabled: true,
       retention: 14,
+      frequency: 'daily',
       schedulerReady,
       busy: false,
       maxBytes: 20 * 1024 * 1024,
@@ -150,17 +178,8 @@ test('backup settings displays records across modes and only allows downloads wh
         encryptionReady: true,
       },
       backupKey,
-      hasMore: false,
-      runs: [
-        ...kinds.map((kind) => ({
-          id: kind,
-          kind: mode === 'windows' ? 'windows' : kind,
-          status: 'success',
-          created_at: 1234,
-          size_bytes: content.length,
-        })),
-        { id: 'failed', kind: 'manual', status: 'failed', created_at: 1234, size_bytes: 0 },
-      ],
+      hasMore: offset + runs.length < allRuns.length,
+      runs,
     });
   });
   try {
@@ -213,6 +232,8 @@ test('backup settings displays records across modes and only allows downloads wh
         renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
       });
       try {
+        assert.ok(renderer.root.findByProps({ 'aria-label': '自动备份频率' }));
+        assert.equal(renderer.root.findByProps({ id: 'backup-automatic' }).props.disabled, false);
         assert.equal(renderer.root.findAllByProps({ 'aria-label': '下载备份' }).length, 0);
         assert.equal(renderer.root.findByProps({ id: 'backup-github-enabled' }).props.disabled, false);
         assert.equal(renderer.root.findByProps({ id: 'backup-email-enabled' }).props.disabled, false);
@@ -250,11 +271,22 @@ test('backup settings displays records across modes and only allows downloads wh
       mode = 'local';
       backupKey = { ready: false, source: 'missing' };
       const count = downloads.length;
-      let renderer!: TestRenderer.ReactTestRenderer;
-      await act(async () => {
-        renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+      const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+      const notices: string[] = [];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          dispatchEvent(event: CustomEvent<{ message?: string }>) {
+            if (event.detail.message) notices.push(event.detail.message);
+            return true;
+          },
+        },
       });
+      let renderer!: TestRenderer.ReactTestRenderer;
       try {
+        await act(async () => {
+          renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+        });
         const generate = renderer.root
           .findAllByType('button')
           .find((button) => button.children.includes('生成并下载恢复密钥'))!;
@@ -265,11 +297,11 @@ test('backup settings displays records across modes and only allows downloads wh
         assert.equal(downloads.length, count + 1);
         assert.equal(downloads.at(-1)?.filename, 'novora-backup-recovery-key.json');
         assert.match(await downloads.at(-1)!.blob.text(), /novora-backup-key-v1/);
-        assert.ok(
-          renderer.root.findAllByType('p').some((node) => node.children.join('').includes('保存在当前设备以外')),
-        );
+        assert.ok(notices.some((message) => message.includes('保存在当前设备以外')));
       } finally {
-        act(() => renderer.unmount());
+        if (renderer) act(() => renderer.unmount());
+        if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+        else Reflect.deleteProperty(globalThis, 'window');
       }
     });
     await t.test('backup setup keeps only the next required section expanded', async () => {
@@ -305,8 +337,122 @@ test('backup settings displays records across modes and only allows downloads wh
           await save.props.onClick();
         });
         assert.equal(configs.at(-1)?.enabled, false);
+        assert.equal(configs.at(-1)?.frequency, 'daily');
       } finally {
         act(() => renderer.unmount());
+      }
+    });
+    await t.test('backup history switches pages in groups of ten', async () => {
+      mode = 'local';
+      schedulerReady = true;
+      historyMode = true;
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+      });
+      try {
+        assert.equal(renderer.root.findAllByProps({ className: 'set-backup__run-info' }).length, 10);
+        const next = renderer.root.findAllByType('button').find((button) => button.children.includes('下一页'))!;
+        await act(async () => {
+          await next.props.onClick();
+        });
+        assert.deepEqual(
+          renderer.root
+            .findAllByProps({ className: 'set-backup__run-info' })
+            .map((run) => run.findByType('strong').children.join('')),
+          ['手动备份', '手动备份'],
+        );
+        assert.equal(renderer.root.findAllByProps({ className: 'set-backup__run-info' }).length, 2);
+        const previous = renderer.root.findAllByType('button').find((button) => button.children.includes('上一页'))!;
+        await act(async () => {
+          await previous.props.onClick();
+        });
+        assert.equal(renderer.root.findAllByProps({ className: 'set-backup__run-info' }).length, 10);
+      } finally {
+        act(() => renderer.unmount());
+        historyMode = false;
+      }
+    });
+    await t.test('Vercel automatic backup controls save the selected frequency', async () => {
+      mode = 'vercel';
+      schedulerReady = true;
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+      });
+      try {
+        const toggle = renderer.root.findByProps({ id: 'backup-automatic' });
+        act(() => toggle.props.onChange(true));
+        const frequencySelect = renderer.root.findByType(InlineSelect);
+        act(() => frequencySelect.props.onChange('weekly'));
+        const save = renderer.root.findAllByType('button').find((button) => button.children.includes('保存'))!;
+        await act(async () => {
+          await save.props.onClick();
+        });
+        assert.deepEqual(configs.at(-1), {
+          action: 'configure',
+          enabled: true,
+          retention: 14,
+          frequency: 'weekly',
+        });
+      } finally {
+        act(() => renderer.unmount());
+      }
+    });
+    await t.test('Linux automatic backup settings also save weekly frequency', async () => {
+      mode = 'local';
+      schedulerReady = true;
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+      });
+      try {
+        act(() => renderer.root.findByProps({ id: 'backup-automatic' }).props.onChange(true));
+        const frequencySelect = renderer.root.findAllByType(InlineSelect)[0];
+        act(() => frequencySelect.props.onChange('weekly'));
+        const save = renderer.root.findAllByType('button').find((button) => button.children.includes('保存'))!;
+        await act(async () => {
+          await save.props.onClick();
+        });
+        assert.deepEqual(configs.at(-1), {
+          action: 'configure',
+          enabled: true,
+          retention: 14,
+          frequency: 'weekly',
+        });
+      } finally {
+        act(() => renderer.unmount());
+      }
+    });
+    await t.test('backup setting errors use the persistent global notification', async () => {
+      mode = 'local';
+      schedulerReady = true;
+      failNextConfig = true;
+      const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+      const notices: Array<{ message?: string; durationMs?: number }> = [];
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          dispatchEvent(event: CustomEvent<{ message?: string; durationMs?: number }>) {
+            if (event.detail.message) notices.push(event.detail);
+            return true;
+          },
+        },
+      });
+      let renderer!: TestRenderer.ReactTestRenderer;
+      try {
+        await act(async () => {
+          renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
+        });
+        const save = renderer.root.findAllByType('button').find((button) => button.children.includes('保存'))!;
+        await act(async () => {
+          await save.props.onClick();
+        });
+        assert.ok(notices.some((notice) => notice.message === '自动备份设置保存失败' && notice.durationMs === 0));
+      } finally {
+        if (renderer) act(() => renderer.unmount());
+        if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+        else Reflect.deleteProperty(globalThis, 'window');
       }
     });
     await t.test('email destination saves recipient and enabled state from settings', async () => {

@@ -121,6 +121,13 @@ export function unpack(text: string, maxBytes = MAX_BACKUP_BYTES): BackupFile {
 export function backupDay(now = Date.now()): string {
   return new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
 }
+export function backupScheduleSlot(frequency: unknown, now = Date.now()): string {
+  const today = backupDay(now);
+  if (frequency !== 'weekly') return today;
+  const monday = new Date(`${today}T00:00:00.000Z`);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  return `week:${monday.toISOString().slice(0, 10)}`;
+}
 export function validId(value: unknown): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value))
     throw new BackupError('无效的备份编号');

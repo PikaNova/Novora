@@ -7,6 +7,7 @@ import {
   BACKUP_TABLES,
   BackupError,
   backupDay,
+  backupScheduleSlot,
   CHUNK_BYTES,
   digest,
   pack,
@@ -55,8 +56,10 @@ export function ensureBackupTables(): Promise<void> {
         tx`SELECT pg_advisory_xact_lock(1649236847)`,
         tx`CREATE TABLE IF NOT EXISTS app_backup_settings (
         id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT FALSE,
-        retention INTEGER NOT NULL DEFAULT 14, lease_owner TEXT NOT NULL DEFAULT '', lease_until BIGINT NOT NULL DEFAULT 0,
+        retention INTEGER NOT NULL DEFAULT 14, frequency TEXT NOT NULL DEFAULT 'daily',
+        lease_owner TEXT NOT NULL DEFAULT '', lease_until BIGINT NOT NULL DEFAULT 0,
         restore_until BIGINT NOT NULL DEFAULT 0)`,
+        tx`ALTER TABLE app_backup_settings ADD COLUMN IF NOT EXISTS frequency TEXT NOT NULL DEFAULT 'daily'`,
         tx`INSERT INTO app_backup_settings(id, namespace) VALUES(1, ${randomUUID()}) ON CONFLICT DO NOTHING`,
         tx`CREATE TABLE IF NOT EXISTS app_backup_runs (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, day TEXT, status TEXT NOT NULL,
@@ -108,19 +111,20 @@ export async function backupStatus(offset = 0) {
       e.status AS email_status,e.error AS email_error
       FROM app_backup_runs r LEFT JOIN app_backup_deliveries d ON d.backup_id=r.id AND d.destination='github'
       LEFT JOIN app_backup_deliveries e ON e.backup_id=r.id AND e.destination='email'
-      ORDER BY r.created_at DESC LIMIT 51 OFFSET ${offset}`;
+      ORDER BY r.created_at DESC LIMIT 11 OFFSET ${offset}`;
   return {
     mode,
     platform: backupPlatform(),
     github: await getGitHubBackupConfig(),
     email: await getEmailBackupConfig(),
-    enabled: mode === 'local' && state.enabled,
+    enabled: ['local', 'vercel'].includes(mode) && state.enabled,
     retention: state.retention,
+    frequency: state.frequency === 'weekly' ? 'weekly' : 'daily',
     schedulerReady,
     busy: Number(state.lease_until) > Date.now(),
     maxBytes: maxBackupBytes(),
-    hasMore: runs.length > 50,
-    runs: runs.slice(0, 50).map((run) => ({
+    hasMore: runs.length > 10,
+    runs: runs.slice(0, 10).map((run) => ({
       ...run,
       id: String(run.id),
       kind: String(run.kind),
@@ -212,13 +216,25 @@ export async function retryBackupDeliveries(limit = 3) {
   }
   return { retried: due.length };
 }
-export async function configureBackup(enabled: unknown, retention: unknown) {
+export async function configureBackup(enabled: unknown, retention: unknown, frequency: unknown = 'daily') {
   if (typeof enabled !== 'boolean' || !Number.isInteger(retention) || Number(retention) < 1 || Number(retention) > 365)
     throw new BackupError('保留份数应为 1–365');
+  if (frequency !== 'daily' && frequency !== 'weekly') throw new BackupError('自动备份频率无效');
   const status = await backupStatus();
-  if (enabled && storageMode() !== 'local') throw new BackupError('每日自动备份仅支持 Linux 自部署的持久目录', 409);
-  if (enabled && !status.schedulerReady) throw new BackupError('请先配置备份存储和自动任务运行器', 409);
-  await authSql()`UPDATE app_backup_settings SET enabled=${enabled}, retention=${Number(retention)} WHERE id=1`;
+  if (enabled && !status.schedulerReady)
+    throw new BackupError(
+      storageMode() === 'vercel' ? '请先配置 CRON_SECRET 和 Vercel Cron' : '请先配置 Linux 持久存储和自动任务运行器',
+      409,
+    );
+  if (enabled && storageMode() === 'vercel') {
+    const github = await getGitHubBackupConfig();
+    const email = await getEmailBackupConfig();
+    const destinationReady =
+      (github.enabled && github.configured && github.encryptionReady) ||
+      (email.enabled && email.configured && email.encryptionReady);
+    if (!destinationReady) throw new BackupError('Vercel 自动备份需要先启用并配置 GitHub 或邮件投递', 409);
+  }
+  await authSql()`UPDATE app_backup_settings SET enabled=${enabled}, retention=${Number(retention)}, frequency=${frequency} WHERE id=1`;
 }
 async function acquire(restore = false): Promise<string> {
   await ensureBackupTables();
@@ -292,11 +308,11 @@ async function prune() {
     await authSql()`DELETE FROM app_backup_runs WHERE id=${row.id}`;
   }
 }
-export async function createBackup(kind: 'manual' | 'automatic' = 'manual') {
+export async function createBackup(kind: 'manual' | 'automatic' = 'manual', scheduledDay?: string) {
   if (storageMode() !== 'local') throw new BackupError('Linux 自部署才支持保存到本地目录', 409);
   const owner = await acquire();
   try {
-    const day = kind === 'automatic' ? backupDay() : null;
+    const day = kind === 'automatic' ? (scheduledDay ?? backupDay()) : null;
     if (day) {
       const done =
         await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND day=${day} AND status='success'`;
@@ -312,24 +328,31 @@ export async function createBackup(kind: 'manual' | 'automatic' = 'manual') {
     await release(owner).catch(() => console.error('backup lease cleanup failed'));
   }
 }
-export async function runAutomaticBackup() {
+type BackupScheduleResult = { skipped: true } | { skipped?: false; id: string; alreadyCompleted?: boolean };
+export async function runAutomaticBackup(): Promise<BackupScheduleResult> {
   await retryBackupDeliveries();
-  if (storageMode() !== 'local') return { skipped: true };
+  if (!['local', 'vercel'].includes(storageMode())) return { skipped: true };
   const state = await settings();
-  const github = await getGitHubBackupConfig();
-  const email = await getEmailBackupConfig();
-  if (state.enabled !== true && !github.enabled && !email.enabled) return { skipped: true };
-  return { id: await createBackup('automatic') };
+  if (state.enabled !== true) return { skipped: true };
+  const slot = backupScheduleSlot(state.frequency);
+  if (storageMode() === 'local') return { id: await createBackup('automatic', slot) };
+  return runScheduledBackup(slot);
 }
 
-export async function runScheduledBackup() {
+export async function runScheduledBackup(slot?: string): Promise<BackupScheduleResult> {
   if (storageMode() === 'local') return runAutomaticBackup();
   if (storageMode() !== 'vercel') return { skipped: true };
+  const state = await settings();
+  if (state.enabled !== true) return { skipped: true };
   const target = await getGitHubBackupConfig();
   const email = await getEmailBackupConfig();
-  if ((!target.enabled || !target.configured) && (!email.enabled || !email.configured)) return { skipped: true };
+  if (
+    (!target.enabled || !target.configured || !target.encryptionReady) &&
+    (!email.enabled || !email.configured || !email.encryptionReady)
+  )
+    return { skipped: true };
   await ensureBackupTables();
-  const day = backupDay();
+  const day = slot ?? backupScheduleSlot(state.frequency);
   const existing =
     await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND day=${day} AND status='success' LIMIT 1`;
   if (existing.length) return { id: String(existing[0].id), alreadyCompleted: true };

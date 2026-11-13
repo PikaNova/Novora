@@ -2190,6 +2190,14 @@ select.set-input {
   margin-top: 22px;
 }
 
+.set-backup__pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
 .set-backup__history .set-backup__section-heading {
   margin: 0 2px 4px;
 }

@@ -68,7 +68,7 @@ npm start 只启动已编译的服务（server-build/server/serve.js），适合
 | TELEMETRY_*                | 可选                                          | 全部留空则本地不发送遥测                                                                        |
 | GITHUB_REPO / GITHUB_TOKEN | 可选                                          | 更新检查；留空使用默认公开仓库或自动禁用                                                        |
 | BACKUP_ENCRYPTION_KEY      | 可选                                          | 旧部署兼容项。新部署可在设置页自动生成密钥；已配置此变量的部署继续使用原值，不要直接更换        |
-| CRON_SECRET                | Vercel GitHub 或邮件自动备份时必填            | Vercel 每日 worker 的 Bearer 密钥；复用现有平台用量 Cron，不新增第二个 Hobby Cron               |
+| CRON_SECRET                | Vercel 自动备份时必填                         | Vercel worker 的 Bearer 密钥；复用现有平台用量 Cron，不新增第二个 Hobby Cron                    |
 | VERCEL_DEPLOY_HOOK_URL     | 可选                                          | 本地留空，部署按钮自动隐藏/返回未配置                                                           |
 | ENTRY_RATE_LIMIT_*         | 可选                                          | 入口限流阈值，有安全默认值                                                                      |
 | INTEGRATION_DATABASE_URL   | 测试专用                                      | 独立一次性 PostgreSQL 连接串；集成测试会清空该库，禁止使用生产 `DATABASE_URL`                   |
@@ -79,13 +79,13 @@ npm start 只启动已编译的服务（server-build/server/serve.js），适合
 
 设置页只接受私有仓库、已有分支和该仓库的 Fine-grained Token（Contents 读写权限）。首次使用 GitHub 或邮件加密备份时，在设置页点击“生成并下载恢复密钥”；系统会把加密后的密钥副本保存在数据库，并自动下载恢复密钥文件。备份使用 AES-256-GCM 加密，GitHub 保存密文和其 `.sha256` 校验文件；恢复时服务端先校验密文 SHA-256，再按备份所用密钥解密，并走现有备份校验、内容预览与确认流程。GitHub Token 单独加密保存在数据库中。
 
-Linux 每次手动备份或每日自动备份都会向 GitHub 提交密文；本地目录仍可下载明文备份。Vercel 手动备份仍立即下载明文文件，若启用 GitHub 则同时写入密文；每日自动备份复用现有 `/api/platform-usage-worker` Cron（UTC 01:00），启用前需设置 `CRON_SECRET`。Windows 继续由控制中心管理 `.dump`，不走此功能。
+Linux 每次手动备份或启用后的自动备份都会向 GitHub 提交密文；自动频率可选每天或每周，备份仍保存到 Linux 本地目录。Vercel 手动备份立即下载明文文件，若启用 GitHub 则同时写入密文；自动备份需在设置中开启并启用 GitHub 或邮件目标，复用现有 `/api/platform-usage-worker` Cron（每天 UTC 01:00 检查），频率可选每天或每周，启用前需设置 `CRON_SECRET`。Vercel 的每周备份按上海时间周一至周日去重。Windows 继续由控制中心管理 `.dump`，不走此功能。
 
 恢复密钥不包含在普通数据备份中。请把下载的恢复密钥文件保存在服务器和数据库以外；迁移到新部署时先导入恢复密钥，再从 GitHub 导入备份。系统可保留多把恢复密钥供旧备份解密，不会因导入新密钥自动替换当前密钥。丢失密钥且原部署不可用时，对应加密备份无法恢复。旧版部署如已配置 `BACKUP_ENCRYPTION_KEY` 会继续使用原值；可在设置页导出它的恢复密钥文件。GitHub 密文文件上限为 50 MiB；超限时 Linux 本地备份仍会保存，投递记录标记失败。GitHub 提交历史会保留旧文件，即使当前分支删除文件也不会立即清除历史版本，应专用于备份并定期检查仓库增长。
 
 ## 邮件附件备份
 
-设置页可配置收件邮箱并发送测试邮件；手动和每日自动备份复用系统设置中已配置的 SMTP 邮件服务。Linux 自部署需要启动备份 worker（`BACKUP_WORKER_ENABLED=1`）；Vercel 复用每日 `/api/platform-usage-worker` Cron，并配置 `CRON_SECRET`。邮件包含 AES-256-GCM 加密的 `.novora-backup.enc` 与对应 `.sha256` 文件，密文附件上限为 12 MiB。恢复时同时选择这两个附件；服务端先核对密文 SHA-256，再按备份所用密钥解密并进入内容预览和确认流程。需要在新部署先导入对应的恢复密钥文件。
+设置页可配置收件邮箱并发送测试邮件；手动和自动备份复用系统设置中已配置的 SMTP 邮件服务。自动备份可选每天或每周。Linux 自部署需要启动备份 worker（`BACKUP_WORKER_ENABLED=1`）；Vercel 复用每日 `/api/platform-usage-worker` Cron，并配置 `CRON_SECRET`。邮件包含 AES-256-GCM 加密的 `.novora-backup.enc` 与对应 `.sha256` 文件，密文附件上限为 12 MiB。恢复时同时选择这两个附件；服务端先核对密文 SHA-256，再按备份所用密钥解密并进入内容预览和确认流程。需要在新部署先导入对应的恢复密钥文件。
 
 Linux 本地目录保存可下载的本地备份；Vercel 只保留自动备份的记录与签名，不保留可再次下载的备份文件。Windows 仍由控制中心管理 `.dump`，不走邮件附件备份设置。
 

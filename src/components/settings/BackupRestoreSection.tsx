@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../services/auth/client';
 import { clearPendingExamSync } from '../../services/examOutbox';
 import { clearAuthSession } from '../../services/auth/session';
+import { notify } from '../../services/notify';
 import { confirmDialog, infoDialog } from '../../services/appDialog';
 import InlineSelect from '../InlineSelect';
 import { Switch } from './Switch';
@@ -48,6 +49,7 @@ type Status = {
   mode: 'local' | 'vercel' | 'windows' | 'unconfigured';
   enabled: boolean;
   retention: number;
+  frequency: 'daily' | 'weekly';
   schedulerReady: boolean;
   busy: boolean;
   maxBytes: number;
@@ -90,6 +92,10 @@ const RETENTION_OPTIONS = Array.from({ length: 365 }, (_, index) => index + 1).m
   value: String(value),
   label: `${value} 份`,
 }));
+const FREQUENCY_OPTIONS = [
+  { value: 'daily', label: '每天' },
+  { value: 'weekly', label: '每周' },
+];
 const CONTENT_LABELS: Record<string, string> = {
   app_roles: '角色与权限定义',
   app_users: '管理员账号',
@@ -149,11 +155,11 @@ async function request(url: string, init?: RequestInit) {
 }
 export default function BackupRestoreSection({ onRestored }: { onRestored: () => void }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [automatic, setAutomatic] = useState(false);
   const [retention, setRetention] = useState(14);
+  const [frequency, setFrequency] = useState<'daily' | 'weekly'>('daily');
+  const [historyOffset, setHistoryOffset] = useState(0);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -170,11 +176,13 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
   const recoveryKeyInput = useRef<HTMLInputElement>(null);
-  const refresh = async () => {
-    const next = await request('/api/backups');
+  const refresh = async (offset = 0) => {
+    const next = await request(`/api/backups?offset=${offset}`);
     setStatus(next);
     setAutomatic(next.enabled);
     setRetention(next.retention);
+    setFrequency(next.frequency === 'weekly' ? 'weekly' : 'daily');
+    setHistoryOffset(offset);
     setGithubRepository(
       next.github?.owner && next.github.repository ? `${next.github.owner}/${next.github.repository}` : '',
     );
@@ -187,18 +195,16 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
     setEmailEnabled(next.email?.enabled ?? false);
   };
   useEffect(() => {
-    refresh().catch((e) => setError(e.message));
+    refresh().catch((e) => notify('error', e instanceof Error ? e.message : '读取备份设置失败', '备份设置读取失败'));
   }, []);
   const act = async (action: () => Promise<void>, reload = true, message = '正在处理，请稍候…') => {
     setBusy(true);
     setBusyMessage(message);
-    setError('');
-    setNotice('');
     try {
       await action();
       if (reload) await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : '操作失败');
+      notify('error', e instanceof Error ? e.message : '操作失败', '备份操作失败', { durationMs: 0 });
     } finally {
       setBusy(false);
       setBusyMessage('');
@@ -230,7 +236,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
       await request('/api/backups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'configure', enabled: automatic, retention }),
+        body: JSON.stringify({ action: 'configure', enabled: automatic, retention, frequency }),
       });
     });
   const backupKeyAction = (action: 'key-generate' | 'key-export') =>
@@ -242,7 +248,8 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           body: JSON.stringify({ action }),
         });
         saveDownload(result.filename, new Blob([result.content], { type: 'application/json' }));
-        if (action === 'key-generate') setNotice('备份密钥已就绪，请将恢复密钥文件保存在当前设备以外的安全位置。');
+        if (action === 'key-generate')
+          notify('success', '备份密钥已就绪，请将恢复密钥文件保存在当前设备以外的安全位置。');
       },
       true,
       '正在准备恢复密钥文件…',
@@ -254,7 +261,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'key-import', content: await file.text() }),
       });
-      setNotice('恢复密钥已导入，可以校验并恢复对应的加密备份。');
+      notify('success', '恢复密钥已导入，可以校验并恢复对应的加密备份。');
     });
   const saveGitHubConfig = () =>
     act(async () => {
@@ -274,7 +281,8 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         }),
       });
       setGithubToken('');
-      setNotice(
+      notify(
+        'success',
         githubEnabled ? 'GitHub 配置已保存并通过私有仓库连接检查。' : 'GitHub 配置已保存；启用自动投递前请先测试连接。',
       );
     });
@@ -285,7 +293,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'github-test' }),
       });
-      setNotice('GitHub 私有仓库连接正常，令牌具有分支读取和仓库写入权限。');
+      notify('success', 'GitHub 私有仓库连接正常，令牌具有分支读取和仓库写入权限。');
     }, false);
   const saveEmailConfig = () =>
     act(async () => {
@@ -294,7 +302,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'email-configure', recipient: emailRecipient, enabled: emailEnabled }),
       });
-      setNotice(emailEnabled ? '邮件备份配置已保存。' : '邮件备份配置已保存，自动投递已关闭。');
+      notify('success', emailEnabled ? '邮件备份配置已保存。' : '邮件备份配置已保存，自动投递已关闭。');
     });
   const testEmailConfig = () =>
     act(async () => {
@@ -303,7 +311,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'email-test' }),
       });
-      setNotice('测试邮件已发送，请检查收件箱。');
+      notify('success', '测试邮件已发送，请检查收件箱。');
     }, false);
   const refreshGitHubBackups = () =>
     act(async () => {
@@ -362,7 +370,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'downloadComplete', id: generated.id, fileSha256: downloaded.fileSha256 }),
     });
-    setNotice(`${label}。SHA-256：${downloaded.fileSha256}`);
+    notify('success', `${label}。SHA-256：${downloaded.fileSha256}`);
     return downloaded;
   };
   const download = (run: BackupRun) =>
@@ -510,7 +518,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   );
   const scheduleLabel = status?.schedulerReady
     ? status.mode === 'vercel'
-      ? '每日 Cron 已就绪'
+      ? 'Vercel Cron 已就绪'
       : 'Linux worker 已就绪'
     : status?.mode === 'vercel'
       ? '仅手动投递；未配置 Cron'
@@ -555,6 +563,90 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           </span>
         </div>
       </div>
+      {(status?.mode === 'local' || status?.mode === 'vercel') && (
+        <div className="set-backup__target set-backup__schedule">
+          <div className="set-backup__target-head">
+            <div className="set-backup__target-title">
+              <span className="set-backup__target-icon">
+                <Clock3 size={17} />
+              </span>
+              <div>
+                <h3 className="set-card__title">自动备份计划</h3>
+                <p className="set-backup__target-kicker">
+                  {status.mode === 'vercel'
+                    ? 'Vercel 按每日 Cron 检查，并按所选频率生成到已启用的 GitHub 或邮件目标'
+                    : 'Linux worker 按所选频率创建备份并保存到本地'}
+                </p>
+              </div>
+            </div>
+            <span className={`set-backup__status is-${status.schedulerReady ? 'good' : 'warn'}`}>
+              {status.schedulerReady ? '已就绪' : status.mode === 'vercel' ? '需配置 Cron' : '需配置 worker'}
+            </span>
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <label className="set-label" htmlFor="backup-automatic">
+              自动备份
+            </label>
+            <Switch
+              id="backup-automatic"
+              ariaLabel="自动备份"
+              checked={automatic}
+              disabled={!status || busy || (!status.schedulerReady && !automatic)}
+              onChange={setAutomatic}
+            />
+            <span className="set-note">
+              {status.schedulerReady
+                ? status.mode === 'vercel'
+                  ? '需要至少一个已启用的 GitHub 或邮件目标'
+                  : '保存到 Linux 本地备份目录'
+                : status.mode === 'vercel'
+                  ? '需配置 CRON_SECRET 与 Vercel Cron'
+                  : '需配置持久存储和任务运行器'}
+            </span>
+          </div>
+          <div className="set-row set-backup__settings-row">
+            <span className="set-label">自动备份频率</span>
+            <InlineSelect
+              className="set-input set-backup__retention"
+              value={frequency}
+              disabled={busy}
+              ariaLabel="自动备份频率"
+              onChange={(value) => setFrequency(value === 'weekly' ? 'weekly' : 'daily')}
+              options={FREQUENCY_OPTIONS}
+            />
+            <span className="set-note">{frequency === 'weekly' ? '每周按上海时间周一创建' : '每天创建一份'}</span>
+            {status.mode === 'vercel' && (
+              <button
+                className="set-btn"
+                disabled={busy || (automatic && !status.schedulerReady)}
+                onClick={() => void saveConfig()}
+              >
+                保存
+              </button>
+            )}
+          </div>
+          {status.mode === 'local' && (
+            <div className="set-row set-backup__settings-row">
+              <span className="set-label">保留份数</span>
+              <InlineSelect
+                className="set-input set-backup__retention"
+                value={String(retention)}
+                disabled={busy}
+                ariaLabel="自动备份保留份数"
+                onChange={(value) => setRetention(Number(value))}
+                options={RETENTION_OPTIONS}
+              />
+              <button
+                className="set-btn"
+                disabled={busy || (automatic && !status.schedulerReady)}
+                onClick={() => void saveConfig()}
+              >
+                保存
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {webBackupEnabled && (
         <div className="set-backup__overview" aria-label="备份工作方式">
           <div className="set-backup__overview-item">
@@ -606,55 +698,6 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
             <button className="set-btn" disabled={busy} onClick={() => void act(async () => {})}>
               <RefreshCw size={15} />
               刷新记录
-            </button>
-          </div>
-        </div>
-      )}
-      {status?.mode === 'local' && (
-        <div className="set-backup__target set-backup__schedule">
-          <div className="set-backup__target-head">
-            <div className="set-backup__target-title">
-              <span className="set-backup__target-icon">
-                <Clock3 size={17} />
-              </span>
-              <div>
-                <h3 className="set-card__title">自动备份计划</h3>
-                <p className="set-backup__target-kicker">每天自动创建；需先确保 Linux worker 已运行</p>
-              </div>
-            </div>
-            <span className={`set-backup__status is-${status.schedulerReady ? 'good' : 'warn'}`}>
-              {status.schedulerReady ? '已就绪' : '需配置 worker'}
-            </span>
-          </div>
-          <div className="set-row set-backup__settings-row">
-            <label className="set-label" htmlFor="backup-automatic">
-              每日自动备份
-            </label>
-            <Switch
-              id="backup-automatic"
-              ariaLabel="每日自动备份"
-              checked={automatic}
-              disabled={!status || busy || (!status.schedulerReady && !automatic)}
-              onChange={setAutomatic}
-            />
-            <span className="set-note">{status?.schedulerReady ? '每天自动执行' : '需配置持久存储和任务运行器'}</span>
-          </div>
-          <div className="set-row set-backup__settings-row">
-            <label className="set-label">自动备份保留份数</label>
-            <InlineSelect
-              className="set-input set-backup__retention"
-              value={String(retention)}
-              disabled={busy}
-              ariaLabel="自动备份保留份数"
-              onChange={(value) => setRetention(Number(value))}
-              options={RETENTION_OPTIONS}
-            />
-            <button
-              className="set-btn"
-              disabled={busy || !status || (automatic && !status.schedulerReady)}
-              onClick={() => void saveConfig()}
-            >
-              保存
             </button>
           </div>
         </div>
@@ -959,7 +1002,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
                   : '查看本机保存的备份、投递状态和校验信息。'}
               </p>
             </div>
-            <span className="set-backup__count">{status.runs.length} 份</span>
+            <span className="set-backup__count">{status.runs.length} 条</span>
           </div>
           {status.runs.map((run) => (
             <div className="set-backup__run" key={run.id}>
@@ -1031,19 +1074,24 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           ))}
         </div>
       )}
-      {status?.hasMore && (
-        <button
-          className="set-btn"
-          disabled={busy}
-          onClick={() =>
-            void act(async () => {
-              const next = await request(`/api/backups?offset=${status.runs.length}`);
-              setStatus({ ...next, runs: [...status.runs, ...next.runs] });
-            }, false)
-          }
-        >
-          加载更多备份
-        </button>
+      {status && status.runs.length > 0 && (historyOffset > 0 || status.hasMore) && (
+        <div className="set-backup__pagination" aria-label="备份记录分页">
+          <button
+            className="set-btn"
+            disabled={busy || historyOffset === 0}
+            onClick={() => void act(() => refresh(Math.max(0, historyOffset - 10)), false, '正在加载备份记录…')}
+          >
+            上一页
+          </button>
+          <span className="set-backup__count">第 {Math.floor(historyOffset / 10) + 1} 页</span>
+          <button
+            className="set-btn"
+            disabled={busy || !status?.hasMore}
+            onClick={() => void act(() => refresh(historyOffset + 10), false, '正在加载备份记录…')}
+          >
+            下一页
+          </button>
+        </div>
       )}
       {status?.mode === 'windows' && (
         <>
@@ -1144,16 +1192,6 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           </div>
         )}
       </div>
-      {error && (
-        <p className="set-note set-note--warn" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="set-note" role="status" aria-live="polite">
-          {notice}
-        </p>
-      )}
     </section>
   );
 }
