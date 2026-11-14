@@ -50,6 +50,9 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   // 教室设备
   'device.setup': '绑定教室设备',
   'device.pairing-code.issue': '生成设备配对码',
+  'device.pairing-code.enable': '启用设备配对码',
+  'device.pairing-code.disable': '停用设备配对码',
+  'device.pairing-code.delete': '删除设备配对码',
   'device.pair': '完成设备配对',
   'device.role.management': '把设备设为管理端',
   'device.role.class-terminal': '把设备设为班级终端',

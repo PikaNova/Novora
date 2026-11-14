@@ -39,6 +39,7 @@ export default function LocalSettingsPage() {
   const exam = getAppSettings().exam;
   const schoolDesignRule = exam.designPolicy.rules.find((rule) => rule.scope === 'school');
   const [classId, setClassId] = useState(initial.exam.selectedClassId);
+  const [pairingMode, setPairingMode] = useState<'code' | 'class' | null>(null);
   const [design, setDesign] = useState(getDesignId());
   const [motion, setMotion] = useState<MotionMode>(initial.general.motionMode);
   const [fonts, setFonts] = useState<TypographySettings>(initial.general.typography);
@@ -72,7 +73,7 @@ export default function LocalSettingsPage() {
           <div className="set-card__head">
             <h2 className="set-card__title">
               <School />
-              设备配对
+              {pairingMode === 'code' ? '设备配对' : '班级选择'}
             </h2>
             {!exam.grades.length && (
               <button className="set-btn set-btn--ghost" onClick={() => void refresh(true)}>
@@ -87,19 +88,23 @@ export default function LocalSettingsPage() {
                 : '暂时没有可选择的班级，请检查网络或由管理员完成初始化。'}
             </p>
           )}
-          <p className="set-card__lead">
-            当前班级：
-            {getCachedDeviceBinding()?.classId
-              ? exam.classes.find((item) => item.id === classId)?.name || '已绑定'
-              : '未配对'}
-          </p>
+          {pairingMode === 'code' && (
+            <p className="set-card__lead">
+              当前班级：
+              {getCachedDeviceBinding()?.classId
+                ? exam.classes.find((item) => item.id === classId)?.name || '已绑定'
+                : '未配对'}
+            </p>
+          )}
           <DevicePairingForm
             initialGrades={exam.grades}
             initialClasses={exam.classes}
+            variant="settings"
+            onModeChange={setPairingMode}
             onPaired={(binding) => {
               setClassId(binding.classId);
               updateExamSettings({ selectedGradeId: binding.gradeId, selectedClassId: binding.classId });
-              notify('success', '本机已完成设备配对。');
+              notify('success', pairingMode === 'class' ? '本机已切换为该班级考试端。' : '本机已完成设备配对。');
             }}
           />
         </section>

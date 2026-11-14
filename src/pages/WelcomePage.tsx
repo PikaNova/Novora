@@ -102,6 +102,7 @@ export default function WelcomePage() {
   const [remoteBinding, setRemoteBinding] = useState<DeviceBinding | null | undefined>(() => getCachedDeviceBinding());
   const [grades, setGrades] = useState(() => sortedGrades(initialExam.grades));
   const [classes, setClasses] = useState(() => sortedClasses(initialExam.classes));
+  const [pairingMode, setPairingMode] = useState<'code' | 'class' | null>(null);
   const { syncState, refresh } = useExamSync({
     intervalMs: 10000,
     minRefreshMs: 5000,
@@ -508,22 +509,34 @@ export default function WelcomePage() {
               </button>
             )}
             <span className="welcome-class-dialog__eyebrow">本设备用途</span>
-            <h2 id="welcome-class-title">配对班级考试端</h2>
+            <h2 id="welcome-class-title">
+              {pairingMode === 'code'
+                ? '配对班级考试端'
+                : pairingMode === 'class'
+                  ? '绑定班级考试端'
+                  : '正在读取绑定方式…'}
+            </h2>
             <p>
               {remoteBinding?.revoked
                 ? '此设备已被管理员删除，请重新选择设备用途。'
-                : '按管理员设置选择班级，或使用配对码完成绑定。'}
+                : pairingMode === 'class'
+                  ? '标记“已绑定”的班级仍可选择，确认并通过管理员授权后会由本机接替原考试端。'
+                  : pairingMode === 'code'
+                    ? '请输入管理员提供的配对码完成绑定。'
+                    : '正在读取绑定方式…'}
             </p>
             {!classDataLoading ? (
               <div className="welcome-class-options">
                 <DevicePairingForm
                   initialGrades={grades}
                   initialClasses={classes}
+                  variant="welcome"
+                  onModeChange={setPairingMode}
                   onPaired={(binding) => {
                     updateExamSettings({ selectedGradeId: binding.gradeId, selectedClassId: binding.classId });
                     setRemoteBinding(binding);
                     setClassPromptOpen(false);
-                    notify('success', '本机已完成设备配对。');
+                    notify('success', pairingMode === 'class' ? '本机已绑定为该班级考试端。' : '本机已完成设备配对。');
                     resetIdle();
                   }}
                 />

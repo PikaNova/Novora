@@ -91,8 +91,8 @@ export async function handleDeviceBinding(req: VercelRequest, res: VercelRespons
       WHERE device_instances.is_management=FALSE AND device_instances.device_credential_hash=${credential ? hashDeviceSecret(credential) : ''}
       RETURNING instance_id
     ), plugins AS (
-      UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
-      WHERE viewer_instance_id=${instanceId} AND EXISTS(SELECT 1 FROM bound)
+      UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, updated_at=${now}
+      WHERE viewer_instance_id=${instanceId} AND paired=TRUE AND EXISTS(SELECT 1 FROM bound)
       RETURNING plugin_instance_id
     ) SELECT instance_id FROM bound`,
   ]);
@@ -106,6 +106,7 @@ export async function handleDeviceBinding(req: VercelRequest, res: VercelRespons
 }
 
 export async function handleDevicePair(req: VercelRequest, res: VercelResponse): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') {
     res.status(405).json({ ok: false, error: 'Method not allowed' });
     return;
@@ -158,53 +159,108 @@ export async function handleDevicePair(req: VercelRequest, res: VercelResponse):
   if (!(await acquireWriteSlotOrReject(req, res))) return;
   const now = Date.now();
   const deviceCredential = createDeviceCredential();
-  const transactionResults = await sql.transaction((transaction) => [
-    transaction`SELECT pg_advisory_xact_lock(780214031)`,
-    transaction`
-    WITH reserved AS (
-      UPDATE device_pairing_codes AS code
-      SET consumed_at=${now}
-      WHERE code.code_hash=${codeHash} AND code.consumed_at IS NULL AND code.invalidated_at IS NULL AND code.expires_at>${now}
-        AND EXISTS (
-          SELECT 1 FROM exam_data
-          WHERE id=1 AND exam_metadata->>'devicePairingCodesEnabled'='true'
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM device_instances AS occupied
-          WHERE occupied.class_id=code.class_id AND occupied.revoked=FALSE
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM device_instances AS existing
-          WHERE existing.instance_id=${instanceId}
-            AND (existing.is_management=TRUE OR (existing.revoked=FALSE
-              AND (existing.grade_id<>code.grade_id OR existing.class_id<>code.class_id)))
-        )
-      RETURNING grade_id, class_id
-    )
-    INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, management_actor_id,
-      management_role_name, management_scope_label, device_credential_hash, updated_at)
-    SELECT ${instanceId}, reserved.grade_id, reserved.class_id, FALSE, FALSE, 0, '', '', ${hashDeviceSecret(deviceCredential)}, ${now}
-    FROM reserved
-    ON CONFLICT (instance_id) DO UPDATE SET grade_id=EXCLUDED.grade_id, class_id=EXCLUDED.class_id, revoked=FALSE,
-      is_management=FALSE, management_actor_id=0, management_role_name='', management_scope_label='',
-      device_credential_hash=EXCLUDED.device_credential_hash, updated_at=EXCLUDED.updated_at
-    WHERE device_instances.is_management=FALSE
-    RETURNING grade_id, class_id, updated_at
-  `,
+  // The lock statement completes before the next statement takes its snapshot.
+  // Keep this batched transaction compatible with both PostgreSQL and Neon HTTP.
+  const transactionResults = await sql.transaction((tx) => [
+    tx`SELECT pg_advisory_xact_lock(780214031)`,
+    tx`WITH candidate AS MATERIALIZED (
+      SELECT code.* FROM device_pairing_codes code
+      WHERE code_hash=${codeHash} AND consumed_at IS NULL AND invalidated_at IS NULL
+        AND expires_at>(extract(epoch FROM clock_timestamp()) * 1000)::bigint
+      FOR UPDATE
+    ), decision AS MATERIALIZED (
+      SELECT candidate.*, CASE
+        WHEN school.exam_metadata->>'devicePairingCodesEnabled' IS DISTINCT FROM 'true' THEN 'PAIRING_DISABLED'
+        WHEN NOT EXISTS (
+          SELECT 1 FROM app_users u JOIN app_roles r ON r.id=u.role_id
+          WHERE u.id=candidate.created_by AND u.status='active' AND u.must_change_password=FALSE
+            AND (r.permissions ? '*' OR (r.permissions ? 'device.bind' AND EXISTS (
+              SELECT 1 FROM app_user_scopes scope WHERE scope.user_id=u.id AND (
+                scope.scope_type='all'
+                OR (scope.scope_type='grade' AND scope.grade_id=candidate.grade_id)
+                OR (scope.scope_type='class' AND scope.grade_id=candidate.grade_id AND scope.class_id=candidate.class_id)
+              )
+            )))
+        ) THEN 'ISSUER_FORBIDDEN'
+        WHEN NOT COALESCE(school.classes @> jsonb_build_array(jsonb_build_object('id', candidate.class_id, 'gradeId', candidate.grade_id)), FALSE)
+          THEN 'CLASS_NOT_FOUND'
+        WHEN EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND is_management=TRUE)
+          THEN 'MANAGEMENT_DEVICE'
+        WHEN school.exam_metadata->>'devicePairingAllowReplacement' IS DISTINCT FROM 'true'
+          AND EXISTS (SELECT 1 FROM device_instances occupied
+            WHERE occupied.class_id=candidate.class_id AND occupied.revoked=FALSE AND occupied.instance_id<>${instanceId})
+          THEN 'CLASS_DEVICE_EXISTS'
+        ELSE '' END AS error_code
+      FROM candidate LEFT JOIN exam_data school ON school.id=1
+    ), bound AS (
+      INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, management_actor_id,
+        management_role_name, management_scope_label, device_credential_hash, updated_at)
+      SELECT ${instanceId}, grade_id, class_id, FALSE, FALSE, 0, '', '', ${hashDeviceSecret(deviceCredential)}, ${now}
+      FROM decision WHERE error_code=''
+      ON CONFLICT (instance_id) DO UPDATE SET grade_id=EXCLUDED.grade_id, class_id=EXCLUDED.class_id, revoked=FALSE,
+        is_management=FALSE, management_actor_id=0, management_role_name='', management_scope_label='',
+        guest_token_version=device_instances.guest_token_version+1, temporary_command=NULL,
+        device_credential_hash=EXCLUDED.device_credential_hash, updated_at=EXCLUDED.updated_at
+      WHERE device_instances.is_management=FALSE
+      RETURNING grade_id, class_id, updated_at
+    ), replaced AS (
+      UPDATE device_instances SET revoked=TRUE, device_credential_hash='', guest_token_version=guest_token_version+1,
+        temporary_command=NULL, updated_at=${now}
+      WHERE instance_id<>${instanceId} AND revoked=FALSE AND class_id IN (SELECT class_id FROM bound)
+      RETURNING instance_id
+    ), plugins AS (
+      UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='',
+        pair_token_hash=NULL, pair_expires_at=NULL, updated_at=${now}
+      WHERE viewer_instance_id IN (SELECT instance_id FROM replaced)
+        OR (viewer_instance_id=${instanceId} AND EXISTS(SELECT 1 FROM bound))
+      RETURNING plugin_instance_id
+    ), commands AS (
+      UPDATE device_commands SET status='expired', failure_reason='设备重新配对，原指令已失效'
+      WHERE status IN ('pending','claimed') AND (instance_id IN (SELECT instance_id FROM replaced)
+        OR (instance_id=${instanceId} AND EXISTS(SELECT 1 FROM bound)))
+      RETURNING id
+    ), consumed AS (
+      UPDATE device_pairing_codes SET consumed_at=${now}
+      WHERE code_hash=${codeHash} AND EXISTS(SELECT 1 FROM bound) RETURNING code_id
+    ) SELECT decision.error_code, bound.grade_id, bound.class_id, bound.updated_at,
+        (SELECT count(*)::int FROM replaced) AS replaced_count
+      FROM decision LEFT JOIN bound ON TRUE`,
   ]);
-  const rows = transactionResults[1] as unknown as Array<{
-    grade_id: string;
-    class_id: string;
-    updated_at: number | string;
-  }>;
-  const device = rows[0];
+  const device = transactionResults[1][0] as
+    | {
+        error_code: string;
+        grade_id: string | null;
+        class_id: string | null;
+        updated_at: number | string | null;
+        replaced_count: number;
+      }
+    | undefined;
   if (!device) {
-    res.status(409).json({ ok: false, error: '配对码无法用于此设备，或班级已绑定其他设备' });
+    res.status(400).json({ ok: false, code: 'INVALID_PAIRING_CODE', error: '配对码无效、已使用或已过期' });
     return;
   }
-  await sql`UPDATE classisland_plugin_instances SET grade_id=${device.grade_id}, class_id=${device.class_id}, updated_at=${now}
-    WHERE viewer_instance_id=${instanceId} AND paired=TRUE`;
-  await writeAudit(issuer, 'device.pair', 'device', instanceId, { gradeId: device.grade_id, classId: device.class_id });
+  if (device.error_code || !device.class_id) {
+    const errors: Record<string, { status: number; message: string }> = {
+      PAIRING_DISABLED: { status: 403, message: '管理员已关闭配对码，请刷新后使用班级选择绑定' },
+      ISSUER_FORBIDDEN: { status: 403, message: '配对码签发账号已无权管理该班级，请重新生成配对码' },
+      CLASS_NOT_FOUND: { status: 400, message: '配对码指定的班级已不存在，请重新生成配对码' },
+      MANAGEMENT_DEVICE: { status: 403, message: '管理设备不能通过配对码换绑，请使用管理员设备管理' },
+      CLASS_DEVICE_EXISTS: { status: 409, message: '该班级已有考试端，系统未允许自动替换；配对码仍可使用。' },
+    };
+    const error = errors[device.error_code] ?? {
+      status: 409,
+      message: '设备状态已变化，请刷新后重试；配对码仍可使用。',
+    };
+    res
+      .status(error.status)
+      .json({ ok: false, code: device.error_code || 'DEVICE_STATE_CHANGED', error: error.message });
+    return;
+  }
+  await writeAudit(issuer, 'device.pair', 'device', instanceId, {
+    gradeId: device.grade_id,
+    classId: device.class_id,
+    replacedCount: device.replaced_count,
+  });
   res.status(200).json({
     ok: true,
     deviceCredential,

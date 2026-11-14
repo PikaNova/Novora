@@ -3,7 +3,7 @@ export const MIN_PAIRING_MINUTES = 1;
 export const MAX_PAIRING_MINUTES = 1440;
 export const MAX_PAIRING_BATCH = 100;
 
-export type DevicePairingSettings = { enabled: boolean; expiresInMinutes: number };
+export type DevicePairingSettings = { enabled: boolean; expiresInMinutes: number; allowDeviceReplacement: boolean };
 export type DevicePairingCodeInfo = {
   id: string;
   gradeId: string;
@@ -13,6 +13,7 @@ export type DevicePairingCodeInfo = {
   consumedAt: number | null;
   status: 'pending' | 'used' | 'expired' | 'disabled' | 'bound';
   code?: string;
+  disabled?: boolean;
 };
 
 export function readPairingSettings(metadata: unknown): DevicePairingSettings {
@@ -20,6 +21,7 @@ export function readPairingSettings(metadata: unknown): DevicePairingSettings {
   const minutes = source.devicePairingCodeMinutes;
   return {
     enabled: source.devicePairingCodesEnabled === true,
+    allowDeviceReplacement: source.devicePairingAllowReplacement === true,
     expiresInMinutes:
       typeof minutes === 'number' &&
       Number.isInteger(minutes) &&

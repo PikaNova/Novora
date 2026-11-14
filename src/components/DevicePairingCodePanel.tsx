@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import type { SchoolClass, SchoolGrade } from '../types/school';
 import type { DevicePairingCodeInfo } from '../shared/devicePairing';
-import { createDevicePairingCodes, fetchDevicePairingCodes } from '../services/classBinding';
+import { createDevicePairingCodes, fetchDevicePairingCodes, manageDevicePairingCodes } from '../services/classBinding';
+import { confirmDialog } from '../services/appDialog';
 import { nowMs, subscribeClock } from '../utils/timeSource';
 import ClassMultiPicker from './ClassMultiPicker';
 import InlineSelect from './InlineSelect';
@@ -22,6 +23,7 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
   const [gradeId, setGradeId] = useState(orderedGrades[0]?.id ?? '');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [codes, setCodes] = useState<DevicePairingCodeInfo[]>([]);
+  const [selectedCodeIds, setSelectedCodeIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copiedId, setCopiedId] = useState('');
@@ -33,18 +35,18 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
   const mounted = useRef(true);
   const generation = useRef(0);
 
-  const refresh = useCallback(async () => {
-    if (refreshing.current || document.visibilityState === 'hidden') return;
+  const refresh = useCallback(async (force = false) => {
+    if ((!force && refreshing.current) || document.visibilityState === 'hidden') return;
     refreshing.current = true;
     const requestGeneration = generation.current;
     try {
       const list = await fetchDevicePairingCodes();
       if (!mounted.current) return;
       setEnabled(list.enabled);
-      if (generation.current === requestGeneration)
-        setCodes((current) =>
-          list.codes.map((item) => ({ ...item, code: current.find((entry) => entry.id === item.id)?.code })),
-        );
+      if (generation.current === requestGeneration) {
+        setCodes(list.codes);
+        setSelectedCodeIds((current) => current.filter((id) => list.codes.some((item) => item.id === id)));
+      }
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : '配对码状态刷新失败');
     } finally {
@@ -56,11 +58,12 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
     mounted.current = true;
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
-    window.addEventListener('focus', refresh);
+    const onFocus = () => void refresh();
+    window.addEventListener('focus', onFocus);
     return () => {
       mounted.current = false;
       window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', onFocus);
     };
   }, [refresh]);
 
@@ -88,12 +91,47 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
     }
   };
 
+  const manage = async (ids: string[], operation: 'enable' | 'disable' | 'delete') => {
+    if (busy || !ids.length || ids.length > 100) return;
+    if (
+      operation === 'delete' &&
+      !(await confirmDialog({
+        title: `删除 ${ids.length} 条配对码`,
+        message: '未使用的配对码将立即失效，已绑定设备不受影响。',
+        tone: 'danger',
+        confirmLabel: '删除',
+      }))
+    )
+      return;
+    generation.current += 1;
+    setBusy(true);
+    setError('');
+    try {
+      await manageDevicePairingCodes(ids, operation);
+      generation.current += 1;
+      setSelectedCodeIds((current) => current.filter((id) => !ids.includes(id)));
+      await refresh(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '配对码操作失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const selectedCodes = codes.filter((item) => selectedCodeIds.includes(item.id));
+  const canEnableSelected =
+    enabled &&
+    selectedCodes.length > 0 &&
+    selectedCodes.every((item) => item.disabled && !item.consumedAt && item.expiresAt > now);
+  const canDisableSelected =
+    selectedCodes.length > 0 &&
+    selectedCodes.every((item) => !item.disabled && !item.consumedAt && item.expiresAt > now);
+
   return (
     <section className="device-code-manager" aria-labelledby="device-code-manager-title">
       <header className="device-code-manager__heading">
         <div>
           <h3 id="device-code-manager-title">设备配对码</h3>
-          <p>按班级批量生成；明文仅在生成后显示，离开本页后无法再次查看。</p>
+          <p>按班级批量生成，刷新后仍可查看配对码；支持单独或批量管理。</p>
         </div>
         <button
           type="button"
@@ -101,6 +139,7 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
           onClick={() => void refresh()}
           title="刷新配对码状态"
           aria-label="刷新配对码状态"
+          disabled={busy}
         >
           <RefreshCw size={15} />
         </button>
@@ -161,6 +200,45 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
           {error}
         </p>
       )}
+      {codes.length > 0 && (
+        <div className="device-code-manager__batch">
+          <label className="admin-check">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={codes.length > 0 && codes.every((item) => selectedCodeIds.includes(item.id))}
+              onChange={(event) => setSelectedCodeIds(event.target.checked ? codes.map((item) => item.id) : [])}
+            />
+            全选
+          </label>
+          <span>已选择 {selectedCodeIds.length} 条</span>
+          <button
+            type="button"
+            className="admin-btn"
+            disabled={busy || selectedCodeIds.length > 100 || !canEnableSelected}
+            onClick={() => void manage(selectedCodeIds, 'enable')}
+          >
+            批量启用
+          </button>
+          <button
+            type="button"
+            className="admin-btn"
+            disabled={busy || selectedCodeIds.length > 100 || !canDisableSelected}
+            onClick={() => void manage(selectedCodeIds, 'disable')}
+          >
+            批量停用
+          </button>
+          <button
+            type="button"
+            className="admin-btn admin-btn--danger"
+            disabled={busy || !selectedCodeIds.length || selectedCodeIds.length > 100}
+            onClick={() => void manage(selectedCodeIds, 'delete')}
+          >
+            批量删除
+          </button>
+          {selectedCodeIds.length > 100 && <span role="alert">每次最多操作 100 条</span>}
+        </div>
+      )}
       <div className="device-code-manager__list" aria-live="polite">
         {!codes.length ? (
           <p className="device-code-manager__empty">还没有配对码记录</p>
@@ -176,9 +254,22 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
             return (
               <article className={`device-code-row is-${item.status}`} key={item.id}>
                 <div className="device-code-row__class">
-                  <strong>
-                    {gradeName} · {className}
-                  </strong>
+                  <label className="device-code-row__select admin-check">
+                    <input
+                      type="checkbox"
+                      aria-label={`选择${gradeName}${className}配对码`}
+                      disabled={busy}
+                      checked={selectedCodeIds.includes(item.id)}
+                      onChange={(event) =>
+                        setSelectedCodeIds((current) =>
+                          event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id),
+                        )
+                      }
+                    />
+                    <strong>
+                      {gradeName} · {className}
+                    </strong>
+                  </label>
                   <span>{statusLabels[item.status]}</span>
                 </div>
                 {item.code ? (
@@ -188,7 +279,7 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
                     ))}
                   </div>
                 ) : (
-                  <span className="device-code-row__hidden">明文仅在生成时显示</span>
+                  <span className="device-code-row__hidden">旧码无法恢复明文，请重新生成</span>
                 )}
                 <div className="device-code-row__meta">
                   <span>
@@ -219,6 +310,26 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
                       {copiedId === item.id ? <Check size={15} /> : <Copy size={15} />}
                     </button>
                   )}
+                </div>
+                <div className="device-code-row__actions">
+                  <button
+                    type="button"
+                    className="admin-btn"
+                    disabled={
+                      busy || !!item.consumedAt || item.expiresAt <= now || (item.disabled === true && !enabled)
+                    }
+                    onClick={() => void manage([item.id], item.disabled ? 'enable' : 'disable')}
+                  >
+                    {item.disabled ? '启用' : '停用'}
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn admin-btn--danger"
+                    disabled={busy}
+                    onClick={() => void manage([item.id], 'delete')}
+                  >
+                    删除
+                  </button>
                 </div>
               </article>
             );

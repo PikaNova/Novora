@@ -3110,8 +3110,8 @@
 .class-management {
   grid-column: 1/-1;
   width: 100%;
-  max-width: 900px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   padding: 22px;
   box-sizing: border-box;
 }
@@ -3199,7 +3199,7 @@
 }
 .class-management__list {
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  max-width: 900px;
+  max-width: none;
 }
 .class-management__row {
   grid-template-columns: auto minmax(0, 1fr) auto;

@@ -26,6 +26,14 @@ import {
   type DevicePairingCodeInfo,
 } from '../../../src/shared/devicePairing.js';
 import { createDeviceCredential } from '../deviceCredentials.js';
+import { encryptSecret, decryptSecret } from '../../_platformUsage/crypto.js';
+
+async function pairingDisplaySecret(): Promise<string> {
+  const rows = await database()`SELECT token_secret FROM app_auth WHERE id=1`;
+  const secret = rows[0]?.token_secret;
+  if (typeof secret !== 'string' || !secret) throw new Error('配对码加密密钥不可用');
+  return secret;
+}
 
 function canManageDevice(
   actor: AdminActor,
@@ -159,7 +167,7 @@ export async function handleDeviceBindingOptions(req: VercelRequest, res: Vercel
         }
       : {}),
     occupiedClassIds: rows
-      .filter((row) => pairing.enabled && actor && canAccessClass(actor, row.grade_id, row.class_id))
+      .filter((row) => !pairing.enabled || (actor && canAccessClass(actor, row.grade_id, row.class_id)))
       .map((row) => row.class_id)
       .filter(Boolean),
   });
@@ -208,6 +216,7 @@ export async function handleDevicePairingCode(req: VercelRequest, res: VercelRes
   }
   const now = Date.now();
   let codes: DevicePairingCodeInfo[] = [];
+  const displaySecret = await pairingDisplaySecret();
   for (let attempt = 0; attempt < 5 && !codes.length; attempt += 1) {
     const uniqueCodes = new Set<string>();
     const generated = targets.map((target) => {
@@ -218,6 +227,7 @@ export async function handleDevicePairingCode(req: VercelRequest, res: VercelRes
         code,
         id: randomUUID(),
         codeHash: hashDeviceSecret(code),
+        encrypted: encryptSecret(code, displaySecret),
         gradeId: target!.gradeId,
         classId: target!.id,
       };
@@ -227,9 +237,9 @@ export async function handleDevicePairingCode(req: VercelRequest, res: VercelRes
       tx`DELETE FROM device_pairing_codes WHERE expires_at < ${now - 86_400_000} OR consumed_at < ${now - 86_400_000}`,
       tx`WITH candidates AS (
         SELECT * FROM jsonb_to_recordset(${JSON.stringify(generated)}::jsonb)
-          AS c(id text, "codeHash" text, "gradeId" text, "classId" text)
-      ) INSERT INTO device_pairing_codes(code_id, code_hash, grade_id, class_id, created_by, created_at, expires_at)
-      SELECT c.id, c."codeHash", c."gradeId", c."classId", ${actor.id}, ${now}, ${now + settings.expiresInMinutes * 60000}
+          AS c(id text, "codeHash" text, "gradeId" text, "classId" text, encrypted text)
+      ) INSERT INTO device_pairing_codes(code_id, code_hash, grade_id, class_id, created_by, created_at, expires_at, code_encrypted)
+      SELECT c.id, c."codeHash", c."gradeId", c."classId", ${actor.id}, ${now}, ${now + settings.expiresInMinutes * 60000}, c.encrypted
       FROM candidates c, exam_data school
       WHERE school.id=1 AND school.exam_metadata->>'devicePairingCodesEnabled'='true'
         AND COALESCE((school.exam_metadata->>'devicePairingCodeMinutes')::integer, 10)=${settings.expiresInMinutes}
@@ -263,7 +273,8 @@ export async function handleDevicePairingCode(req: VercelRequest, res: VercelRes
 }
 
 export async function handleDevicePairingCodes(req: VercelRequest, res: VercelResponse): Promise<void> {
-  if (req.method !== 'GET') {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') {
     res.status(405).json({ ok: false, error: 'Method not allowed' });
     return;
   }
@@ -271,11 +282,61 @@ export async function handleDevicePairingCodes(req: VercelRequest, res: VercelRe
   if (!actor) return;
   const sql = database();
   await ensureTableOnce();
+  if (req.method === 'POST') {
+    const operation: unknown = req.body?.operation;
+    const rawIds: unknown = req.body?.ids;
+    if (
+      !Array.isArray(rawIds) ||
+      !rawIds.length ||
+      rawIds.length > MAX_PAIRING_BATCH ||
+      rawIds.some((id) => typeof id !== 'string' || !id || id.length > 128) ||
+      (operation !== 'enable' && operation !== 'disable' && operation !== 'delete')
+    ) {
+      res.status(400).json({ ok: false, error: '请选择 1–100 条配对码及有效操作' });
+      return;
+    }
+    const ids = [...new Set(rawIds)] as string[];
+    const now = Date.now();
+    const results = await sql.transaction((tx) => [
+      tx`SELECT pg_advisory_xact_lock(780214031)`,
+      tx`WITH targets AS MATERIALIZED (
+        SELECT code_id FROM device_pairing_codes
+        WHERE code_id=ANY(${ids}::text[]) AND (${allScope(actor)} OR EXISTS (
+          SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(actor.scopes)}::jsonb) AS scope(type text, "gradeId" text, "classId" text)
+          WHERE (scope.type='grade' AND scope."gradeId"=grade_id)
+            OR (scope.type='class' AND scope."gradeId"=grade_id AND scope."classId"=class_id)
+        )) AND (${operation}='delete' OR (consumed_at IS NULL AND expires_at>${now}))
+        AND (${operation}<>'enable' OR EXISTS(SELECT 1 FROM exam_data WHERE id=1 AND exam_metadata->>'devicePairingCodesEnabled'='true'))
+      ), removed AS (
+        DELETE FROM device_pairing_codes WHERE ${operation}='delete' AND code_id IN (SELECT code_id FROM targets)
+          AND (SELECT count(*) FROM targets)=${ids.length} RETURNING code_id
+      ), changed AS (
+        UPDATE device_pairing_codes SET invalidated_at=CASE WHEN ${operation}='disable' THEN ${now}::bigint ELSE NULL END
+        WHERE ${operation}<>'delete' AND code_id IN (SELECT code_id FROM targets)
+          AND (SELECT count(*) FROM targets)=${ids.length} RETURNING code_id
+      ) SELECT code_id FROM removed UNION ALL SELECT code_id FROM changed`,
+    ]);
+    if (results[1].length !== ids.length) {
+      res.status(409).json({ ok: false, error: '所选记录已变化、超出权限范围或已失效，请刷新后重试' });
+      return;
+    }
+    const auditAction =
+      operation === 'enable'
+        ? 'device.pairing-code.enable'
+        : operation === 'disable'
+          ? 'device.pairing-code.disable'
+          : 'device.pairing-code.delete';
+    await writeAudit(actor, auditAction, 'device-pairing-code', ids.join(','), {
+      count: ids.length,
+    });
+    res.status(200).json({ ok: true });
+    return;
+  }
   const settingsRows = await sql`SELECT exam_metadata FROM exam_data WHERE id=1`;
   const settings = readPairingSettings(settingsRows[0]?.exam_metadata);
   const [rows, occupiedRows] = await Promise.all([
-    sql`SELECT code_id, grade_id, class_id, created_at, expires_at, consumed_at, invalidated_at FROM device_pairing_codes
-      WHERE created_at > ${Date.now() - 86_400_000}
+    sql`SELECT code_id, grade_id, class_id, created_at, expires_at, consumed_at, invalidated_at, code_encrypted FROM device_pairing_codes
+      WHERE (created_at > ${Date.now() - 86_400_000} OR expires_at>${Date.now()})
         AND (${allScope(actor)} OR EXISTS (
           SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(actor.scopes)}::jsonb) AS scope(type text, "gradeId" text, "classId" text)
           WHERE (scope.type='grade' AND scope."gradeId"=grade_id) OR (scope.type='class' AND scope."gradeId"=grade_id AND scope."classId"=class_id)
@@ -283,6 +344,7 @@ export async function handleDevicePairingCodes(req: VercelRequest, res: VercelRe
     sql`SELECT DISTINCT grade_id, class_id FROM device_instances WHERE revoked=FALSE AND is_management=FALSE`,
   ]);
   const occupied = new Set(occupiedRows.map((row) => `${row.grade_id}:${row.class_id}`));
+  const displaySecret = await pairingDisplaySecret();
   const codes: DevicePairingCodeInfo[] = rows
     .filter((row) => canAccessClass(actor, String(row.grade_id), String(row.class_id)))
     .map((row) => {
@@ -308,6 +370,8 @@ export async function handleDevicePairingCodes(req: VercelRequest, res: VercelRe
         expiresAt,
         consumedAt,
         status,
+        code: decryptSecret(String(row.code_encrypted ?? ''), displaySecret) ?? undefined,
+        disabled: row.invalidated_at != null,
       };
     });
   res.setHeader('Cache-Control', 'no-store');

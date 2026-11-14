@@ -16,13 +16,20 @@ test('pairing migration: old records, repeat upgrade, fresh inserts and rollback
     await client.query(
       "INSERT INTO device_pairing_codes(code_hash,created_by,created_at,expires_at) VALUES ('old-secret-hash',1,100,200)",
     );
-    const upgrade = readFileSync('migrations/0013_device_pairing_status.sql', 'utf8');
-    await client.query(upgrade);
-    const original = await client.query('SELECT code_id FROM device_pairing_codes');
+    const statusUpgrade = readFileSync('migrations/0013_device_pairing_status.sql', 'utf8');
+    const displayUpgrade = readFileSync('migrations/0014_device_pairing_code_display.sql', 'utf8');
+    await client.query(statusUpgrade);
+    await client.query(displayUpgrade);
+    const original = await client.query('SELECT code_id, code_encrypted FROM device_pairing_codes');
     assert.ok(original.rows[0].code_id);
     assert.notEqual(original.rows[0].code_id, 'old-secret-hash');
-    await client.query(upgrade);
-    assert.deepEqual((await client.query('SELECT code_id FROM device_pairing_codes')).rows, original.rows);
+    assert.equal(original.rows[0].code_encrypted, '', 'legacy entries gain no recoverable plaintext');
+    await client.query(statusUpgrade);
+    await client.query(displayUpgrade);
+    assert.deepEqual(
+      (await client.query('SELECT code_id, code_encrypted FROM device_pairing_codes')).rows,
+      original.rows,
+    );
     await client.query(
       "INSERT INTO device_pairing_codes(code_hash,created_by,created_at,expires_at) VALUES ('new-hash-a',1,100,200),('new-hash-b',1,100,200)",
     );
@@ -30,9 +37,11 @@ test('pairing migration: old records, repeat upgrade, fresh inserts and rollback
       (await client.query('SELECT COUNT(DISTINCT code_id)::int AS count FROM device_pairing_codes')).rows[0].count,
       3,
     );
+    await client.query(readFileSync('migrations/0014_rollback_device_pairing_code_display.sql', 'utf8'));
     await client.query(readFileSync('migrations/0013_rollback_device_pairing_status.sql', 'utf8'));
     assert.equal((await client.query('SELECT COUNT(*)::int AS count FROM device_pairing_codes')).rows[0].count, 3);
-    await client.query(upgrade);
+    await client.query(statusUpgrade);
+    await client.query(displayUpgrade);
     assert.equal(
       (await client.query('SELECT COUNT(DISTINCT code_id)::int AS count FROM device_pairing_codes')).rows[0].count,
       3,

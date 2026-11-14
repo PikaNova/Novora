@@ -848,7 +848,13 @@ test('database device route: replacing a class device revokes and unpairs the ol
 });
 
 test('database device auth: one-time pairing issues a credential and setup rotation invalidates it', async () => {
-  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  await seedExam({
+    grades: [{ id: 'g1' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1' },
+      { id: 'c2', gradeId: 'g1' },
+    ],
+  });
   const disabledIssue = makeRes();
   await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), disabledIssue.res);
   assert.equal(disabledIssue.calls.statusCode, 403, 'pairing codes are opt-in');
@@ -871,6 +877,24 @@ test('database device auth: one-time pairing issues a credential and setup rotat
   const credential = String(paired.calls.body.deviceCredential ?? '');
   assert.ok(credential);
 
+  const nextClassCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c2' }), nextClassCode.res);
+  assert.equal(nextClassCode.calls.statusCode, 200);
+  const rebound = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'paired-device', code: nextClassCode.calls.body.code }),
+    rebound.res,
+  );
+  assert.equal(
+    rebound.calls.statusCode,
+    200,
+    'a valid single-use code authorizes enrollment without the old credential',
+  );
+  assert.deepEqual(rebound.calls.body.binding, { gradeId: 'g1', classId: 'c2', revoked: false, isManagement: false });
+  const rotatedCredential = String(rebound.calls.body.deviceCredential ?? '');
+  assert.ok(rotatedCredential);
+
   const reusedCode = makeRes();
   await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'other-device', code }), reusedCode.res);
   assert.equal(reusedCode.calls.statusCode, 400, 'pairing codes are single use');
@@ -881,10 +905,16 @@ test('database device auth: one-time pairing issues a credential and setup rotat
 
   const authenticatedHeartbeat = makeRes();
   await handleDeviceHeartbeat(
-    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${credential}` }),
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${rotatedCredential}` }),
     authenticatedHeartbeat.res,
   );
   assert.equal(authenticatedHeartbeat.calls.statusCode, 200);
+  const previousCredentialHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${credential}` }),
+    previousCredentialHeartbeat.res,
+  );
+  assert.equal(previousCredentialHeartbeat.calls.statusCode, 401, 'pairing rotates the previous credential');
 
   await releaseWriteSlot();
   const nextIssued = makeRes();
@@ -939,7 +969,7 @@ test('database device auth: one-time pairing issues a credential and setup rotat
 
 test('database device pairing setting survives stale exam snapshot writes', async () => {
   await seedExam({ grades: [], classes: [] });
-  await database()`UPDATE exam_data SET exam_metadata='{"devicePairingCodesEnabled": true, "devicePairingCodeMinutes": 45}'::jsonb WHERE id=1`;
+  await database()`UPDATE exam_data SET exam_metadata='{"devicePairingCodesEnabled": true, "devicePairingCodeMinutes": 45, "devicePairingAllowReplacement": true}'::jsonb WHERE id=1`;
   await releaseWriteSlot();
   const staleSnapshot = await readPayload();
   const written = await post(admin.token, bodyFrom(staleSnapshot, { metadata: {} }));
@@ -949,6 +979,12 @@ test('database device pairing setting survives stale exam snapshot writes', asyn
       enabled: string;
     }>;
   assert.equal(rows[0]?.enabled, 'true');
+  const metadata = (await database()`SELECT exam_metadata FROM exam_data WHERE id=1`)[0].exam_metadata as Record<
+    string,
+    unknown
+  >;
+  assert.equal(metadata.devicePairingCodeMinutes, 45);
+  assert.equal(metadata.devicePairingAllowReplacement, true, 'stale snapshots cannot overwrite the replacement policy');
 });
 
 test('classroom snapshot authenticates binding and blocks cross-class and anonymous reads', async () => {
@@ -1323,8 +1359,26 @@ test('pairing batch: configured TTL, scoped status, consumption and disable/re-e
     records.map((c) => c.classId),
     ['c1'],
   );
-  assert.equal('code' in records[0], false);
+  assert.equal(records[0].code, codes[0].code, 'authorized readers recover digits after refreshing');
   assert.equal('code_hash' in records[0], false);
+  assert.equal('code_encrypted' in records[0], false);
+  const storedCodes = await database()`SELECT code_encrypted FROM device_pairing_codes`;
+  assert.ok(storedCodes.every((row) => typeof row.code_encrypted === 'string' && row.code_encrypted.startsWith('v1.')));
+  assert.ok(storedCodes.every((row) => !codes.some((code) => row.code_encrypted === code.code)));
+
+  const disabledCode = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [codes[1].id], operation: 'disable' }), disabledCode.res);
+  assert.equal(disabledCode.calls.statusCode, 200);
+  const disabledList = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(admin.token, {}), method: 'GET' } as VercelRequest, disabledList.res);
+  assert.equal(
+    (disabledList.calls.body.codes as Array<{ id: string; status: string }>).find((code) => code.id === codes[1].id)
+      ?.status,
+    'disabled',
+  );
+  const enabledCode = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [codes[1].id], operation: 'enable' }), enabledCode.res);
+  assert.equal(enabledCode.calls.statusCode, 200);
   const denied = makeRes();
   await handleDevicePairingCode(makeReq(reader.token, { classIds: ['c1', 'c2'] }), denied.res);
   assert.equal(denied.calls.statusCode, 403);
@@ -1345,6 +1399,125 @@ test('pairing batch: configured TTL, scoped status, consumption and disable/re-e
   const old = makeRes();
   await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'old-code', code: codes[1].code }), old.res);
   assert.equal(old.calls.statusCode, 400);
+  const deletedCode = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [codes[1].id], operation: 'delete' }), deletedCode.res);
+  assert.equal(deletedCode.calls.statusCode, 200, 'expired pairing codes remain deletable');
+  const afterDelete = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(admin.token, {}), method: 'GET' } as VercelRequest, afterDelete.res);
+  assert.equal(
+    (afterDelete.calls.body.codes as Array<{ id: string }>).some((code) => code.id === codes[1].id),
+    false,
+  );
+});
+
+test('pairing management: scoped atomic batches, disable/enable, deletion and single-use protection', async () => {
+  await seedExam({
+    grades: [{ id: 'g1' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1' },
+      { id: 'c2', gradeId: 'g1' },
+    ],
+  });
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), makeRes().res);
+  const issued = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { classIds: ['c1', 'c2'] }), issued.res);
+  assert.equal(issued.calls.statusCode, 200);
+  const codes = issued.calls.body.codes as Array<{ id: string; code: string }>;
+  const ids = codes.map((code) => code.id);
+  await seedRoles();
+  const scoped = await createUser('pairing-manager', 'class_admin', [{ type: 'class', gradeId: 'g1', classId: 'c1' }]);
+  for (const operation of ['enable', 'disable', 'delete']) {
+    const denied = makeRes();
+    await handleDevicePairingCodes(makeReq(scoped.token, { ids, operation }), denied.res);
+    assert.equal(denied.calls.statusCode, 409);
+    assert.equal(
+      Number(
+        (await database()`SELECT count(*) AS count FROM device_pairing_codes WHERE invalidated_at IS NULL`)[0].count,
+      ),
+      2,
+      'mixed-scope batches cannot partially change records',
+    );
+  }
+  const anonymous = makeRes();
+  await handleDevicePairingCodes(makeTopLevelReq('GET'), anonymous.res);
+  assert.equal(anonymous.calls.statusCode, 401);
+  const disabled = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'disable' }), disabled.res);
+  assert.equal(disabled.calls.statusCode, 200);
+  const cannotPair = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'management-probe', code: codes[0].code }),
+    cannotPair.res,
+  );
+  assert.equal(cannotPair.calls.statusCode, 400);
+  const enabled = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'enable' }), enabled.res);
+  assert.equal(enabled.calls.statusCode, 200);
+  const paired = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'management-probe', code: codes[0].code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const cannotRevive = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'enable' }), cannotRevive.res);
+  assert.equal(cannotRevive.calls.statusCode, 409, 'used codes cannot be revived');
+  await database()`UPDATE device_pairing_codes SET expires_at=0 WHERE code_id=${ids[1]}`;
+  const expired = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [ids[1]], operation: 'enable' }), expired.res);
+  assert.equal(expired.calls.statusCode, 409, 'expired codes cannot be revived');
+  const deleted = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'delete' }), deleted.res);
+  assert.equal(deleted.calls.statusCode, 200);
+  assert.equal(Number((await database()`SELECT count(*) AS count FROM device_pairing_codes`)[0].count), 0);
+  const heartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq(
+      'POST',
+      { instanceId: 'management-probe' },
+      { authorization: `Bearer ${paired.calls.body.deviceCredential}` },
+    ),
+    heartbeat.res,
+  );
+  assert.equal(heartbeat.calls.statusCode, 200, 'deleting used codes does not revoke the paired device');
+});
+
+test('legacy class selection: occupied markers and authenticated class switches preserve paired plugins', async () => {
+  await seedExam({
+    grades: [{ id: 'g1', name: '一年级' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1', name: '一班' },
+      { id: 'c2', gradeId: 'g1', name: '二班' },
+    ],
+  });
+  const first = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'legacy-classroom', gradeId: 'g1', classId: 'c1' }),
+    first.res,
+  );
+  assert.equal(first.calls.statusCode, 200);
+  const options = makeRes();
+  await handleDeviceBindingOptions(makeTopLevelReq('GET', {}, {}, { instanceId: 'another-classroom' }), options.res);
+  assert.deepEqual(options.calls.body.occupiedClassIds, ['c1']);
+  assert.equal('bindings' in options.calls.body, false, 'public options disclose class occupancy only');
+  const now = Date.now();
+  await database()`INSERT INTO classisland_plugin_instances(plugin_instance_id, client_secret_hash, viewer_instance_id, grade_id, class_id, paired, created_at, updated_at)
+    VALUES ('legacy-plugin', 'hash', 'legacy-classroom', 'g1', 'c1', TRUE, ${now}, ${now})`;
+  const switched = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq(
+      'POST',
+      { instanceId: 'legacy-classroom', gradeId: 'g1', classId: 'c2' },
+      { authorization: `Bearer ${first.calls.body.deviceCredential}` },
+    ),
+    switched.res,
+  );
+  assert.equal(switched.calls.statusCode, 200);
+  assert.deepEqual(
+    await database()`SELECT paired,grade_id,class_id FROM classisland_plugin_instances WHERE plugin_instance_id='legacy-plugin'`,
+    [{ paired: true, grade_id: 'g1', class_id: 'c2' }],
+  );
 });
 
 test('direct class selection: public names only, credential protection, no anonymous replacement and enabled guard', async () => {
@@ -1398,4 +1571,159 @@ test('direct class selection: public names only, credential protection, no anony
   );
   assert.equal(blocked.calls.statusCode, 403);
   assert.equal(blocked.calls.body.code, 'PAIRING_REQUIRED');
+});
+
+test('pairing replacement: default off preserves code; opt-in revokes old terminal, guest generation, plugin and commands', async () => {
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  const defaults = makeRes();
+  await handleDevicePairingSettings(makeTopLevelReq('GET'), defaults.res);
+  assert.equal(defaults.calls.body.allowDeviceReplacement, false);
+  await releaseWriteSlot();
+  const settings = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), settings.res);
+  assert.equal(settings.calls.body.allowDeviceReplacement, false);
+  const oldCredential = createDeviceCredential();
+  await database()`INSERT INTO device_instances(instance_id,grade_id,class_id,device_credential_hash,updated_at)
+    VALUES ('old-terminal','g1','c1',${hashDeviceSecret(oldCredential)},0)`;
+  await database()`INSERT INTO classisland_plugin_instances(plugin_instance_id,client_secret_hash,viewer_instance_id,grade_id,class_id,paired,pair_token_hash,pair_expires_at,created_at,updated_at)
+    VALUES ('old-plugin','secret-hash','old-terminal','g1','c1',TRUE,'old-pair-token',9999999999999,0,0)`;
+  await database()`INSERT INTO device_commands(id,instance_id,action,created_at,status)
+    VALUES ('old-command','old-terminal','pause',0,'pending')`;
+  const issued = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), issued.res);
+  assert.equal(issued.calls.statusCode, 200);
+  const code = issued.calls.body.code;
+  await releaseWriteSlot();
+  const conflict = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'new-terminal', code, replaceExisting: true }),
+    conflict.res,
+  );
+  assert.equal(conflict.calls.statusCode, 409, 'client flags cannot override the server setting');
+  assert.equal(conflict.calls.body.code, 'CLASS_DEVICE_EXISTS');
+  assert.equal((await database()`SELECT consumed_at FROM device_pairing_codes`)[0].consumed_at, null);
+  assert.equal(
+    (await database()`SELECT revoked FROM device_instances WHERE instance_id='old-terminal'`)[0].revoked,
+    false,
+  );
+  await releaseWriteSlot();
+  const enabled = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true, allowDeviceReplacement: true }), enabled.res);
+  assert.equal(enabled.calls.statusCode, 200);
+  assert.equal(enabled.calls.body.allowDeviceReplacement, true);
+  await releaseWriteSlot();
+  const paired = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'new-terminal', code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const bindings = await database()`SELECT instance_id FROM device_instances WHERE class_id='c1' AND revoked=FALSE`;
+  assert.deepEqual(
+    bindings.map((row) => row.instance_id),
+    ['new-terminal'],
+  );
+  const old = (
+    await database()`SELECT revoked,device_credential_hash,guest_token_version FROM device_instances WHERE instance_id='old-terminal'`
+  )[0];
+  assert.equal(old.revoked, true);
+  assert.equal(old.device_credential_hash, '');
+  assert.equal(Number(old.guest_token_version), 2);
+  const plugin = (
+    await database()`SELECT paired,grade_id,class_id,pair_token_hash FROM classisland_plugin_instances WHERE plugin_instance_id='old-plugin'`
+  )[0];
+  assert.deepEqual(plugin, { paired: false, grade_id: '', class_id: '', pair_token_hash: null });
+  assert.equal((await database()`SELECT status FROM device_commands WHERE id='old-command'`)[0].status, 'expired');
+  const heartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'old-terminal' }, { authorization: `Bearer ${oldCredential}` }),
+    heartbeat.res,
+  );
+  assert.equal(heartbeat.calls.statusCode, 401);
+  const snapshot = makeRes();
+  await handleClassroomSnapshot(
+    makeTopLevelReq('GET', {}, { authorization: `Bearer ${oldCredential}` }, { instanceId: 'old-terminal' }),
+    snapshot.res,
+    Date.now(),
+  );
+  assert.equal(snapshot.calls.statusCode, 403);
+  const current = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq(
+      'POST',
+      { instanceId: 'new-terminal' },
+      { authorization: `Bearer ${paired.calls.body.deviceCredential}` },
+    ),
+    current.res,
+  );
+  assert.equal(current.calls.statusCode, 200);
+});
+
+test('pairing replacement: concurrent codes leave one terminal; management devices and revoked issuers cannot consume codes', async () => {
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(
+    makeReq(admin.token, { enabled: true, allowDeviceReplacement: true }),
+    makeRes().res,
+  );
+  const firstCode = makeRes();
+  const secondCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), firstCode.res);
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), secondCode.res);
+  await releaseWriteSlot();
+  const first = makeRes();
+  const second = makeRes();
+  await Promise.all([
+    handleDevicePair(
+      makeTopLevelReq('POST', { instanceId: 'concurrent-one', code: firstCode.calls.body.code }),
+      first.res,
+    ),
+    handleDevicePair(
+      makeTopLevelReq('POST', { instanceId: 'concurrent-two', code: secondCode.calls.body.code }),
+      second.res,
+    ),
+  ]);
+  assert.equal([first, second].filter(({ calls }) => calls.statusCode === 200).length, 1);
+  assert.equal([first, second].filter(({ calls }) => calls.statusCode === 429).length, 1);
+  const retryId = first.calls.statusCode === 429 ? 'concurrent-one' : 'concurrent-two';
+  const retryCode = first.calls.statusCode === 429 ? firstCode.calls.body.code : secondCode.calls.body.code;
+  await releaseWriteSlot();
+  const retry = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: retryId, code: retryCode }), retry.res);
+  assert.equal(retry.calls.statusCode, 200);
+  assert.deepEqual(
+    (await database()`SELECT instance_id FROM device_instances WHERE class_id='c1' AND revoked=FALSE`).map(
+      (row) => row.instance_id,
+    ),
+    [retryId],
+  );
+
+  const protectedCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), protectedCode.res);
+  await database()`INSERT INTO device_instances(instance_id,is_management,updated_at) VALUES ('protected-manager',TRUE,0)`;
+  await releaseWriteSlot();
+  const denied = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'protected-manager', code: protectedCode.calls.body.code }),
+    denied.res,
+  );
+  assert.equal(denied.calls.statusCode, 403);
+  assert.equal(denied.calls.body.code, 'MANAGEMENT_DEVICE');
+  assert.equal(
+    (await database()`SELECT consumed_at FROM device_pairing_codes WHERE code_id=${protectedCode.calls.body.id}`)[0]
+      .consumed_at,
+    null,
+  );
+  assert.equal((await database()`SELECT revoked FROM device_instances WHERE instance_id=${retryId}`)[0].revoked, false);
+
+  await database()`UPDATE app_users SET status='disabled' WHERE id=${admin.id}`;
+  await releaseWriteSlot();
+  const issuerDenied = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'issuer-probe', code: protectedCode.calls.body.code }),
+    issuerDenied.res,
+  );
+  assert.equal(issuerDenied.calls.statusCode, 403);
+  assert.equal(
+    (await database()`SELECT consumed_at FROM device_pairing_codes WHERE code_id=${protectedCode.calls.body.id}`)[0]
+      .consumed_at,
+    null,
+  );
 });

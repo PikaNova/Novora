@@ -4,10 +4,14 @@ import {
   saveDeviceBinding,
   fetchDeviceBindingOptions,
   fetchDevicePairingSettings,
+  getCachedDeviceBinding,
+  setupManagedDevice,
   type DeviceBinding,
 } from '../services/classBinding';
 import ClassMultiPicker from './ClassMultiPicker';
 import InlineSelect from './InlineSelect';
+import { confirmDialog } from '../services/appDialog';
+import { getAppSettings, updateExamSettings } from '../utils/appSettings';
 import type { SchoolClass, SchoolGrade } from '../types/school';
 import { sortedClasses, sortedGrades } from '../utils/classSettings';
 import '../styles/device-pairing.css';
@@ -18,10 +22,14 @@ export default function DevicePairingForm({
   onPaired,
   initialGrades = EMPTY_GRADES,
   initialClasses = EMPTY_CLASSES,
+  variant = 'welcome',
+  onModeChange,
 }: {
   onPaired: (binding: DeviceBinding) => void;
   initialGrades?: SchoolGrade[];
   initialClasses?: SchoolClass[];
+  variant?: 'welcome' | 'settings';
+  onModeChange?: (mode: 'code' | 'class') => void;
 }) {
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -29,11 +37,26 @@ export default function DevicePairingForm({
   const [mode, setMode] = useState<'loading' | 'code' | 'class'>('loading');
   const [grades, setGrades] = useState(initialGrades);
   const [classes, setClasses] = useState(initialClasses);
-  const [gradeId, setGradeId] = useState('');
+  const [gradeId, setGradeId] = useState(
+    () => getCachedDeviceBinding()?.gradeId || getAppSettings().exam.selectedGradeId,
+  );
+  const [classId, setClassId] = useState(
+    () => getCachedDeviceBinding()?.classId || getAppSettings().exam.selectedClassId,
+  );
+  const [occupiedClassIds, setOccupiedClassIds] = useState<string[]>([]);
+  const [bindingClassId, setBindingClassId] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [choiceBusy, setChoiceBusy] = useState(false);
+
+  useEffect(() => {
+    if (mode !== 'loading') onModeChange?.(mode);
+  }, [mode, onModeChange]);
+
+  useEffect(() => {
+    if (mode === 'code') inputRef.current?.focus();
+  }, [mode]);
 
   useEffect(() => {
     let active = true;
@@ -45,17 +68,14 @@ export default function DevicePairingForm({
         const settings = await fetchDevicePairingSettings();
         if (!active) return;
         if (settings.enabled) {
-          setError('');
           setMode('code');
         } else {
           const options = await fetchDeviceBindingOptions();
           if (!active) return;
           setGrades(options.grades);
           setClasses(options.classes);
-          setError('');
-          setGradeId((current) =>
-            options.grades.some((grade) => grade.id === current) ? current : sortedGrades(options.grades)[0]?.id || '',
-          );
+          setOccupiedClassIds(options.occupiedClassIds);
+          setGradeId((current) => (options.grades.some((grade) => grade.id === current) ? current : ''));
           setMode('class');
           setCode('');
         }
@@ -105,14 +125,51 @@ export default function DevicePairingForm({
     const target = classes.find((item) => item.id === classId);
     if (!target) return;
     setChoiceBusy(true);
+    setBindingClassId(classId);
     setError('');
-    const result = await saveDeviceBinding(target.gradeId, target.id);
-    setChoiceBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    const replace = async () => {
+      if (
+        !(await confirmDialog({
+          title: '该班级已绑定其他设备',
+          message:
+            '继续后将解除原考试端及其 ClassIsland 配对，并将当前设备设为该班级的新考试端。此操作需要登录有该班级设备绑定权限的管理员账号。',
+          tone: 'warning',
+          confirmLabel: '解除旧设备并绑定本机',
+        }))
+      )
+        return false;
+      const result = await setupManagedDevice({
+        bindManagement: false,
+        gradeId: target.gradeId,
+        classId: target.id,
+        replaceExisting: true,
+      });
+      if (result.conflict) throw new Error('班级绑定状态已变化，请刷新后重试');
+      return true;
+    };
+    try {
+      if (occupiedClassIds.includes(classId)) {
+        if (!(await replace())) return;
+      } else {
+        const result = await saveDeviceBinding(target.gradeId, target.id);
+        if (!result.ok) {
+          const options = await fetchDeviceBindingOptions().catch(() => {
+            throw new Error(result.error);
+          });
+          setOccupiedClassIds(options.occupiedClassIds);
+          if (!options.occupiedClassIds.includes(classId)) throw new Error(result.error);
+          if (!(await replace())) return;
+        }
+      }
+      setClassId(target.id);
+      setOccupiedClassIds((current) => current.filter((id) => id !== target.id));
+      onPaired({ gradeId: target.gradeId, classId: target.id, revoked: false, isManagement: false });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '班级绑定失败');
+    } finally {
+      setChoiceBusy(false);
+      setBindingClassId('');
     }
-    onPaired({ gradeId: target.gradeId, classId: target.id, revoked: false, isManagement: false });
   };
 
   if (mode === 'loading')
@@ -129,29 +186,64 @@ export default function DevicePairingForm({
       gradeId: item.gradeId,
       gradeName: availableGrades.find((grade) => grade.id === item.gradeId)?.name ?? '',
       className: item.name,
+      statusLabel: occupiedClassIds.includes(item.id) ? '已绑定' : undefined,
     }));
     return (
-      <div className="device-pairing device-pairing--legacy">
-        <p>选择本机所属班级即可完成绑定。</p>
-        <span>年级</span>
-        <InlineSelect
-          className="set-input"
-          value={gradeId}
-          ariaLabel="选择年级"
-          disabled={choiceBusy}
-          onChange={setGradeId}
-          options={availableGrades.map((grade) => ({ value: grade.id, label: grade.name }))}
-        />
-        <ClassMultiPicker
-          options={options}
-          gradeId={gradeId}
-          selectedIds={[]}
-          onChange={(ids) => void bindSelectedClass(ids[0] || '')}
-          disabled={choiceBusy}
-          single
-          showSearch={false}
-          emptyText="当前年级没有可选择的班级"
-        />
+      <div className={variant === 'settings' ? 'set-fieldset' : 'welcome-class-options'}>
+        <div className={variant === 'settings' ? 'set-row' : 'welcome-class-step'}>
+          <span className={variant === 'settings' ? 'set-label' : undefined}>
+            {variant === 'settings' ? '年级' : '1. 选择年级'}
+          </span>
+          {variant === 'settings' ? (
+            <InlineSelect
+              className="set-input"
+              value={gradeId}
+              ariaLabel="选择年级"
+              disabled={choiceBusy}
+              onChange={(value) => {
+                setGradeId(value);
+                setClassId('');
+                updateExamSettings({ selectedGradeId: value, selectedClassId: '' });
+              }}
+              options={[
+                { value: '', label: '请选择年级' },
+                ...availableGrades.map((grade) => ({ value: grade.id, label: grade.name })),
+              ]}
+            />
+          ) : (
+            <div className="welcome-class-choices" role="listbox" aria-label="选择年级">
+              {availableGrades.map((grade) => (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={gradeId === grade.id}
+                  className={gradeId === grade.id ? 'is-selected' : ''}
+                  key={grade.id}
+                  disabled={choiceBusy}
+                  onClick={() => setGradeId(grade.id)}
+                >
+                  {grade.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {(variant === 'settings' || gradeId) && (
+          <div className={variant === 'settings' ? 'set-row set-row--picker' : 'welcome-class-step'}>
+            <span className={variant === 'settings' ? 'set-label' : undefined}>
+              {variant === 'settings' ? '班级' : '2. 搜索并选择班级'}
+            </span>
+            <ClassMultiPicker
+              options={options}
+              gradeId={gradeId}
+              selectedIds={bindingClassId ? [bindingClassId] : variant === 'settings' && classId ? [classId] : []}
+              onChange={(ids) => void bindSelectedClass(ids[0] || '')}
+              disabled={!gradeId || choiceBusy}
+              single
+              emptyText="当前年级没有可选择的班级"
+            />
+          </div>
+        )}
         {choiceBusy && <p role="status">正在绑定…</p>}
         {error && (
           <p role="alert" className="device-pairing__error">
@@ -165,6 +257,20 @@ export default function DevicePairingForm({
   return (
     <form
       className="device-pairing device-pairing--code"
+      onKeyDown={(event) => {
+        if (event.target === inputRef.current || busy || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (/^\d$/.test(event.key)) {
+          event.preventDefault();
+          submittedCode.current = '';
+          setCode((value) => (value + event.key).slice(0, 6));
+          setError('');
+        } else if (event.key === 'Backspace' || event.key === 'Delete') {
+          event.preventDefault();
+          submittedCode.current = '';
+          setCode((value) => (event.key === 'Delete' ? '' : value.slice(0, -1)));
+          setError('');
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         void submitCode(code);

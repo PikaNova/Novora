@@ -73,6 +73,7 @@ export default function SettingsPage() {
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [pairingCodesEnabled, setPairingCodesEnabled] = useState(false);
   const [pairingMinutes, setPairingMinutes] = useState(10);
+  const [pairingAllowReplacement, setPairingAllowReplacement] = useState(false);
   const [pairingMinutesDraft, setPairingMinutesDraft] = useState('10');
   const [pairingSettingLoading, setPairingSettingLoading] = useState(true);
   const [pairingSettingBusy, setPairingSettingBusy] = useState(false);
@@ -95,6 +96,7 @@ export default function SettingsPage() {
       .then((settings) => {
         setPairingCodesEnabled(settings.enabled);
         setPairingMinutes(settings.expiresInMinutes);
+        setPairingAllowReplacement(settings.allowDeviceReplacement);
         setPairingMinutesDraft(String(settings.expiresInMinutes));
       })
       .catch((error: unknown) => notify('error', error instanceof Error ? error.message : '无法读取设备配对设置'))
@@ -347,6 +349,38 @@ export default function SettingsPage() {
                           }}
                         />
                       </div>
+                    </div>
+                    <div className="set-row">
+                      <div className="set-card--device-pairing__copy">
+                        <label className="set-label">允许配对码替换已绑定设备</label>
+                        <p className="set-note">
+                          开启后，新设备使用有效配对码时自动撤销旧设备及关联插件；每个班级仍只保留一台有效考试端。关闭时需要管理员先处理旧绑定。
+                        </p>
+                      </div>
+                      <Switch
+                        checked={pairingAllowReplacement}
+                        ariaLabel="允许配对码替换已绑定设备"
+                        disabled={!canEditSettings || pairingSettingLoading || pairingSettingBusy}
+                        onChange={async (allowDeviceReplacement) => {
+                          setPairingSettingBusy(true);
+                          try {
+                            const settings = await updateDevicePairingSettings({
+                              enabled: pairingCodesEnabled,
+                              expiresInMinutes: pairingMinutes,
+                              allowDeviceReplacement,
+                            });
+                            setPairingAllowReplacement(settings.allowDeviceReplacement);
+                            notify(
+                              'success',
+                              settings.allowDeviceReplacement ? '已允许配对码替换旧设备' : '已关闭配对码替换旧设备',
+                            );
+                          } catch (cause) {
+                            notify('error', cause instanceof Error ? cause.message : '保存失败');
+                          } finally {
+                            setPairingSettingBusy(false);
+                          }
+                        }}
+                      />
                     </div>
                     <div className="set-row">
                       <label className="set-label" htmlFor="pairing-code-minutes">

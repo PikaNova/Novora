@@ -48,6 +48,8 @@
 - `api/_exams/`：考试 API 的内部模块；路由、数据库、payload、权限、考试记录、公告、设备和时间控制均在此处。
 - [DEVICE-AUTH-AND-SCOPES.md](../DEVICE-AUTH-AND-SCOPES.md)：设备凭据、管理员绑定/可选配对码、班级范围快照读取与认证验证说明。
 - `src/components/DevicePairingForm.tsx`、`src/styles/device-pairing.css`、`src/pages/SettingsPage.tsx`：管理员可选配对码设置与教室端六位数字键盘。
+- 关闭配对码后恢复欢迎页年级按钮、班级搜索及已绑定标记，本地设置保留原班级选择；替换已有设备仍需管理员授权。交互回归：`tests/devicePairingForm.test.ts`；数据库与插件联动：`tests/integration/examData.integration.test.ts`。
+- [版本更新记录/v005.md](../../版本更新记录/v005.md)：恢复关闭配对码后的旧班级绑定体验与授权边界。
 - `api/_exams/routes/settingsRoutes.ts`、`deviceAdminRoutes.ts`、`deviceSelfRoutes.ts`：配对码设置授权、签发与消费约束。
 - `api/exams.ts`、`api/announcements.ts`：对外 API 入口。
 - `src/services/examService.ts`、`src/services/examOutbox.ts`、`src/services/examRecords.ts`：考试读写、离线队列和考试记录。
@@ -59,6 +61,7 @@
 ### 数据库迁移
 
 - `migrations/0013_device_pairing_status.sql` 及对应 rollback：设备配对码列表状态 ID 与停用时间。
+- `migrations/0014_device_pairing_code_display.sql` 及对应 rollback：配对码密文展示字段；旧记录仍不保存明文。
 - `migrations/0003_create_diagnostic_log_tables.sql`
 - `migrations/0004_create_exam_record_tables.sql` 及对应 rollback
 - `migrations/0005_create_exam_announcements.sql` 至 `0008_exam_announcement_ops.sql` 及对应 rollback

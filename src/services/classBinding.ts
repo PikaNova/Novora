@@ -69,7 +69,7 @@ export async function pairDeviceWithCode(code: string): Promise<{ binding: Devic
     API_URL,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...deviceAuthHeaders(getDeviceCredential()) },
       body: JSON.stringify({ action: 'device-pair', instanceId: getInstanceId(), code: code.trim() }),
     },
     15_000,
@@ -136,19 +136,43 @@ export async function fetchDevicePairingCodes(): Promise<DevicePairingSettings &
   if (!response.ok) throw new Error(errorMessage(source, '配对码状态刷新失败'));
   return {
     enabled: source.enabled === true,
+    allowDeviceReplacement: source.allowDeviceReplacement === true,
     expiresInMinutes: Number(source.expiresInMinutes) || 10,
     codes: Array.isArray(source.codes) ? (source.codes as DevicePairingCodeInfo[]) : [],
   };
+}
+
+export async function manageDevicePairingCodes(
+  ids: string[],
+  operation: 'enable' | 'disable' | 'delete',
+): Promise<void> {
+  const response = await fetchWithTimeout(
+    API_URL,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ action: 'device-pairing-codes', ids, operation }),
+    },
+    15_000,
+  );
+  const source = asRecord(await response.json().catch(() => null));
+  if (!response.ok) throw new Error(errorMessage(source, '配对码操作失败'));
 }
 
 export async function fetchDevicePairingSettings(): Promise<DevicePairingSettings> {
   const response = await fetchWithTimeout(`${API_URL}?action=device-pairing-settings`, {}, 15_000);
   const source = asRecord(await response.json().catch(() => null));
   if (!response.ok) throw new Error(errorMessage(source, '无法读取设备配对设置'));
-  return { enabled: source.enabled === true, expiresInMinutes: Number(source.expiresInMinutes) || 10 };
+  return {
+    enabled: source.enabled === true,
+    expiresInMinutes: Number(source.expiresInMinutes) || 10,
+    allowDeviceReplacement: source.allowDeviceReplacement === true,
+  };
 }
 
-export async function updateDevicePairingSettings(settings: DevicePairingSettings): Promise<DevicePairingSettings> {
+export async function updateDevicePairingSettings(
+  settings: Omit<DevicePairingSettings, 'allowDeviceReplacement'> & { allowDeviceReplacement?: boolean },
+): Promise<DevicePairingSettings> {
   const response = await fetchWithTimeout(
     API_URL,
     {
@@ -162,6 +186,7 @@ export async function updateDevicePairingSettings(settings: DevicePairingSetting
   if (!response.ok) throw new Error(errorMessage(source, '保存设备配对设置失败'));
   return {
     enabled: source.enabled === true,
+    allowDeviceReplacement: source.allowDeviceReplacement === true,
     expiresInMinutes: Number(source.expiresInMinutes) || settings.expiresInMinutes,
   };
 }
