@@ -50,6 +50,8 @@
 - `src/components/DevicePairingForm.tsx`、`src/styles/device-pairing.css`、`src/pages/SettingsPage.tsx`：管理员可选配对码设置与教室端六位数字键盘。
 - 关闭配对码后恢复欢迎页年级按钮、班级搜索及已绑定标记，本地设置保留原班级选择；替换已有设备仍需管理员授权。交互回归：`tests/devicePairingForm.test.ts`；数据库与插件联动：`tests/integration/examData.integration.test.ts`。
 - [版本更新记录/v005.md](../../版本更新记录/v005.md)：恢复关闭配对码后的旧班级绑定体验与授权边界。
+- 首页配对成功后立即拉取设备班级快照，并防止迟到的未绑定 bootstrap 覆盖新绑定；班级管理配对码选择区采用紧凑年级筛选、单年级去重全选和自适应班级网格。回归：`tests/examSyncPairing.test.ts`。
+- [版本更新记录/v006.md](../../版本更新记录/v006.md)：修复首页配对后不同步，并调整班级选择器布局。
 - `api/_exams/routes/settingsRoutes.ts`、`deviceAdminRoutes.ts`、`deviceSelfRoutes.ts`：配对码设置授权、签发与消费约束。
 - `api/exams.ts`、`api/announcements.ts`：对外 API 入口。
 - `src/services/examService.ts`、`src/services/examOutbox.ts`、`src/services/examRecords.ts`：考试读写、离线队列和考试记录。

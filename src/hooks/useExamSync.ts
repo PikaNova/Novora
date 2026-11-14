@@ -33,6 +33,7 @@ interface Options {
   minRefreshMs?: number;
   bootstrapInstanceId?: string;
   classroomInstanceId?: string;
+  classroomBindingKey?: string;
   onBootstrapBinding?: (binding: DeviceBinding | null) => void;
 }
 
@@ -53,6 +54,7 @@ export function useExamSync({
   minRefreshMs = AUTO_REFRESH_COOLDOWN_MS,
   bootstrapInstanceId,
   classroomInstanceId,
+  classroomBindingKey,
   onBootstrapBinding,
 }: Options = {}) {
   const lastApplied = useRef(0);
@@ -68,6 +70,8 @@ export function useExamSync({
   const lastAdvertisedVersion = useRef(0);
   const bootstrapInstanceIdRef = useRef(bootstrapInstanceId);
   const classroomInstanceIdRef = useRef(classroomInstanceId);
+  const previousClassroomInstanceId = useRef(classroomInstanceId);
+  const previousClassroomBindingKey = useRef(classroomBindingKey);
   const classroomSnapshotScope = useRef('');
   if (!bootstrapResolved.current && bootstrapInstanceId) bootstrapInstanceIdRef.current = bootstrapInstanceId;
   classroomInstanceIdRef.current = classroomInstanceId;
@@ -240,16 +244,25 @@ export function useExamSync({
         }
 
         const cachedBinding = getCachedDeviceBinding();
-        const bootstrapId = bootstrapResolved.current && cachedBinding ? undefined : bootstrapInstanceIdRef.current;
         const effectiveClassroomId =
           classroomInstanceIdRef.current ??
           (cachedBinding && !cachedBinding.revoked && !cachedBinding.isManagement && cachedBinding.classId
             ? getClassBindingInstanceId()
             : undefined);
+        const bootstrapId =
+          effectiveClassroomId || (bootstrapResolved.current && cachedBinding)
+            ? undefined
+            : bootstrapInstanceIdRef.current;
+        const bindingAtRequest = JSON.stringify(cachedBinding);
         const remote = await fetchExamsFromServer(bootstrapId, {
           fresh: force,
           classroomInstanceId: bootstrapId ? undefined : effectiveClassroomId,
         });
+        // A bootstrap started before pairing must not overwrite the new class or binding.
+        if (JSON.stringify(getCachedDeviceBinding()) !== bindingAtRequest) {
+          queuedForceRefresh.current = true;
+          return;
+        }
         if (bootstrapId && remote) {
           onBootstrapBindingRef.current?.(remote.binding ?? null);
           bootstrapResolved.current = true;
@@ -401,6 +414,17 @@ export function useExamSync({
   }, [intervalMs, refresh, applyLocal]);
 
   refreshRef.current = refresh;
+
+  useEffect(() => {
+    if (
+      previousClassroomInstanceId.current === classroomInstanceId &&
+      previousClassroomBindingKey.current === classroomBindingKey
+    )
+      return;
+    previousClassroomInstanceId.current = classroomInstanceId;
+    previousClassroomBindingKey.current = classroomBindingKey;
+    if (classroomInstanceId) void refresh(true);
+  }, [classroomBindingKey, classroomInstanceId, refresh]);
 
   useEffect(() => {
     if (lastJournalState.current === syncState) return;

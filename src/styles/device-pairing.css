@@ -173,29 +173,46 @@
 }
 .device-code-manager__selector {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
 }
 .device-code-manager__selector > label {
-  display: grid;
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   color: #93a7b7;
   font-size: 12px;
 }
+.device-code-manager__selector > label > span:first-child {
+  flex: none;
+  white-space: nowrap;
+}
 .device-code-manager__selector .inline-select {
-  width: 100%;
+  width: min(240px, 100%);
 }
 .device-code-manager__classes {
   min-width: 0;
-  padding: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 7px;
-  background: #1b1b1b;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.device-code-manager__classes .class-picker {
+  margin-top: 0;
+  gap: 12px;
+}
+.device-code-manager__classes .class-picker__toolbar label {
+  max-width: 480px;
+}
+.device-code-manager__classes .class-picker__groups section > div {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+.device-code-manager__classes .class-picker__groups section > div > button {
+  min-height: 44px;
 }
 .device-code-manager__classes .class-picker__groups {
-  max-height: 320px;
-  overflow: auto;
+  max-height: none;
+  overflow: visible;
 }
 .device-code-manager__actions {
   display: flex;
@@ -378,6 +395,9 @@
   }
   .device-code-manager__selector {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .device-code-manager__classes .class-picker__groups section > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .device-code-manager__actions {
     align-items: flex-start;

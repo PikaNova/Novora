@@ -119,7 +119,7 @@ export default function ClassMultiPicker({
             <section key={group.id}>
               <header>
                 <strong>{group.name}</strong>
-                {!single && (
+                {!single && groups.length > 1 && (
                   <button
                     type="button"
                     disabled={disabled}

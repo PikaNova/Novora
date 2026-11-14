@@ -148,7 +148,7 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
       <fieldset disabled={!enabled || busy} className="device-code-manager__fieldset">
         <div className="device-code-manager__selector">
           <label>
-            <span>年级</span>
+            <span>筛选年级</span>
             <InlineSelect
               className="set-input"
               value={gradeId}

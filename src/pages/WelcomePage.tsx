@@ -109,6 +109,10 @@ export default function WelcomePage() {
     bootstrapInstanceId: hasConfirmedDevicePurpose() ? undefined : getClassBindingInstanceId(),
     classroomInstanceId:
       remoteBinding && !remoteBinding.revoked && !remoteBinding.isManagement ? getClassBindingInstanceId() : undefined,
+    classroomBindingKey:
+      remoteBinding && !remoteBinding.revoked && !remoteBinding.isManagement
+        ? `${remoteBinding.gradeId}:${remoteBinding.classId}`
+        : undefined,
     onBootstrapBinding: (binding) => {
       cacheDeviceBinding(binding);
       if (binding && !binding.revoked) markDevicePurposeConfirmed();
@@ -154,19 +158,21 @@ export default function WelcomePage() {
       ? `${remoteBinding.gradeId}:${remoteBinding.classId}:${remoteBinding.revoked}:${remoteBinding.isManagement}`
       : '';
     if (!remoteBinding || appliedRemoteBindingRef.current === key) return;
-    appliedRemoteBindingRef.current = key;
     if (remoteBinding.revoked) {
+      appliedRemoteBindingRef.current = key;
       updateExamSettings({ selectedGradeId: '', selectedClassId: '' });
       setClassPromptOpen(true);
       return;
     }
     if (remoteBinding.isManagement) {
+      appliedRemoteBindingRef.current = key;
       updateExamSettings({ selectedGradeId: '', selectedClassId: '' });
       markDevicePurposeConfirmed();
       setClassPromptOpen(false);
       return;
     }
     if (classes.some((item) => item.id === remoteBinding.classId && item.gradeId === remoteBinding.gradeId)) {
+      appliedRemoteBindingRef.current = key;
       updateExamSettings({ selectedGradeId: remoteBinding.gradeId, selectedClassId: remoteBinding.classId });
       markClassChoiceConfirmed();
       markDevicePurposeConfirmed();

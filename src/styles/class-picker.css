@@ -49,6 +49,13 @@
   color: inherit;
   font: inherit;
 }
+.class-picker__toolbar label:focus-within {
+  border-color: #3498db;
+}
+.class-picker button:focus-visible {
+  outline: 2px solid #3498db;
+  outline-offset: 2px;
+}
 .class-picker__toolbar button,
 .class-picker__groups header button {
   min-height: 34px;
@@ -149,11 +156,6 @@
   .class-picker__groups section > div > button {
     width: 100%;
     min-height: 46px;
-    transform: scale(0.965);
-  }
-  .class-picker__groups section > div > button.is-selected {
-    transform: scale(1);
-    box-shadow: 0 0 0 1px rgba(113, 205, 255, 0.2);
   }
 }
 .class-picker__groups section > div > button.has-status {
