@@ -2,7 +2,7 @@
 
 ## Device enrollment
 
-The normal administrator flow is direct binding from the device status panel: an administrator with `device.bind` selects an authorized class and registers the current device without entering a code. Pairing codes are an optional remote-deployment switch in that panel, useful when another person is operating the classroom device. When enabled, an administrator creates a single-use code for an existing class in their authorized scope; it expires after 10 minutes. Enter it on the classroom device; the server returns a device credential once and stores only its hash.
+The normal administrator flow is direct binding from the device status panel: an administrator with `device.bind` selects an authorized class and registers the current device without entering a code. Pairing codes are an optional administrator-controlled switch in **Settings → Exams and scheduling**. When enabled, an administrator creates a six-digit numeric, single-use code for an existing class in their authorized scope; it expires after 10 minutes. Enter it on the classroom device using the on-screen numeric keypad (pasting is also supported); the server returns a device credential once and stores only its hash. Disabling the setting immediately prevents issuance and consumption of all outstanding codes. The flag is preserved across stale exam snapshot writes.
 
 The device credential is required for heartbeat, command polling and acknowledgement, and plugin viewer heartbeat. Re-run managed device setup to rotate a credential. Revoking a device clears its credential. Existing devices from before this schema change have no credential and must be enrolled again; instance IDs are not migrated into credentials.
 

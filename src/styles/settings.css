@@ -239,6 +239,40 @@
   line-height: 1.7;
   color: #93a0ad;
 }
+.set-card--device-pairing {
+  padding-top: 14px;
+  padding-bottom: 14px;
+  background: #14171b;
+  border-color: rgba(255, 255, 255, 0.06);
+}
+.set-card--device-pairing .set-row {
+  gap: 20px;
+}
+.set-card--device-pairing__copy {
+  min-width: 0;
+}
+.set-card--device-pairing .set-inline-actions {
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+}
+.set-card--device-pairing__copy .set-card__title {
+  font-size: 14px;
+}
+.set-card--device-pairing__copy .set-note {
+  margin: 5px 0 0;
+  max-width: 680px;
+  color: #8995a2;
+  line-height: 1.55;
+}
+.set-card--device-pairing__status {
+  min-width: 48px;
+  color: #8995a2;
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
 .set-card__subtitle {
   display: flex;
   align-items: center;

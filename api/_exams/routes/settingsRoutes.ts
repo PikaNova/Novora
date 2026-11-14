@@ -12,6 +12,52 @@ export type DesignPolicyRule = {
   designId: string;
 };
 
+export async function handleDevicePairingSettings(req: VercelRequest, res: VercelResponse): Promise<void> {
+  const permission = req.method === 'GET' ? 'settings.read' : 'settings.edit';
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  const actor = await requireActor(req, res, permission);
+  if (!actor) return;
+  const sql = database();
+  await ensureTableOnce();
+  if (req.method === 'GET') {
+    const rows = (await sql`SELECT exam_metadata FROM exam_data WHERE id=1`) as unknown as Array<{
+      exam_metadata?: unknown;
+    }>;
+    const metadata = rows[0]?.exam_metadata;
+    res.status(200).json({
+      ok: true,
+      enabled:
+        !!metadata &&
+        typeof metadata === 'object' &&
+        (metadata as Record<string, unknown>).devicePairingCodesEnabled === true,
+    });
+    return;
+  }
+  const enabled = req.body?.enabled === true;
+  if (!(await acquireWriteSlotOrReject(req, res))) return;
+  const now = Date.now();
+  const transactionResults = await sql.transaction((transaction) => [
+    transaction`SELECT pg_advisory_xact_lock(780214031)`,
+    transaction`
+      UPDATE exam_data
+      SET exam_metadata=jsonb_set(COALESCE(exam_metadata, '{}'::jsonb), '{devicePairingCodesEnabled}', ${JSON.stringify(enabled)}::jsonb, true),
+          updated_at=GREATEST(${now}::BIGINT, updated_at + 1)
+      WHERE id=1
+      RETURNING exam_metadata
+    `,
+  ]);
+  const rows = transactionResults[1] as unknown as Array<{ exam_metadata?: unknown }>;
+  if (!rows.length) {
+    res.status(404).json({ ok: false, error: '系统设置尚未初始化' });
+    return;
+  }
+  await writeAudit(actor, 'settings.device-pairing-codes', 'exam_data', '1', { enabled });
+  res.status(200).json({ ok: true, enabled });
+}
+
 type SnapshotUpdateRow = { updated_at?: number | string; design_policy?: unknown; major_batch_presets?: unknown };
 
 export function sanitizeDesignPolicyRules(rawRules: unknown): DesignPolicyRule[] {

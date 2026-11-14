@@ -558,7 +558,13 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
           grades = COALESCE(${gradesJson}::jsonb, grades),
           classes = COALESCE(${classesJson}::jsonb, classes),
           initialization = COALESCE(${initializationJson}::jsonb, initialization),
-          exam_metadata = COALESCE(${metadata && typeof metadata === 'object' ? JSON.stringify(metadata) : null}::jsonb, exam_metadata),
+          exam_metadata = CASE WHEN ${metadata && typeof metadata === 'object' ? JSON.stringify(metadata) : null}::jsonb IS NULL THEN exam_metadata
+            ELSE jsonb_set(
+              ${metadata && typeof metadata === 'object' ? JSON.stringify(metadata) : null}::jsonb,
+              '{devicePairingCodesEnabled}',
+              COALESCE(exam_metadata->'devicePairingCodesEnabled', ${metadata && typeof metadata === 'object' ? JSON.stringify(metadata) : null}::jsonb->'devicePairingCodesEnabled', 'false'::jsonb),
+              true
+            ) END,
           lifecycle = COALESCE(${lifecycle && typeof lifecycle === 'object' ? JSON.stringify(lifecycle) : null}::jsonb, lifecycle),
           weekly_conflict_policy = COALESCE(${weeklyConflictPolicyJson}::jsonb, weekly_conflict_policy),
           -- 域级修订号：只有该域的列真的变了才 +1（IS DISTINCT FROM 读的是本语句更新前的旧值）。

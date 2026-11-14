@@ -23,7 +23,7 @@ import {
   handleExamDataPost,
 } from '../../api/_exams/routes/examDataRoutes.js';
 import { createDeviceCredential, hashDeviceSecret } from '../../api/_exams/deviceCredentials.js';
-import { handleResetData } from '../../api/_exams/routes/settingsRoutes.js';
+import { handleDevicePairingSettings, handleResetData } from '../../api/_exams/routes/settingsRoutes.js';
 import {
   __resetRateLimiterForTests,
   consumeRateLimit,
@@ -843,11 +843,20 @@ test('database device route: replacing a class device revokes and unpairs the ol
 
 test('database device auth: one-time pairing issues a credential and setup rotation invalidates it', async () => {
   await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  const disabledIssue = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), disabledIssue.res);
+  assert.equal(disabledIssue.calls.statusCode, 403, 'pairing codes are opt-in');
+
+  await releaseWriteSlot();
+  const enabled = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), enabled.res);
+  assert.equal(enabled.calls.statusCode, 200);
+
   const issued = makeRes();
   await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), issued.res);
   assert.equal(issued.calls.statusCode, 200);
   const code = String(issued.calls.body.code ?? '');
-  assert.ok(code);
+  assert.match(code, /^\d{6}$/);
 
   const paired = makeRes();
   await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'paired-device', code }), paired.res);
@@ -869,6 +878,24 @@ test('database device auth: one-time pairing issues a credential and setup rotat
     authenticatedHeartbeat.res,
   );
   assert.equal(authenticatedHeartbeat.calls.statusCode, 200);
+
+  await releaseWriteSlot();
+  const nextIssued = makeRes();
+  await handleDeviceRevoke(makeReq(admin.token, { instanceId: 'paired-device' }), nextIssued.res);
+  assert.equal(nextIssued.calls.statusCode, 200);
+  await releaseWriteSlot();
+  const anotherCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), anotherCode.res);
+  assert.equal(anotherCode.calls.statusCode, 200);
+  const disabled = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: false }), disabled.res);
+  assert.equal(disabled.calls.statusCode, 200);
+  const afterDisable = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'after-disable', code: anotherCode.calls.body.code }),
+    afterDisable.res,
+  );
+  assert.equal(afterDisable.calls.statusCode, 400, 'disabling pairing invalidates outstanding codes');
 
   const setup = makeRes();
   await releaseWriteSlot();
@@ -901,6 +928,20 @@ test('database device auth: one-time pairing issues a credential and setup rotat
     revokedHeartbeat.res,
   );
   assert.equal(revokedHeartbeat.calls.statusCode, 401);
+});
+
+test('database device pairing setting survives stale exam snapshot writes', async () => {
+  await seedExam({ grades: [], classes: [] });
+  await database()`UPDATE exam_data SET exam_metadata='{"devicePairingCodesEnabled": true}'::jsonb WHERE id=1`;
+  await releaseWriteSlot();
+  const staleSnapshot = await readPayload();
+  const written = await post(admin.token, bodyFrom(staleSnapshot, { metadata: {} }));
+  assert.equal(written.statusCode, 200);
+  const rows =
+    (await database()`SELECT exam_metadata->>'devicePairingCodesEnabled' AS enabled FROM exam_data WHERE id=1`) as unknown as Array<{
+      enabled: string;
+    }>;
+  assert.equal(rows[0]?.enabled, 'true');
 });
 
 test('classroom snapshot authenticates binding and blocks cross-class and anonymous reads', async () => {

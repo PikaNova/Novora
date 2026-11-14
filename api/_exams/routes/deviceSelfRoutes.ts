@@ -43,8 +43,8 @@ export async function handleDevicePair(req: VercelRequest, res: VercelResponse):
     .slice(0, 128);
   const code = String(req.body?.code ?? '')
     .trim()
-    .slice(0, 128);
-  if (!instanceId || !code) {
+    .slice(0, 6);
+  if (!instanceId || !/^\d{6}$/.test(code)) {
     res.status(400).json({ ok: false, error: '设备或配对码缺失' });
     return;
   }
@@ -95,6 +95,10 @@ export async function handleDevicePair(req: VercelRequest, res: VercelResponse):
       UPDATE device_pairing_codes AS code
       SET consumed_at=${now}
       WHERE code.code_hash=${codeHash} AND code.consumed_at IS NULL AND code.expires_at>${now}
+        AND EXISTS (
+          SELECT 1 FROM exam_data
+          WHERE id=1 AND exam_metadata->>'devicePairingCodesEnabled'='true'
+        )
         AND NOT EXISTS (
           SELECT 1 FROM device_instances AS occupied
           WHERE occupied.class_id=code.class_id AND occupied.revoked=FALSE

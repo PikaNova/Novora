@@ -32,7 +32,12 @@ import {
   handleDeviceRevoke,
 } from './_exams/routes/deviceAdminRoutes.js';
 import { handleDeviceBinding, handleDeviceHeartbeat, handleDevicePair } from './_exams/routes/deviceSelfRoutes.js';
-import { handleDesignPolicy, handleMajorBatchPresets, handleResetData } from './_exams/routes/settingsRoutes.js';
+import {
+  handleDesignPolicy,
+  handleMajorBatchPresets,
+  handleResetData,
+  handleDevicePairingSettings,
+} from './_exams/routes/settingsRoutes.js';
 import { handleTimeControl } from './_exams/routes/timeControlRoutes.js';
 import { handleDashboard } from './_exams/routes/dashboardRoutes.js';
 import { EXAM_RECORD_GET_RESOURCES, handleExamRecordRoute } from './_exams/routes/examRecordRoutes.js';
@@ -59,6 +64,7 @@ const ACTION_ONLY_ROUTES: Record<string, RouteHandler> = {
   'device-bindings': (req, res) => handleDeviceBindings(req, res),
   'device-binding-options': (req, res) => handleDeviceBindingOptions(req, res),
   'device-pairing-code': (req, res) => handleDevicePairingCode(req, res),
+  'device-pairing-settings': (req, res) => handleDevicePairingSettings(req, res),
   'device-binding': (req, res) => handleDeviceBinding(req, res),
   'device-pair': (req, res) => handleDevicePair(req, res),
   'time-control': (req, res) => handleTimeControl(req, res),

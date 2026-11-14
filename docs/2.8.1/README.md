@@ -47,6 +47,8 @@
 
 - `api/_exams/`：考试 API 的内部模块；路由、数据库、payload、权限、考试记录、公告、设备和时间控制均在此处。
 - [DEVICE-AUTH-AND-SCOPES.md](../DEVICE-AUTH-AND-SCOPES.md)：设备凭据、管理员绑定/可选配对码、班级范围快照读取与认证验证说明。
+- `src/components/DevicePairingForm.tsx`、`src/styles/device-pairing.css`、`src/pages/SettingsPage.tsx`：管理员可选配对码设置与教室端六位数字键盘。
+- `api/_exams/routes/settingsRoutes.ts`、`deviceAdminRoutes.ts`、`deviceSelfRoutes.ts`：配对码设置授权、签发与消费约束。
 - `api/exams.ts`、`api/announcements.ts`：对外 API 入口。
 - `src/services/examService.ts`、`src/services/examOutbox.ts`、`src/services/examRecords.ts`：考试读写、离线队列和考试记录。
 - `src/sync/transport.ts`、`src/hooks/useExamSync.ts`、`src/hooks/admin/useAdminSyncEngine.ts`：同步传输和管理端同步。

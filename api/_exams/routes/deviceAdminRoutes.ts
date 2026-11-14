@@ -182,11 +182,18 @@ export async function handleDevicePairingCode(req: VercelRequest, res: VercelRes
   const now = Date.now();
   const code = createDevicePairingCode();
   const expiresAt = now + DEVICE_PAIRING_CODE_TTL_MS;
-  await sql.transaction((transaction) => [
+  const inserted = await sql.transaction((transaction) => [
+    transaction`SELECT pg_advisory_xact_lock(780214031)`,
     transaction`DELETE FROM device_pairing_codes WHERE expires_at < ${now - 86_400_000} OR consumed_at < ${now - 86_400_000}`,
     transaction`INSERT INTO device_pairing_codes (code_hash, grade_id, class_id, created_by, created_at, expires_at)
-      VALUES (${hashDeviceSecret(code)}, ${gradeId}, ${classId}, ${actor.id}, ${now}, ${expiresAt})`,
+      SELECT ${hashDeviceSecret(code)}, ${gradeId}, ${classId}, ${actor.id}, ${now}, ${expiresAt}
+      FROM exam_data WHERE id=1 AND exam_metadata->>'devicePairingCodesEnabled'='true'
+      RETURNING code_hash`,
   ]);
+  if (!(inserted[2] as unknown[]).length) {
+    res.status(403).json({ ok: false, error: '管理员尚未在系统设置中启用设备配对码' });
+    return;
+  }
   await writeAudit(actor, 'device.pairing-code.issue', 'class', classId, { gradeId, expiresAt });
   res.status(200).json({ ok: true, code, expiresAt });
 }

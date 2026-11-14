@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 
 export const DEVICE_PAIRING_CODE_TTL_MS = 10 * 60 * 1000;
 
@@ -7,7 +7,7 @@ export function createDeviceCredential(): string {
 }
 
 export function createDevicePairingCode(): string {
-  return randomBytes(16).toString('base64url');
+  return String(randomInt(0, 1_000_000)).padStart(6, '0');
 }
 
 export function hashDeviceSecret(secret: string): string {

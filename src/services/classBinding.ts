@@ -106,6 +106,32 @@ export async function createDevicePairingCode(
   return { code: source.code, expiresAt: Number(source.expiresAt) };
 }
 
+export async function fetchDevicePairingCodesEnabled(): Promise<boolean> {
+  const response = await fetchWithTimeout(
+    `${API_URL}?action=device-pairing-settings`,
+    { headers: authHeaders() },
+    15_000,
+  );
+  const source = asRecord(await response.json().catch(() => null));
+  if (!response.ok) throw new Error(errorMessage(source, '无法读取设备配对设置'));
+  return source.enabled === true;
+}
+
+export async function updateDevicePairingCodesEnabled(enabled: boolean): Promise<boolean> {
+  const response = await fetchWithTimeout(
+    API_URL,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ action: 'device-pairing-settings', enabled }),
+    },
+    15_000,
+  );
+  const source = asRecord(await response.json().catch(() => null));
+  if (!response.ok) throw new Error(errorMessage(source, '保存设备配对设置失败'));
+  return source.enabled === true;
+}
+
 async function sendWithRateLimitRetry(send: () => Promise<Response>): Promise<{ response: Response; data: unknown }> {
   let response = await send();
   let data = await response.json().catch(() => null);

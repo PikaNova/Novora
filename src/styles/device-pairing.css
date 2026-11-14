@@ -50,6 +50,85 @@
 .device-pairing__error {
   color: #b91c1c;
 }
+.device-pairing__entry {
+  display: grid;
+  gap: 12px;
+  max-width: 360px;
+}
+.device-pairing__entry-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.device-pairing__entry-head span {
+  color: #64748b;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.device-pairing__slots {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  cursor: text;
+}
+.device-pairing__slots span {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  aspect-ratio: 1;
+  border: 1px solid #d5dce6;
+  border-radius: 9px;
+  background: #f8fafc;
+  color: #172033;
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.device-pairing__slots span.is-current {
+  border-color: #5483dc;
+  box-shadow: 0 0 0 2px rgb(84 131 220 / 14%);
+}
+.device-pairing__entry:focus-within .device-pairing__slots span.is-current {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 16%);
+}
+.device-pairing__keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.device-pairing .device-pairing__keypad button {
+  min-height: 48px;
+  padding: 8px;
+  border: 1px solid #e0e6ef;
+  border-radius: 9px;
+  background: #f7f9fc;
+  color: #253249;
+  font-size: 18px;
+  font-weight: 600;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
+}
+.device-pairing .device-pairing__keypad button:hover:not(:disabled) {
+  border-color: #b8c7df;
+  background: #edf2f9;
+}
+.device-pairing .device-pairing__keypad button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.device-pairing .device-pairing__keypad .device-pairing__keypad-action {
+  color: #536176;
+  font-size: 13px;
+  font-weight: 500;
+}
+.device-pairing .device-pairing__keypad button:focus-visible,
+.device-pairing button:focus-visible {
+  outline: 2px solid #5483dc;
+  outline-offset: 2px;
+}
 .device-pairing--admin {
   margin: 20px 0;
   padding: 20px;

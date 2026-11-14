@@ -49,6 +49,8 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { confirmDialog } from '../services/appDialog';
+import { fetchDevicePairingCodesEnabled, updateDevicePairingCodesEnabled } from '../services/classBinding';
+import { notify } from '../services/notify';
 
 /** 设置分组只剩导航职责，具体权限在下面按分组判定；见 groups 计算。 */
 type SettingsGroupId =
@@ -69,6 +71,9 @@ export default function SettingsPage() {
     () => getAppSettings().exam.majorExamCreationLockEnabled === true,
   );
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const [pairingCodesEnabled, setPairingCodesEnabled] = useState(false);
+  const [pairingSettingLoading, setPairingSettingLoading] = useState(true);
+  const [pairingSettingBusy, setPairingSettingBusy] = useState(false);
   const onSettingsPendingChange = React.useCallback((pending: boolean) => setSettingsDirty(pending), []);
   const navigateSettings = async (path: string) => {
     if (
@@ -83,6 +88,12 @@ export default function SettingsPage() {
       return;
     navigate(path);
   };
+  useEffect(() => {
+    void fetchDevicePairingCodesEnabled()
+      .then(setPairingCodesEnabled)
+      .catch((error: unknown) => notify('error', error instanceof Error ? error.message : '无法读取设备配对设置'))
+      .finally(() => setPairingSettingLoading(false));
+  }, []);
   useEffect(() => {
     const refresh = () => setCreationLockEnabled(getAppSettings().exam.majorExamCreationLockEnabled === true);
     window.addEventListener(APP_SETTINGS_CHANGED_EVENT, refresh);
@@ -288,6 +299,45 @@ export default function SettingsPage() {
                     <p className="set-note" aria-live="polite">
                       当前状态：{creationLockEnabled ? '大型考试期间锁定创建' : '仅按原有自动调度规则运行'}
                     </p>
+                  </section>
+                )}
+                {(canEditSettings || pairingCodesEnabled) && (
+                  <section className="set-card set-card--device-pairing">
+                    <div className="set-row">
+                      <div className="set-card--device-pairing__copy">
+                        <h2 className="set-card__title">教室设备配对</h2>
+                        <p className="set-note">
+                          开启后可在设备管理中生成 10 分钟有效的一次性配对码；关闭会立即使未使用的码失效。
+                        </p>
+                      </div>
+                      <div className="set-inline-actions">
+                        <span className="set-card--device-pairing__status" aria-live="polite">
+                          {pairingSettingLoading
+                            ? '读取中…'
+                            : pairingSettingBusy
+                              ? '保存中…'
+                              : pairingCodesEnabled
+                                ? '已开启'
+                                : '已关闭'}
+                        </span>
+                        <Switch
+                          checked={pairingCodesEnabled}
+                          disabled={!canEditSettings || pairingSettingLoading || pairingSettingBusy}
+                          ariaLabel="启用一次性设备配对码"
+                          onChange={async (enabled) => {
+                            setPairingSettingBusy(true);
+                            try {
+                              setPairingCodesEnabled(await updateDevicePairingCodesEnabled(enabled));
+                              notify('success', enabled ? '已启用设备配对码' : '已关闭设备配对码');
+                            } catch (error) {
+                              notify('error', error instanceof Error ? error.message : '保存设备配对设置失败');
+                            } finally {
+                              setPairingSettingBusy(false);
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
                   </section>
                 )}
                 {canEditSettings && <SubjectTrackModeSection canEditSettings={canEditSettings} />}

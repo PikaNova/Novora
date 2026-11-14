@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import HelpTip from './HelpTip';
 import {
   fetchDeviceBindings,
+  fetchDevicePairingCodesEnabled,
   revokeDevice,
   sendDeviceCommand,
   getClassBindingInstanceId,
@@ -35,7 +35,6 @@ import {
 } from '../shared/deviceContracts';
 
 const ONLINE_MS = DEVICE_ONLINE_WINDOW_MS;
-const PAIRING_CODES_ENABLED_KEY = 'novora_admin_pairing_codes_enabled';
 const formatTime = (value: number) =>
   value > 0 ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '从未上线';
 const statusLabel = (item?: DeviceBindingInfo) =>
@@ -83,9 +82,7 @@ export default function DeviceStatusPanel({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [detailKey, setDetailKey] = useState('');
   const [now, setNow] = useState(Date.now());
-  const [pairingCodesEnabled, setPairingCodesEnabled] = useState(
-    () => localStorage.getItem(PAIRING_CODES_ENABLED_KEY) === 'true',
-  );
+  const [pairingCodesEnabled, setPairingCodesEnabled] = useState(false);
   const { grades, classes } = getAppSettings().exam;
   const currentInstanceId = getClassBindingInstanceId();
   const currentAdmin = getAdminUser();
@@ -116,6 +113,13 @@ export default function DeviceStatusPanel({
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (canBind)
+      void fetchDevicePairingCodesEnabled()
+        .then(setPairingCodesEnabled)
+        .catch(() => setPairingCodesEnabled(false));
+  }, [canBind]);
 
   useEffect(() => {
     void load();
@@ -363,19 +367,6 @@ export default function DeviceStatusPanel({
       )}
       {canBind && (
         <section className="device-status__pairing-option">
-          <button
-            type="button"
-            className="admin-btn admin-btn--ghost"
-            aria-expanded={pairingCodesEnabled}
-            onClick={() => {
-              const enabled = !pairingCodesEnabled;
-              setPairingCodesEnabled(enabled);
-              localStorage.setItem(PAIRING_CODES_ENABLED_KEY, String(enabled));
-            }}
-          >
-            {pairingCodesEnabled ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-            {pairingCodesEnabled ? '关闭远程配对码' : '启用远程配对码'}
-          </button>
           {pairingCodesEnabled && <DevicePairingCodePanel grades={selectableGrades} classes={selectableClasses} />}
         </section>
       )}
@@ -490,7 +481,9 @@ export default function DeviceStatusPanel({
       {error && <div className="admin-error">{error}</div>}
       {/* 刷新过程只体现在刷新按钮上：列表保持原样，不再插入「正在读取…」提示。 */}
       {loading && bindings.length === 0 && plugins.length === 0 ? (
-        <div role="status" aria-label="设备状态加载中"><Skeleton variant="list" rows={5} /></div>
+        <div role="status" aria-label="设备状态加载中">
+          <Skeleton variant="list" rows={5} />
+        </div>
       ) : (
         <>
           {!loading && displayedGroups.length === 0 && (
@@ -500,140 +493,142 @@ export default function DeviceStatusPanel({
             </div>
           )}
           {displayedGroups.length > 0 && (
-        <div className="device-status__table">
-          <div className="device-status__table-head">
-            <span>设备角色与绑定</span>
-            <span>实时状态</span>
-            <span>最近在线</span>
-            <span>操作</span>
-          </div>
-          <div className="device-status__list">
-            {displayedGroups.map((item) => {
-              const dashboard = item.dashboard;
-              // 按心跳上报的状态判断，不再靠考试名里是否含「临时考试」（那套匹配对"临时统一考试"这类名字无效）。
-              const temporary = isDeviceTemporaryExam(dashboard?.status);
-              const paused = isDeviceExamPaused(dashboard?.status);
-              const lastSeenAt = groupLastSeenAt(item);
-              const removed = isRemovedGroup(item);
-              const isDashboardOnline = dashboardOnline(item);
-              const isCurrentDevice = item.instanceId === currentInstanceId;
-              const managementRoleName =
-                dashboard?.managementRoleName || (isCurrentDevice ? currentAdmin?.roleName : '') || '';
-              const managementScope =
-                dashboard?.managementScopeLabel || (isCurrentDevice ? currentAdminScope : '管理范围未记录');
-              const deviceRoleTitle = dashboard?.isManagement
-                ? '管理设备'
-                : dashboard
-                  ? '班级考试端'
-                  : 'ClassIsland 插件';
-              const assignment = dashboard?.isManagement
-                ? `${managementRoleName || '管理身份未记录'} · ${managementScope}`
-                : item.classId
-                  ? classDisplayName(grades, classes, item.classId)
-                  : '未绑定班级';
-              return (
-                <div
-                  className={`device-status__row${removed ? ' is-revoked' : ''}${isCurrentDevice ? ' is-current' : ''}`}
-                  key={item.key}
-                >
-                  <div className={`device-status__instance${canRevoke && !removed ? ' is-selectable' : ''}`}>
-                    {canRevoke && !removed && (
-                      <input
-                        type="checkbox"
-                        checked={selectedKeys.includes(item.key)}
-                        onChange={(event) =>
-                          setSelectedKeys((value) =>
-                            event.target.checked ? [...value, item.key] : value.filter((key) => key !== item.key),
-                          )
-                        }
-                        aria-label={`选择设备 ${item.instanceId}`}
-                      />
-                    )}
-                    <strong className={item.classId || dashboard?.isManagement ? '' : 'is-unbound'}>
-                      {deviceRoleTitle}
-                      {isCurrentDevice && <em className="device-status__current-badge">当前设备</em>}
-                    </strong>
-                    <small className="device-status__management-scope">{assignment}</small>
-                    {dashboard ? (
-                      <code title={dashboard.instanceId}>看板 {dashboard.instanceId}</code>
-                    ) : (
-                      <code>尚无独立看板心跳</code>
-                    )}
-                    {item.plugins.map((plugin) => (
-                      <code title={plugin.pluginInstanceId} key={plugin.pluginInstanceId}>
-                        ClassIsland {plugin.pluginInstanceId}
-                      </code>
-                    ))}
-                  </div>
-                  <div className="device-status__class">
-                    <strong>
-                      {removed ? '已删除，等待重新绑定' : isDashboardOnline ? statusLabel(dashboard) : '设备离线'}
-                    </strong>
-                    <div className="device-status__channels">
-                      <span className={isDashboardOnline ? 'is-online' : 'is-offline'}>
-                        Novora 看板 {isDashboardOnline ? '在线' : '离线'}
-                      </span>
-                      {item.plugins.map((plugin) => (
-                        <span
-                          key={plugin.pluginInstanceId}
-                          className={pluginOnline(plugin) ? 'is-online' : plugin.paired ? 'is-offline' : 'is-removed'}
-                        >
-                          ClassIsland {pluginOnline(plugin) ? '在线' : plugin.paired ? '离线' : '未绑定'}
-                        </span>
-                      ))}
-                    </div>
-                    <span>
-                      {isDashboardOnline && dashboard?.currentSubject
-                        ? `${dashboard.status === 'waiting' ? '下一场' : paused ? '已暂停' : '正在进行'}：${dashboard.currentExam} · ${dashboard.currentSubject}`
-                        : dashboard
-                          ? `页面 ${dashboard.page || '未知'} · v${dashboard.clientVersion || '未知'}`
-                          : '插件已接入，等待 Novora 看板客户端心跳'}
-                    </span>
-                    {dashboard?.lastCommand &&
-                      (() => {
-                        const described = describeDeviceLastCommand(dashboard.lastCommand);
-                        return (
-                          <span className={`device-status__command is-${described.tone}`}>
-                            指令：{described.actionLabel} · {described.statusLabel}
-                          </span>
-                        );
-                      })()}
-                    {dashboard && isDashboardOnline && temporary && canRevoke && (
-                      <div className="device-status__commands">
-                        <button onClick={() => void command(dashboard, paused ? 'resume' : 'pause')}>
-                          {paused ? '继续' : '暂停'}
-                        </button>
-                        <button onClick={() => void command(dashboard, 'extend')}>+5 分钟</button>
-                        <button className="is-danger" onClick={() => void command(dashboard, 'end')}>
-                          结束
-                        </button>
+            <div className="device-status__table">
+              <div className="device-status__table-head">
+                <span>设备角色与绑定</span>
+                <span>实时状态</span>
+                <span>最近在线</span>
+                <span>操作</span>
+              </div>
+              <div className="device-status__list">
+                {displayedGroups.map((item) => {
+                  const dashboard = item.dashboard;
+                  // 按心跳上报的状态判断，不再靠考试名里是否含「临时考试」（那套匹配对"临时统一考试"这类名字无效）。
+                  const temporary = isDeviceTemporaryExam(dashboard?.status);
+                  const paused = isDeviceExamPaused(dashboard?.status);
+                  const lastSeenAt = groupLastSeenAt(item);
+                  const removed = isRemovedGroup(item);
+                  const isDashboardOnline = dashboardOnline(item);
+                  const isCurrentDevice = item.instanceId === currentInstanceId;
+                  const managementRoleName =
+                    dashboard?.managementRoleName || (isCurrentDevice ? currentAdmin?.roleName : '') || '';
+                  const managementScope =
+                    dashboard?.managementScopeLabel || (isCurrentDevice ? currentAdminScope : '管理范围未记录');
+                  const deviceRoleTitle = dashboard?.isManagement
+                    ? '管理设备'
+                    : dashboard
+                      ? '班级考试端'
+                      : 'ClassIsland 插件';
+                  const assignment = dashboard?.isManagement
+                    ? `${managementRoleName || '管理身份未记录'} · ${managementScope}`
+                    : item.classId
+                      ? classDisplayName(grades, classes, item.classId)
+                      : '未绑定班级';
+                  return (
+                    <div
+                      className={`device-status__row${removed ? ' is-revoked' : ''}${isCurrentDevice ? ' is-current' : ''}`}
+                      key={item.key}
+                    >
+                      <div className={`device-status__instance${canRevoke && !removed ? ' is-selectable' : ''}`}>
+                        {canRevoke && !removed && (
+                          <input
+                            type="checkbox"
+                            checked={selectedKeys.includes(item.key)}
+                            onChange={(event) =>
+                              setSelectedKeys((value) =>
+                                event.target.checked ? [...value, item.key] : value.filter((key) => key !== item.key),
+                              )
+                            }
+                            aria-label={`选择设备 ${item.instanceId}`}
+                          />
+                        )}
+                        <strong className={item.classId || dashboard?.isManagement ? '' : 'is-unbound'}>
+                          {deviceRoleTitle}
+                          {isCurrentDevice && <em className="device-status__current-badge">当前设备</em>}
+                        </strong>
+                        <small className="device-status__management-scope">{assignment}</small>
+                        {dashboard ? (
+                          <code title={dashboard.instanceId}>看板 {dashboard.instanceId}</code>
+                        ) : (
+                          <code>尚无独立看板心跳</code>
+                        )}
+                        {item.plugins.map((plugin) => (
+                          <code title={plugin.pluginInstanceId} key={plugin.pluginInstanceId}>
+                            ClassIsland {plugin.pluginInstanceId}
+                          </code>
+                        ))}
                       </div>
-                    )}
-                  </div>
-                  <div className="device-status__updated">
-                    <time>{formatTime(lastSeenAt)}</time>
-                  </div>
-                  <div className="device-status__actions">
-                    <button className="admin-btn" onClick={() => setDetailKey(item.key)}>
-                      详情
-                    </button>
-                    {canRevoke ? (
-                      <button
-                        className="admin-btn admin-btn--danger"
-                        onClick={() => void remove(item)}
-                        disabled={removed}
-                      >
-                        {removed ? '已删除' : '删除'}
-                      </button>
-                    ) : (
-                      <span className="device-status__readonly">只读</span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                      <div className="device-status__class">
+                        <strong>
+                          {removed ? '已删除，等待重新绑定' : isDashboardOnline ? statusLabel(dashboard) : '设备离线'}
+                        </strong>
+                        <div className="device-status__channels">
+                          <span className={isDashboardOnline ? 'is-online' : 'is-offline'}>
+                            Novora 看板 {isDashboardOnline ? '在线' : '离线'}
+                          </span>
+                          {item.plugins.map((plugin) => (
+                            <span
+                              key={plugin.pluginInstanceId}
+                              className={
+                                pluginOnline(plugin) ? 'is-online' : plugin.paired ? 'is-offline' : 'is-removed'
+                              }
+                            >
+                              ClassIsland {pluginOnline(plugin) ? '在线' : plugin.paired ? '离线' : '未绑定'}
+                            </span>
+                          ))}
+                        </div>
+                        <span>
+                          {isDashboardOnline && dashboard?.currentSubject
+                            ? `${dashboard.status === 'waiting' ? '下一场' : paused ? '已暂停' : '正在进行'}：${dashboard.currentExam} · ${dashboard.currentSubject}`
+                            : dashboard
+                              ? `页面 ${dashboard.page || '未知'} · v${dashboard.clientVersion || '未知'}`
+                              : '插件已接入，等待 Novora 看板客户端心跳'}
+                        </span>
+                        {dashboard?.lastCommand &&
+                          (() => {
+                            const described = describeDeviceLastCommand(dashboard.lastCommand);
+                            return (
+                              <span className={`device-status__command is-${described.tone}`}>
+                                指令：{described.actionLabel} · {described.statusLabel}
+                              </span>
+                            );
+                          })()}
+                        {dashboard && isDashboardOnline && temporary && canRevoke && (
+                          <div className="device-status__commands">
+                            <button onClick={() => void command(dashboard, paused ? 'resume' : 'pause')}>
+                              {paused ? '继续' : '暂停'}
+                            </button>
+                            <button onClick={() => void command(dashboard, 'extend')}>+5 分钟</button>
+                            <button className="is-danger" onClick={() => void command(dashboard, 'end')}>
+                              结束
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="device-status__updated">
+                        <time>{formatTime(lastSeenAt)}</time>
+                      </div>
+                      <div className="device-status__actions">
+                        <button className="admin-btn" onClick={() => setDetailKey(item.key)}>
+                          详情
+                        </button>
+                        {canRevoke ? (
+                          <button
+                            className="admin-btn admin-btn--danger"
+                            onClick={() => void remove(item)}
+                            disabled={removed}
+                          >
+                            {removed ? '已删除' : '删除'}
+                          </button>
+                        ) : (
+                          <span className="device-status__readonly">只读</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </>
       )}
