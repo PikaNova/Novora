@@ -228,14 +228,21 @@ export function ensureTableOnce(): Promise<void> {
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS device_credential_hash TEXT NOT NULL DEFAULT ''`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS guest_token_version BIGINT NOT NULL DEFAULT 1`,
           transaction`CREATE TABLE IF NOT EXISTS device_pairing_codes (
+          code_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text),
           code_hash TEXT PRIMARY KEY,
           grade_id TEXT NOT NULL DEFAULT '',
           class_id TEXT NOT NULL DEFAULT '',
           created_by BIGINT NOT NULL,
           created_at BIGINT NOT NULL,
           expires_at BIGINT NOT NULL,
-          consumed_at BIGINT
+          consumed_at BIGINT,
+          invalidated_at BIGINT
         )`,
+          transaction`ALTER TABLE device_pairing_codes ADD COLUMN IF NOT EXISTS code_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text)`,
+          transaction`ALTER TABLE device_pairing_codes ADD COLUMN IF NOT EXISTS invalidated_at BIGINT`,
+          transaction`ALTER TABLE device_pairing_codes ALTER COLUMN code_id SET DEFAULT md5(random()::text || clock_timestamp()::text)`,
+          transaction`UPDATE device_pairing_codes SET code_id=md5(random()::text || clock_timestamp()::text || code_hash) WHERE code_id=''`,
+          transaction`CREATE UNIQUE INDEX IF NOT EXISTS device_pairing_codes_code_id_idx ON device_pairing_codes(code_id)`,
           transaction`CREATE INDEX IF NOT EXISTS device_pairing_codes_expiry_idx ON device_pairing_codes(expires_at)`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_control_revision BIGINT NOT NULL DEFAULT 0`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_sync_request_id TEXT NOT NULL DEFAULT ''`,
@@ -381,7 +388,7 @@ export function ensureTableOnce(): Promise<void> {
         await sql.transaction((transaction) => [projectCurrentExamRecords(transaction)]);
         await recordSchemaMigration(sql, {
           component: 'exams',
-          version: 11,
+          version: 12,
           description:
             'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions, hashed device credentials, single-use pairing codes, guest token generations, and shared API rate limits',
           startedAt: migrationStartedAt,

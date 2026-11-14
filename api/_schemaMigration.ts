@@ -17,7 +17,8 @@ export const SCHEMA_COMPONENT_VERSIONS: Record<SchemaComponent, number> = {
   // 9：exam_data 增加域级修订号 revisions，用于按域判定并发冲突（与 0009 迁移同一步）。
   // 10：设备凭据哈希、一次性配对码及访客令牌代数。
   // 11：跨 Serverless 实例共享的 API 限流计数。
-  exams: 11,
+  // 12：配对码独立状态 ID、停用时间及可调有效期。
+  exams: 12,
 };
 
 export type SchemaComponent = 'auth' | 'exams';

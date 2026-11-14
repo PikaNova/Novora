@@ -20,6 +20,10 @@ test('schema migration: records versions and success logs for both components', 
 
   const rateLimitTable = await database()`SELECT to_regclass('public.api_rate_limit_buckets') AS name`;
   assert.equal(rateLimitTable[0]?.name, 'api_rate_limit_buckets');
+  const pairingColumns =
+    await database()`SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='device_pairing_codes'`;
+  assert.ok(pairingColumns.some((row) => row.column_name === 'code_id'));
+  assert.ok(pairingColumns.some((row) => row.column_name === 'invalidated_at'));
 
   for (const component of ['auth', 'exams'] as const) {
     const log = state.migrations.find((item) => item.component === component && item.status === 'success');

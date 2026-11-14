@@ -9,6 +9,7 @@ import InlineSelect from './InlineSelect';
 import { X } from 'lucide-react';
 import AdminModalPortal from './AdminModalPortal';
 import Mascot from './Mascot';
+import DevicePairingCodePanel from './DevicePairingCodePanel';
 
 function compactTrackLabel(track?: string[] | null): string {
   const label = classTrackLabel(track);
@@ -46,6 +47,7 @@ interface Props {
   onUpdateClassesTrack?: (ids: string[], track: string[]) => void;
   canManageGrades?: boolean;
   canManageClasses?: boolean;
+  canBindDevices?: boolean;
 }
 
 export default function ClassManagementPanel({
@@ -62,6 +64,7 @@ export default function ClassManagementPanel({
   onUpdateClassesTrack,
   canManageGrades = false,
   canManageClasses = false,
+  canBindDevices = false,
 }: Props) {
   const readOnly = !canManageGrades && !canManageClasses;
   const orderedGrades = useMemo(() => sortedGrades(grades), [grades]);
@@ -273,6 +276,7 @@ export default function ClassManagementPanel({
           </div>
         )}
       </div>
+      {canBindDevices && <DevicePairingCodePanel grades={grades} classes={classes} />}
       {orderedGrades.length === 0 ? (
         <div className="admin-empty">
           <Mascot className="mascot-empty" size={64} alt="" />

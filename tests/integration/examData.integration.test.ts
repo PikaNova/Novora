@@ -13,10 +13,16 @@ import { acquireGlobalWriteSlot, database, ensureTableOnce } from '../../api/_ex
 import { examPayload } from '../../api/_exams/payload.js';
 import {
   handleDevicePairingCode,
+  handleDevicePairingCodes,
+  handleDeviceBindingOptions,
   handleDeviceRevoke,
   handleManagedDeviceSetup,
 } from '../../api/_exams/routes/deviceAdminRoutes.js';
-import { handleDeviceHeartbeat, handleDevicePair } from '../../api/_exams/routes/deviceSelfRoutes.js';
+import {
+  handleDeviceBinding,
+  handleDeviceHeartbeat,
+  handleDevicePair,
+} from '../../api/_exams/routes/deviceSelfRoutes.js';
 import {
   handleBootstrap,
   handleClassroomSnapshot,
@@ -859,6 +865,7 @@ test('database device auth: one-time pairing issues a credential and setup rotat
   assert.match(code, /^\d{6}$/);
 
   const paired = makeRes();
+  await releaseWriteSlot();
   await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'paired-device', code }), paired.res);
   assert.equal(paired.calls.statusCode, 200);
   const credential = String(paired.calls.body.deviceCredential ?? '');
@@ -932,7 +939,7 @@ test('database device auth: one-time pairing issues a credential and setup rotat
 
 test('database device pairing setting survives stale exam snapshot writes', async () => {
   await seedExam({ grades: [], classes: [] });
-  await database()`UPDATE exam_data SET exam_metadata='{"devicePairingCodesEnabled": true}'::jsonb WHERE id=1`;
+  await database()`UPDATE exam_data SET exam_metadata='{"devicePairingCodesEnabled": true, "devicePairingCodeMinutes": 45}'::jsonb WHERE id=1`;
   await releaseWriteSlot();
   const staleSnapshot = await readPayload();
   const written = await post(admin.token, bodyFrom(staleSnapshot, { metadata: {} }));
@@ -1273,4 +1280,122 @@ test('database write: 不带 baseRevisions 的老客户端仍按整行版本判�
   assert.equal(legacy.body.remotePartial, undefined, '老客户端仍然拿整份 remote');
   assert.ok((legacy.body.remote as Record<string, unknown>).majors !== undefined, '整份 remote 必须含非冲突域');
   assert.equal((await readPayload()).scheduleMode, 'major-only');
+});
+
+test('pairing batch: configured TTL, scoped status, consumption and disable/re-enable', async () => {
+  await seedExam({
+    grades: [{ id: 'g1', name: '一年级' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1', name: '一班' },
+      { id: 'c2', gradeId: 'g1', name: '二班' },
+    ],
+  });
+  const settings = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true, expiresInMinutes: 25 }), settings.res);
+  assert.equal(settings.calls.statusCode, 200);
+  const batch = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { classIds: ['c1', 'c2'] }), batch.res);
+  assert.equal(batch.calls.statusCode, 200);
+  const codes = batch.calls.body.codes as Array<{
+    id: string;
+    code: string;
+    classId: string;
+    createdAt: number;
+    expiresAt: number;
+  }>;
+  assert.equal(codes.length, 2);
+  assert.equal(new Set(codes.map((c) => c.code)).size, 2);
+  for (const code of codes) {
+    assert.match(code.code, /^\d{6}$/);
+    assert.equal(code.expiresAt - code.createdAt, 25 * 60000);
+    assert.equal('codeHash' in code, false);
+  }
+  await seedRoles();
+  const reader = await createUser('scoped-pairing-reader', 'class_admin', [
+    { type: 'class', gradeId: 'g1', classId: 'c1' },
+  ]);
+  const list = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(reader.token, {}), method: 'GET' } as VercelRequest, list.res);
+  assert.equal(list.calls.statusCode, 200);
+  const records = list.calls.body.codes as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    records.map((c) => c.classId),
+    ['c1'],
+  );
+  assert.equal('code' in records[0], false);
+  assert.equal('code_hash' in records[0], false);
+  const denied = makeRes();
+  await handleDevicePairingCode(makeReq(reader.token, { classIds: ['c1', 'c2'] }), denied.res);
+  assert.equal(denied.calls.statusCode, 403);
+  const paired = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'batch-classroom', code: codes[0].code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const used = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(admin.token, {}), method: 'GET' } as VercelRequest, used.res);
+  assert.equal(
+    (used.calls.body.codes as Array<{ id: string; status: string }>).find((c) => c.id === codes[0].id)?.status,
+    'used',
+  );
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: false }), makeRes().res);
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), makeRes().res);
+  const old = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'old-code', code: codes[1].code }), old.res);
+  assert.equal(old.calls.statusCode, 400);
+});
+
+test('direct class selection: public names only, credential protection, no anonymous replacement and enabled guard', async () => {
+  await seedExam({
+    grades: [{ id: 'g1', name: '一年级' }],
+    classes: [{ id: 'c1', gradeId: 'g1', name: '一班', secret: 'private' }],
+  });
+  const options = makeRes();
+  await handleDeviceBindingOptions(makeTopLevelReq('GET', {}, {}, { instanceId: 'new-classroom' }), options.res);
+  assert.equal(options.calls.statusCode, 200);
+  assert.deepEqual(options.calls.body.classes, [{ id: 'c1', gradeId: 'g1', name: '一班' }]);
+  assert.deepEqual(options.calls.body.occupiedClassIds, []);
+  const first = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-one', gradeId: 'g1', classId: 'c1' }),
+    first.res,
+  );
+  assert.equal(first.calls.statusCode, 200);
+  assert.ok(first.calls.body.deviceCredential);
+  const forged = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-one', gradeId: 'g1', classId: 'c1' }),
+    forged.res,
+  );
+  assert.equal(forged.calls.statusCode, 403);
+  assert.equal(forged.calls.body.error, '无法验证此设备身份，请使用新设备身份或由管理员重新绑定');
+  const conflict = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-two', gradeId: 'g1', classId: 'c1' }),
+    conflict.res,
+  );
+  assert.equal(conflict.calls.statusCode, 409);
+  assert.equal(conflict.calls.body.code, 'CLASS_DEVICE_EXISTS');
+  const replaced = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-two', gradeId: 'g1', classId: 'c1', replaceExisting: true }),
+    replaced.res,
+  );
+  assert.equal(replaced.calls.statusCode, 409, 'an anonymous confirmation flag cannot replace another device');
+  assert.equal('existing' in replaced.calls.body, false, 'public conflict must not disclose another device identity');
+  const devices = await database()`SELECT instance_id,revoked FROM device_instances ORDER BY instance_id`;
+  assert.deepEqual(devices, [{ instance_id: 'direct-one', revoked: false }]);
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), makeRes().res);
+  const blocked = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-three', gradeId: 'g1', classId: 'c1', replaceExisting: true }),
+    blocked.res,
+  );
+  assert.equal(blocked.calls.statusCode, 403);
+  assert.equal(blocked.calls.body.code, 'PAIRING_REQUIRED');
 });

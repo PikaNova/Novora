@@ -1457,6 +1457,7 @@ export default function AdminPage() {
                   onUpdateClassesTrack={updateClassesTrack}
                   canManageGrades={can('school.grade_manage')}
                   canManageClasses={can('school.class_manage')}
+                  canBindDevices={can('device.bind')}
                 />
               ) : adminTab === 'devices' ? (
                 <DeviceStatusPanel

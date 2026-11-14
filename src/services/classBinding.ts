@@ -16,6 +16,9 @@ import {
   type PluginBindingInfo,
 } from '../shared/deviceContracts';
 import { parseExamVersion } from '../shared/examContracts';
+import type { DevicePairingCodeInfo, DevicePairingSettings } from '../shared/devicePairing';
+import type { SchoolClass, SchoolGrade } from '../types/school';
+import { normalizeGrades, normalizeClasses } from '../utils/settings/school';
 
 const API_URL = '/api/exams';
 const CLASS_CHOICE_KEY = 'exam_board_class_choice_confirmed';
@@ -106,30 +109,83 @@ export async function createDevicePairingCode(
   return { code: source.code, expiresAt: Number(source.expiresAt) };
 }
 
-export async function fetchDevicePairingCodesEnabled(): Promise<boolean> {
+export async function createDevicePairingCodes(classIds: string[]): Promise<DevicePairingCodeInfo[]> {
+  const { response, data } = await sendWithRateLimitRetry(() =>
+    fetchWithTimeout(
+      API_URL,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ action: 'device-pairing-code', classIds }),
+      },
+      20_000,
+    ),
+  );
+  const source = asRecord(data);
+  if (!response.ok) throw new Error(errorMessage(source, '批量生成配对码失败'));
+  return Array.isArray(source.codes) ? (source.codes as DevicePairingCodeInfo[]) : [];
+}
+
+export async function fetchDevicePairingCodes(): Promise<DevicePairingSettings & { codes: DevicePairingCodeInfo[] }> {
   const response = await fetchWithTimeout(
-    `${API_URL}?action=device-pairing-settings`,
-    { headers: authHeaders() },
+    `${API_URL}?action=device-pairing-codes`,
+    { cache: 'no-store', headers: authHeaders() },
     15_000,
   );
   const source = asRecord(await response.json().catch(() => null));
-  if (!response.ok) throw new Error(errorMessage(source, '无法读取设备配对设置'));
-  return source.enabled === true;
+  if (!response.ok) throw new Error(errorMessage(source, '配对码状态刷新失败'));
+  return {
+    enabled: source.enabled === true,
+    expiresInMinutes: Number(source.expiresInMinutes) || 10,
+    codes: Array.isArray(source.codes) ? (source.codes as DevicePairingCodeInfo[]) : [],
+  };
 }
 
-export async function updateDevicePairingCodesEnabled(enabled: boolean): Promise<boolean> {
+export async function fetchDevicePairingSettings(): Promise<DevicePairingSettings> {
+  const response = await fetchWithTimeout(`${API_URL}?action=device-pairing-settings`, {}, 15_000);
+  const source = asRecord(await response.json().catch(() => null));
+  if (!response.ok) throw new Error(errorMessage(source, '无法读取设备配对设置'));
+  return { enabled: source.enabled === true, expiresInMinutes: Number(source.expiresInMinutes) || 10 };
+}
+
+export async function updateDevicePairingSettings(settings: DevicePairingSettings): Promise<DevicePairingSettings> {
   const response = await fetchWithTimeout(
     API_URL,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ action: 'device-pairing-settings', enabled }),
+      body: JSON.stringify({ action: 'device-pairing-settings', ...settings }),
     },
     15_000,
   );
   const source = asRecord(await response.json().catch(() => null));
   if (!response.ok) throw new Error(errorMessage(source, '保存设备配对设置失败'));
-  return source.enabled === true;
+  return {
+    enabled: source.enabled === true,
+    expiresInMinutes: Number(source.expiresInMinutes) || settings.expiresInMinutes,
+  };
+}
+
+export async function fetchDeviceBindingOptions(): Promise<{
+  grades: SchoolGrade[];
+  classes: SchoolClass[];
+  occupiedClassIds: string[];
+}> {
+  const response = await fetchWithTimeout(
+    `${API_URL}?action=device-binding-options&instanceId=${encodeURIComponent(getInstanceId())}`,
+    { cache: 'no-store' },
+    12_000,
+  );
+  const source = asRecord(await response.json().catch(() => null));
+  if (!response.ok) throw new Error(errorMessage(source, '班级选择暂不可用'));
+  const grades = normalizeGrades(source.grades);
+  return {
+    grades,
+    classes: normalizeClasses(source.classes, grades),
+    occupiedClassIds: Array.isArray(source.occupiedClassIds)
+      ? source.occupiedClassIds.filter((id: unknown): id is string => typeof id === 'string')
+      : [],
+  };
 }
 
 async function sendWithRateLimitRetry(send: () => Promise<Response>): Promise<{ response: Response; data: unknown }> {
@@ -354,11 +410,7 @@ export function cacheDeviceBinding(binding: DeviceBinding | null): void {
   }
 }
 
-export async function saveDeviceBinding(
-  gradeId: string,
-  classId: string,
-  replaceExisting = false,
-): Promise<DeviceBindingSaveResult> {
+export async function saveDeviceBinding(gradeId: string, classId: string): Promise<DeviceBindingSaveResult> {
   try {
     const { response, data } = await sendWithRateLimitRetry(() =>
       runQueued(
@@ -367,13 +419,12 @@ export async function saveDeviceBinding(
             API_URL,
             {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', ...deviceAuthHeaders(getDeviceCredential()) },
               body: JSON.stringify({
                 action: 'device-binding',
                 instanceId: getInstanceId(),
                 gradeId,
                 classId,
-                replaceExisting,
               }),
             },
             20_000,
@@ -393,11 +444,12 @@ export async function saveDeviceBinding(
         error: errorMessage(source, '该班级已绑定其他考试端'),
       };
     if (!response.ok) return { ok: false, error: errorMessage(source, '班级绑定失败') };
+    storeDeviceCredential(source.deviceCredential);
     cacheDeviceBinding({ gradeId, classId, revoked: false, isManagement: false });
     clearPendingManagementSetup();
     markClassChoiceConfirmed();
     markDevicePurposeConfirmed();
-    return { ok: true, replaced: replaceExisting };
+    return { ok: true, replaced: false };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : '班级绑定失败，请检查网络后重试' };
   }

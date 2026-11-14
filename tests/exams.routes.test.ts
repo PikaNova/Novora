@@ -135,16 +135,16 @@ test('handleDeviceBindingOptions: GET without instanceId is rejected with 400', 
   assert.equal(calls.statusCode, 400);
 });
 
-test('handleDeviceBinding: missing instanceId on GET is rejected with 410', async () => {
+test('handleDeviceBinding: GET is rejected with 405', async () => {
   const { res, calls } = makeRes();
   await handleDeviceBinding(makeReq({ method: 'GET', query: {} }), res);
-  assert.equal(calls.statusCode, 410);
+  assert.equal(calls.statusCode, 405);
 });
 
-test('handleDeviceBinding: missing instanceId on POST is rejected with 410', async () => {
+test('handleDeviceBinding: missing instanceId on POST is rejected with 400', async () => {
   const { res, calls } = makeRes();
   await handleDeviceBinding(makeReq({ method: 'POST', body: {} }), res);
-  assert.equal(calls.statusCode, 410);
+  assert.equal(calls.statusCode, 400);
 });
 
 test('handleDeviceHeartbeat: missing instanceId is rejected with 400', async () => {

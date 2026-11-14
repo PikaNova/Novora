@@ -1,6 +1,7 @@
 // 设备管理员路由（需管理员/授权身份）：绑定列表、可绑定选项、托管设备开通、角色变更、远程命令、撤销绑定。
 // 从 api/exams.ts 拆分而来，逻辑与对外行为保持不变。
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { randomUUID } from 'node:crypto';
 import { acquireWriteSlotOrReject, database, ensureTableOnce } from '../db.js';
 import { examPayload } from '../payload.js';
 import { allScope } from '../permissions.js';
@@ -18,7 +19,12 @@ import {
 } from '../../../src/shared/deviceContracts.js';
 import { formatDateTimeInZone } from '../../../src/utils/zonedTime.js';
 import { type AdminActor, canAccessClass, requireActor, writeAudit } from '../../_auth.js';
-import { createDevicePairingCode, DEVICE_PAIRING_CODE_TTL_MS, hashDeviceSecret } from '../deviceCredentials.js';
+import { createDevicePairingCode, hashDeviceSecret } from '../deviceCredentials.js';
+import {
+  readPairingSettings,
+  MAX_PAIRING_BATCH,
+  type DevicePairingCodeInfo,
+} from '../../../src/shared/devicePairing.js';
 import { createDeviceCredential } from '../deviceCredentials.js';
 
 function canManageDevice(
@@ -130,9 +136,11 @@ export async function handleDeviceBindingOptions(req: VercelRequest, res: Vercel
     res.status(400).json({ ok: false, error: 'instanceId is required' });
     return;
   }
-  const actor = await requireActor(req, res, 'device.bind');
-  if (!actor) return;
   await ensureTableOnce();
+  const school = await sql`SELECT grades, classes, exam_metadata FROM exam_data WHERE id=1`;
+  const pairing = readPairingSettings(school[0]?.exam_metadata);
+  const actor = pairing.enabled ? await requireActor(req, res, 'device.bind') : null;
+  if (pairing.enabled && !actor) return;
   const rows = (await sql`
     SELECT DISTINCT grade_id, class_id
     FROM device_instances
@@ -140,8 +148,18 @@ export async function handleDeviceBindingOptions(req: VercelRequest, res: Vercel
   `) as unknown as Array<{ grade_id: string; class_id: string }>;
   res.status(200).json({
     ok: true,
+    ...(!pairing.enabled
+      ? {
+          grades: examPayload(school[0] ?? {})
+            .grades.filter((grade) => grade.enabled)
+            .map(({ id, name }) => ({ id, name })),
+          classes: examPayload(school[0] ?? {})
+            .classes.filter((item) => item.enabled)
+            .map(({ id, name, gradeId }) => ({ id, name, gradeId })),
+        }
+      : {}),
     occupiedClassIds: rows
-      .filter((row) => canAccessClass(actor, row.grade_id, row.class_id))
+      .filter((row) => pairing.enabled && actor && canAccessClass(actor, row.grade_id, row.class_id))
       .map((row) => row.class_id)
       .filter(Boolean),
   });
@@ -155,47 +173,145 @@ export async function handleDevicePairingCode(req: VercelRequest, res: VercelRes
   }
   const actor = await requireActor(req, res, 'device.bind');
   if (!actor) return;
-  const gradeId = String(req.body?.gradeId ?? '')
-    .trim()
-    .slice(0, 128);
-  const classId = String(req.body?.classId ?? '')
-    .trim()
-    .slice(0, 128);
-  if (!gradeId || !classId) {
-    res.status(400).json({ ok: false, error: '请选择要配对的年级和班级' });
-    return;
-  }
-  if (!canAccessClass(actor, gradeId, classId)) {
-    res.status(403).json({ ok: false, error: '所选班级超出当前账号的管理范围' });
-    return;
-  }
   const sql = database();
   await ensureTableOnce();
-  const schoolRows = (await sql`SELECT grades, classes FROM exam_data WHERE id=1`) as unknown as ExamRow[];
-  const targetClass = examPayload(schoolRows[0] ?? {}).classes.find(
-    (item) => item.id === classId && item.gradeId === gradeId,
-  );
-  if (!targetClass) {
-    res.status(400).json({ ok: false, error: '所选班级不存在或年级信息不匹配' });
-    return;
-  }
-  const now = Date.now();
-  const code = createDevicePairingCode();
-  const expiresAt = now + DEVICE_PAIRING_CODE_TTL_MS;
-  const inserted = await sql.transaction((transaction) => [
-    transaction`SELECT pg_advisory_xact_lock(780214031)`,
-    transaction`DELETE FROM device_pairing_codes WHERE expires_at < ${now - 86_400_000} OR consumed_at < ${now - 86_400_000}`,
-    transaction`INSERT INTO device_pairing_codes (code_hash, grade_id, class_id, created_by, created_at, expires_at)
-      SELECT ${hashDeviceSecret(code)}, ${gradeId}, ${classId}, ${actor.id}, ${now}, ${expiresAt}
-      FROM exam_data WHERE id=1 AND exam_metadata->>'devicePairingCodesEnabled'='true'
-      RETURNING code_hash`,
-  ]);
-  if (!(inserted[2] as unknown[]).length) {
+  res.setHeader('Cache-Control', 'no-store');
+  const schoolRows =
+    (await sql`SELECT grades, classes, exam_metadata FROM exam_data WHERE id=1`) as unknown as ExamRow[];
+  const settings = readPairingSettings(schoolRows[0]?.exam_metadata);
+  if (!settings.enabled) {
     res.status(403).json({ ok: false, error: '管理员尚未在系统设置中启用设备配对码' });
     return;
   }
-  await writeAudit(actor, 'device.pairing-code.issue', 'class', classId, { gradeId, expiresAt });
-  res.status(200).json({ ok: true, code, expiresAt });
+  const payload = examPayload(schoolRows[0] ?? {});
+  const requested = Array.isArray(req.body?.classIds) ? [...new Set(req.body.classIds)] : [req.body?.classId];
+  if (
+    !requested.length ||
+    requested.length > MAX_PAIRING_BATCH ||
+    requested.some((id) => typeof id !== 'string' || !id || id.length > 128)
+  ) {
+    res.status(400).json({ ok: false, error: '请一次选择 1–100 个班级' });
+    return;
+  }
+  const targets = requested.map((id) => payload.classes.find((item) => item.id === id));
+  if (targets.some((item) => !item)) {
+    res.status(400).json({ ok: false, error: '所选班级不存在' });
+    return;
+  }
+  if (targets.some((item) => item && !canAccessClass(actor, item.gradeId, item.id))) {
+    res.status(403).json({ ok: false, error: '所选班级超出当前账号的管理范围' });
+    return;
+  }
+  if (!Array.isArray(req.body?.classIds) && targets[0]?.gradeId !== req.body?.gradeId) {
+    res.status(400).json({ ok: false, error: '年级信息不匹配' });
+    return;
+  }
+  const now = Date.now();
+  let codes: DevicePairingCodeInfo[] = [];
+  for (let attempt = 0; attempt < 5 && !codes.length; attempt += 1) {
+    const uniqueCodes = new Set<string>();
+    const generated = targets.map((target) => {
+      let code = createDevicePairingCode();
+      while (uniqueCodes.has(code)) code = createDevicePairingCode();
+      uniqueCodes.add(code);
+      return {
+        code,
+        id: randomUUID(),
+        codeHash: hashDeviceSecret(code),
+        gradeId: target!.gradeId,
+        classId: target!.id,
+      };
+    });
+    const inserted = await sql.transaction((tx) => [
+      tx`SELECT pg_advisory_xact_lock(780214031)`,
+      tx`DELETE FROM device_pairing_codes WHERE expires_at < ${now - 86_400_000} OR consumed_at < ${now - 86_400_000}`,
+      tx`WITH candidates AS (
+        SELECT * FROM jsonb_to_recordset(${JSON.stringify(generated)}::jsonb)
+          AS c(id text, "codeHash" text, "gradeId" text, "classId" text)
+      ) INSERT INTO device_pairing_codes(code_id, code_hash, grade_id, class_id, created_by, created_at, expires_at)
+      SELECT c.id, c."codeHash", c."gradeId", c."classId", ${actor.id}, ${now}, ${now + settings.expiresInMinutes * 60000}
+      FROM candidates c, exam_data school
+      WHERE school.id=1 AND school.exam_metadata->>'devicePairingCodesEnabled'='true'
+        AND COALESCE((school.exam_metadata->>'devicePairingCodeMinutes')::integer, 10)=${settings.expiresInMinutes}
+        AND NOT EXISTS (SELECT 1 FROM device_pairing_codes existing JOIN candidates ON existing.code_hash=candidates."codeHash")
+        AND NOT EXISTS (SELECT 1 FROM candidates WHERE NOT school.classes @> jsonb_build_array(jsonb_build_object('id', candidates."classId", 'gradeId', candidates."gradeId")))
+      RETURNING code_id`,
+    ]);
+    if (inserted[2].length === generated.length) {
+      codes = generated.map((item) => ({
+        id: item.id,
+        code: item.code,
+        gradeId: item.gradeId,
+        classId: item.classId,
+        createdAt: now,
+        expiresAt: now + settings.expiresInMinutes * 60000,
+        consumedAt: null,
+        status: 'pending',
+      }));
+    }
+  }
+  if (!codes.length) {
+    res.status(409).json({ ok: false, error: '设置已变化或配对码冲突，请重试' });
+    return;
+  }
+  await writeAudit(actor, 'device.pairing-code.issue', 'class', codes.map((item) => item.classId).join(','), {
+    classIds: codes.map((item) => item.classId),
+    count: codes.length,
+  });
+  res.status(200).json({ ok: true, codes, ...(codes.length === 1 ? codes[0] : {}) });
+  return;
+}
+
+export async function handleDevicePairingCodes(req: VercelRequest, res: VercelResponse): Promise<void> {
+  if (req.method !== 'GET') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  const actor = await requireActor(req, res, 'device.bind');
+  if (!actor) return;
+  const sql = database();
+  await ensureTableOnce();
+  const settingsRows = await sql`SELECT exam_metadata FROM exam_data WHERE id=1`;
+  const settings = readPairingSettings(settingsRows[0]?.exam_metadata);
+  const [rows, occupiedRows] = await Promise.all([
+    sql`SELECT code_id, grade_id, class_id, created_at, expires_at, consumed_at, invalidated_at FROM device_pairing_codes
+      WHERE created_at > ${Date.now() - 86_400_000}
+        AND (${allScope(actor)} OR EXISTS (
+          SELECT 1 FROM jsonb_to_recordset(${JSON.stringify(actor.scopes)}::jsonb) AS scope(type text, "gradeId" text, "classId" text)
+          WHERE (scope.type='grade' AND scope."gradeId"=grade_id) OR (scope.type='class' AND scope."gradeId"=grade_id AND scope."classId"=class_id)
+        )) ORDER BY created_at DESC LIMIT 500`,
+    sql`SELECT DISTINCT grade_id, class_id FROM device_instances WHERE revoked=FALSE AND is_management=FALSE`,
+  ]);
+  const occupied = new Set(occupiedRows.map((row) => `${row.grade_id}:${row.class_id}`));
+  const codes: DevicePairingCodeInfo[] = rows
+    .filter((row) => canAccessClass(actor, String(row.grade_id), String(row.class_id)))
+    .map((row) => {
+      const expiresAt = Number(row.expires_at);
+      const consumedAt = row.consumed_at == null ? null : Number(row.consumed_at);
+      const disabled = row.invalidated_at != null || !settings.enabled;
+      const bound = occupied.has(`${row.grade_id}:${row.class_id}`);
+      const status =
+        consumedAt != null
+          ? 'used'
+          : disabled
+            ? 'disabled'
+            : expiresAt <= Date.now()
+              ? 'expired'
+              : bound
+                ? 'bound'
+                : 'pending';
+      return {
+        id: String(row.code_id),
+        gradeId: String(row.grade_id),
+        classId: String(row.class_id),
+        createdAt: Number(row.created_at),
+        expiresAt,
+        consumedAt,
+        status,
+      };
+    });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({ ok: true, ...settings, codes });
 }
 
 export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelResponse): Promise<void> {

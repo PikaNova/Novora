@@ -58,6 +58,7 @@
 
 ### 数据库迁移
 
+- `migrations/0013_device_pairing_status.sql` 及对应 rollback：设备配对码列表状态 ID 与停用时间。
 - `migrations/0003_create_diagnostic_log_tables.sql`
 - `migrations/0004_create_exam_record_tables.sql` 及对应 rollback
 - `migrations/0005_create_exam_announcements.sql` 至 `0008_exam_announcement_ops.sql` 及对应 rollback

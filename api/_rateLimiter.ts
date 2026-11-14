@@ -156,7 +156,10 @@ export async function consumeRequestRateLimit(
 
 export function getRateLimitKey(req: RateLimitRequest): string {
   const body = (req.body ?? {}) as Record<string, unknown>;
-  if (req.method === 'POST' && (body.action === 'device-pair' || body.action === 'guest-login')) {
+  if (
+    req.method === 'POST' &&
+    (body.action === 'device-pair' || body.action === 'device-binding' || body.action === 'guest-login')
+  ) {
     const forwarded = req.headers['x-forwarded-for'];
     const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
     const ip = boundedString(header?.split(',')[0]) || boundedString(req.socket?.remoteAddress) || 'unknown';

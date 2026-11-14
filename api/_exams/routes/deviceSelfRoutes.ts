@@ -14,6 +14,7 @@ import {
 } from '../deviceCredentials.js';
 import { actorFromUserRow, userById } from '../../_auth/identities.js';
 import { canAccessClass, hasPermission, writeAudit } from '../../_auth.js';
+import { readPairingSettings } from '../../../src/shared/devicePairing.js';
 
 type DeviceHeartbeatRow = {
   grade_id: string;
@@ -26,11 +27,82 @@ type DeviceHeartbeatRow = {
   time_sync_request_id?: string;
 };
 
-export async function handleDeviceBinding(_req: VercelRequest, res: VercelResponse): Promise<void> {
+export async function handleDeviceBinding(req: VercelRequest, res: VercelResponse): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  const { instanceId, gradeId, classId } = req.body ?? {};
+  if (
+    [instanceId, gradeId, classId].some((value) => typeof value !== 'string' || !value.trim() || value.length > 128)
+  ) {
+    res.status(400).json({ ok: false, error: '请选择年级和班级' });
+    return;
+  }
+  const sql = database();
+  await ensureTableOnce();
+  const school = await sql`SELECT classes, exam_metadata FROM exam_data WHERE id=1`;
+  if (readPairingSettings(school[0]?.exam_metadata).enabled) {
+    res.status(403).json({ ok: false, code: 'PAIRING_REQUIRED', error: '请使用管理员提供的配对码' });
+    return;
+  }
+  const classes = Array.isArray(school[0]?.classes) ? (school[0].classes as Array<Record<string, unknown>>) : [];
+  if (!classes.some((item) => item.id === classId && item.gradeId === gradeId)) {
+    res.status(400).json({ ok: false, error: '所选班级不存在' });
+    return;
+  }
+  const credential = readDeviceCredential(req.headers.authorization);
+  const existing =
+    await sql`SELECT is_management, device_credential_hash, revoked FROM device_instances WHERE instance_id=${instanceId}`;
+  if (
+    existing[0] &&
+    (existing[0].revoked === true ||
+      existing[0].is_management === true ||
+      !matchesDeviceSecret(credential, String(existing[0].device_credential_hash)))
+  ) {
+    res.status(403).json({ ok: false, error: '无法验证此设备身份，请使用新设备身份或由管理员重新绑定' });
+    return;
+  }
+  const occupied =
+    await sql`SELECT 1 FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId} LIMIT 1`;
+  if (occupied.length) {
+    res.status(409).json({
+      ok: false,
+      code: 'CLASS_DEVICE_EXISTS',
+      error: '该班级已有考试端，请联系管理员在设备管理中撤销或重新绑定。',
+    });
+    return;
+  }
+  if (!(await acquireWriteSlotOrReject(req, res))) return;
+  const now = Date.now();
+  const deviceCredential = createDeviceCredential();
+  const results = await sql.transaction((tx) => [
+    tx`SELECT pg_advisory_xact_lock(780214031)`,
+    tx`WITH bound AS (
+      INSERT INTO device_instances(instance_id, grade_id, class_id, revoked, is_management, device_credential_hash, updated_at)
+      SELECT ${instanceId}, ${gradeId}, ${classId}, FALSE, FALSE, ${hashDeviceSecret(deviceCredential)}, ${now}
+      FROM exam_data WHERE id=1 AND COALESCE(exam_metadata->>'devicePairingCodesEnabled', 'false')<>'true'
+        AND classes @> ${JSON.stringify([{ id: classId, gradeId }])}::jsonb
+        AND NOT EXISTS (SELECT 1 FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId})
+      ON CONFLICT(instance_id) DO UPDATE SET grade_id=EXCLUDED.grade_id, class_id=EXCLUDED.class_id,
+        guest_token_version=device_instances.guest_token_version+1,
+        revoked=FALSE, device_credential_hash=EXCLUDED.device_credential_hash, updated_at=EXCLUDED.updated_at
+      WHERE device_instances.is_management=FALSE AND device_instances.device_credential_hash=${credential ? hashDeviceSecret(credential) : ''}
+      RETURNING instance_id
+    ), plugins AS (
+      UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
+      WHERE viewer_instance_id=${instanceId} AND EXISTS(SELECT 1 FROM bound)
+      RETURNING plugin_instance_id
+    ) SELECT instance_id FROM bound`,
+  ]);
+  if (!results[1].length) {
+    res.status(409).json({ ok: false, error: '班级已绑定其他设备或配对设置已变化，请刷新后重试' });
+    return;
+  }
   res
-    .status(410)
-    .json({ ok: false, code: 'PAIRING_REQUIRED', error: '设备绑定已改为管理员配对码，请使用设备配对流程' });
+    .status(200)
+    .json({ ok: true, deviceCredential, binding: { gradeId, classId, revoked: false, isManagement: false } });
 }
 
 export async function handleDevicePair(req: VercelRequest, res: VercelResponse): Promise<void> {
@@ -41,9 +113,7 @@ export async function handleDevicePair(req: VercelRequest, res: VercelResponse):
   const instanceId = String(req.body?.instanceId ?? '')
     .trim()
     .slice(0, 128);
-  const code = String(req.body?.code ?? '')
-    .trim()
-    .slice(0, 6);
+  const code = String(req.body?.code ?? '').trim();
   if (!instanceId || !/^\d{6}$/.test(code)) {
     res.status(400).json({ ok: false, error: '设备或配对码缺失' });
     return;
@@ -52,7 +122,7 @@ export async function handleDevicePair(req: VercelRequest, res: VercelResponse):
   await ensureTableOnce();
   const codeHash = hashDeviceSecret(code);
   const candidateRows = (await sql`SELECT grade_id, class_id, created_by FROM device_pairing_codes
-    WHERE code_hash=${codeHash} AND consumed_at IS NULL AND expires_at>${Date.now()} LIMIT 1`) as unknown as Array<{
+    WHERE code_hash=${codeHash} AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at>${Date.now()} LIMIT 1`) as unknown as Array<{
     grade_id: string;
     class_id: string;
     created_by: string | number;
@@ -94,7 +164,7 @@ export async function handleDevicePair(req: VercelRequest, res: VercelResponse):
     WITH reserved AS (
       UPDATE device_pairing_codes AS code
       SET consumed_at=${now}
-      WHERE code.code_hash=${codeHash} AND code.consumed_at IS NULL AND code.expires_at>${now}
+      WHERE code.code_hash=${codeHash} AND code.consumed_at IS NULL AND code.invalidated_at IS NULL AND code.expires_at>${now}
         AND EXISTS (
           SELECT 1 FROM exam_data
           WHERE id=1 AND exam_metadata->>'devicePairingCodesEnabled'='true'

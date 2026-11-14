@@ -49,7 +49,7 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { confirmDialog } from '../services/appDialog';
-import { fetchDevicePairingCodesEnabled, updateDevicePairingCodesEnabled } from '../services/classBinding';
+import { fetchDevicePairingSettings, updateDevicePairingSettings } from '../services/classBinding';
 import { notify } from '../services/notify';
 
 /** 设置分组只剩导航职责，具体权限在下面按分组判定；见 groups 计算。 */
@@ -72,6 +72,8 @@ export default function SettingsPage() {
   );
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [pairingCodesEnabled, setPairingCodesEnabled] = useState(false);
+  const [pairingMinutes, setPairingMinutes] = useState(10);
+  const [pairingMinutesDraft, setPairingMinutesDraft] = useState('10');
   const [pairingSettingLoading, setPairingSettingLoading] = useState(true);
   const [pairingSettingBusy, setPairingSettingBusy] = useState(false);
   const onSettingsPendingChange = React.useCallback((pending: boolean) => setSettingsDirty(pending), []);
@@ -89,8 +91,12 @@ export default function SettingsPage() {
     navigate(path);
   };
   useEffect(() => {
-    void fetchDevicePairingCodesEnabled()
-      .then(setPairingCodesEnabled)
+    void fetchDevicePairingSettings()
+      .then((settings) => {
+        setPairingCodesEnabled(settings.enabled);
+        setPairingMinutes(settings.expiresInMinutes);
+        setPairingMinutesDraft(String(settings.expiresInMinutes));
+      })
       .catch((error: unknown) => notify('error', error instanceof Error ? error.message : '无法读取设备配对设置'))
       .finally(() => setPairingSettingLoading(false));
   }, []);
@@ -307,7 +313,7 @@ export default function SettingsPage() {
                       <div className="set-card--device-pairing__copy">
                         <h2 className="set-card__title">教室设备配对</h2>
                         <p className="set-note">
-                          开启后可在设备管理中生成 10 分钟有效的一次性配对码；关闭会立即使未使用的码失效。
+                          开启后在班级管理中批量生成配对码；关闭后教室端恢复选择班级绑定，未使用的码立即失效。
                         </p>
                       </div>
                       <div className="set-inline-actions">
@@ -327,7 +333,11 @@ export default function SettingsPage() {
                           onChange={async (enabled) => {
                             setPairingSettingBusy(true);
                             try {
-                              setPairingCodesEnabled(await updateDevicePairingCodesEnabled(enabled));
+                              const settings = await updateDevicePairingSettings({
+                                enabled,
+                                expiresInMinutes: pairingMinutes,
+                              });
+                              setPairingCodesEnabled(settings.enabled);
                               notify('success', enabled ? '已启用设备配对码' : '已关闭设备配对码');
                             } catch (error) {
                               notify('error', error instanceof Error ? error.message : '保存设备配对设置失败');
@@ -336,6 +346,59 @@ export default function SettingsPage() {
                             }
                           }}
                         />
+                      </div>
+                    </div>
+                    <div className="set-row">
+                      <label className="set-label" htmlFor="pairing-code-minutes">
+                        新配对码有效期
+                      </label>
+                      <div className="set-inline-actions">
+                        <input
+                          id="pairing-code-minutes"
+                          className="set-input set-input--sm"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={1440}
+                          step={1}
+                          value={pairingMinutesDraft}
+                          disabled={!canEditSettings || pairingSettingLoading || pairingSettingBusy}
+                          onChange={(event) => setPairingMinutesDraft(event.target.value)}
+                        />
+                        <span className="set-note">分钟</span>
+                        <button
+                          type="button"
+                          className="set-btn set-btn--ghost"
+                          disabled={
+                            !canEditSettings ||
+                            pairingSettingLoading ||
+                            pairingSettingBusy ||
+                            pairingMinutesDraft === String(pairingMinutes)
+                          }
+                          onClick={async () => {
+                            const minutes = Number(pairingMinutesDraft);
+                            if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+                              notify('error', '有效期需为 1–1440 分钟的整数');
+                              return;
+                            }
+                            setPairingSettingBusy(true);
+                            try {
+                              const settings = await updateDevicePairingSettings({
+                                enabled: pairingCodesEnabled,
+                                expiresInMinutes: minutes,
+                              });
+                              setPairingMinutes(settings.expiresInMinutes);
+                              setPairingMinutesDraft(String(settings.expiresInMinutes));
+                              notify('success', '已更新配对码有效期，对新生成的码生效');
+                            } catch (cause) {
+                              notify('error', cause instanceof Error ? cause.message : '保存失败');
+                            } finally {
+                              setPairingSettingBusy(false);
+                            }
+                          }}
+                        >
+                          保存
+                        </button>
                       </div>
                     </div>
                   </section>

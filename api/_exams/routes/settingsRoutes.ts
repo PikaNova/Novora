@@ -4,6 +4,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { acquireWriteSlotOrReject, database, ensureTableOnce, missingRelation } from '../db.js';
 import { allScope } from '../permissions.js';
 import { type AdminActor, isPasswordRequired, requireActor, writeAudit } from '../../_auth.js';
+import { readPairingSettings, MIN_PAIRING_MINUTES, MAX_PAIRING_MINUTES } from '../../../src/shared/devicePairing.js';
 
 export type DesignPolicyRule = {
   id: string;
@@ -18,8 +19,9 @@ export async function handleDevicePairingSettings(req: VercelRequest, res: Verce
     res.status(405).json({ ok: false, error: 'Method not allowed' });
     return;
   }
-  const actor = await requireActor(req, res, permission);
-  if (!actor) return;
+  res.setHeader('Cache-Control', 'no-store');
+  const actor = req.method === 'POST' ? await requireActor(req, res, permission) : null;
+  if (req.method === 'POST' && !actor) return;
   const sql = database();
   await ensureTableOnce();
   if (req.method === 'GET') {
@@ -29,33 +31,45 @@ export async function handleDevicePairingSettings(req: VercelRequest, res: Verce
     const metadata = rows[0]?.exam_metadata;
     res.status(200).json({
       ok: true,
-      enabled:
-        !!metadata &&
-        typeof metadata === 'object' &&
-        (metadata as Record<string, unknown>).devicePairingCodesEnabled === true,
+      ...readPairingSettings(metadata),
     });
     return;
   }
-  const enabled = req.body?.enabled === true;
+  const enabled = req.body?.enabled;
+  const minutes = req.body?.expiresInMinutes;
+  if (
+    typeof enabled !== 'boolean' ||
+    (minutes !== undefined &&
+      (typeof minutes !== 'number' ||
+        !Number.isInteger(minutes) ||
+        minutes < MIN_PAIRING_MINUTES ||
+        minutes > MAX_PAIRING_MINUTES))
+  ) {
+    res.status(400).json({ ok: false, error: '有效期需为 1–1440 分钟的整数' });
+    return;
+  }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
   const now = Date.now();
   const transactionResults = await sql.transaction((transaction) => [
     transaction`SELECT pg_advisory_xact_lock(780214031)`,
     transaction`
       UPDATE exam_data
-      SET exam_metadata=jsonb_set(COALESCE(exam_metadata, '{}'::jsonb), '{devicePairingCodesEnabled}', ${JSON.stringify(enabled)}::jsonb, true),
+      SET exam_metadata=COALESCE(exam_metadata, '{}'::jsonb) || jsonb_build_object('devicePairingCodesEnabled', ${enabled}::boolean)
+            || CASE WHEN ${minutes !== undefined} THEN jsonb_build_object('devicePairingCodeMinutes', ${minutes ?? 10}::integer) ELSE '{}'::jsonb END,
           updated_at=GREATEST(${now}::BIGINT, updated_at + 1)
       WHERE id=1
       RETURNING exam_metadata
     `,
+    transaction`UPDATE device_pairing_codes SET invalidated_at=${now} WHERE consumed_at IS NULL AND invalidated_at IS NULL AND ${!enabled}`,
+    transaction`UPDATE device_pairing_codes SET expires_at=LEAST(expires_at, ${now}) WHERE consumed_at IS NULL AND ${!enabled}`,
   ]);
   const rows = transactionResults[1] as unknown as Array<{ exam_metadata?: unknown }>;
   if (!rows.length) {
     res.status(404).json({ ok: false, error: '系统设置尚未初始化' });
     return;
   }
-  await writeAudit(actor, 'settings.device-pairing-codes', 'exam_data', '1', { enabled });
-  res.status(200).json({ ok: true, enabled });
+  await writeAudit(actor!, 'settings.device-pairing-codes', 'exam_data', '1', { enabled, expiresInMinutes: minutes });
+  res.status(200).json({ ok: true, ...readPairingSettings(rows[0].exam_metadata) });
 }
 
 type SnapshotUpdateRow = { updated_at?: number | string; design_policy?: unknown; major_batch_presets?: unknown };

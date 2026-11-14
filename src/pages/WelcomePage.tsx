@@ -430,7 +430,7 @@ export default function WelcomePage() {
                   : classDataLoading
                     ? '正在同步班级设置'
                     : !isBound
-                      ? '输入配对码绑定本机班级'
+                      ? '绑定本机所属班级'
                       : '暂无考试，可先进行安排'}
             </span>
           </span>
@@ -512,11 +512,13 @@ export default function WelcomePage() {
             <p>
               {remoteBinding?.revoked
                 ? '此设备已被管理员删除，请重新选择设备用途。'
-                : '通过管理员提供的配对码绑定本机班级。'}
+                : '按管理员设置选择班级，或使用配对码完成绑定。'}
             </p>
             {!classDataLoading ? (
               <div className="welcome-class-options">
                 <DevicePairingForm
+                  initialGrades={grades}
+                  initialClasses={classes}
                   onPaired={(binding) => {
                     updateExamSettings({ selectedGradeId: binding.gradeId, selectedClassId: binding.classId });
                     setRemoteBinding(binding);

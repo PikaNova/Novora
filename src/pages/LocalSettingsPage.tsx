@@ -94,6 +94,8 @@ export default function LocalSettingsPage() {
               : '未配对'}
           </p>
           <DevicePairingForm
+            initialGrades={exam.grades}
+            initialClasses={exam.classes}
             onPaired={(binding) => {
               setClassId(binding.classId);
               updateExamSettings({ selectedGradeId: binding.gradeId, selectedClassId: binding.classId });

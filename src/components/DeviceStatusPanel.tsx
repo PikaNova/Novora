@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import HelpTip from './HelpTip';
 import {
   fetchDeviceBindings,
-  fetchDevicePairingCodesEnabled,
   revokeDevice,
   sendDeviceCommand,
   getClassBindingInstanceId,
@@ -23,8 +22,6 @@ import InlineSelect from './InlineSelect';
 import DesignPolicyManager from './DesignPolicyManager';
 import { getAdminUser, logoutAdmin } from '../services/examService';
 import DeviceDetailDialog from './DeviceDetailDialog';
-import DevicePairingCodePanel from './DevicePairingCodePanel';
-import DeviceLocalBindingPanel from './DeviceLocalBindingPanel';
 import Skeleton from './Skeleton';
 import { deviceIsInScope, resolveDeviceScope } from '../utils/deviceScope';
 import {
@@ -82,7 +79,6 @@ export default function DeviceStatusPanel({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [detailKey, setDetailKey] = useState('');
   const [now, setNow] = useState(Date.now());
-  const [pairingCodesEnabled, setPairingCodesEnabled] = useState(false);
   const { grades, classes } = getAppSettings().exam;
   const currentInstanceId = getClassBindingInstanceId();
   const currentAdmin = getAdminUser();
@@ -113,13 +109,6 @@ export default function DeviceStatusPanel({
       setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    if (canBind)
-      void fetchDevicePairingCodesEnabled()
-        .then(setPairingCodesEnabled)
-        .catch(() => setPairingCodesEnabled(false));
-  }, [canBind]);
 
   useEffect(() => {
     void load();
@@ -358,18 +347,6 @@ export default function DeviceStatusPanel({
         devices={bindings}
         canEdit={canEditDesign}
       />
-      {canBind && (
-        <DeviceLocalBindingPanel
-          grades={selectableGrades}
-          classes={selectableClasses}
-          onBound={() => void load(true)}
-        />
-      )}
-      {canBind && (
-        <section className="device-status__pairing-option">
-          {pairingCodesEnabled && <DevicePairingCodePanel grades={selectableGrades} classes={selectableClasses} />}
-        </section>
-      )}
       <div className="device-status__stats">
         <div>
           <span>设备总数</span>

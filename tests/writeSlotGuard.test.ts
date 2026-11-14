@@ -48,8 +48,8 @@ test('empty device revoke returns 400 before a write slot can be acquired', asyn
   assert.equal(calls.statusCode, 400);
 });
 
-test('incomplete self-binding returns 410 before a write slot can be acquired', async () => {
+test('incomplete self-binding returns 400 before a write slot can be acquired', async () => {
   const { res, calls } = makeRes();
   await handleDeviceBinding(makeReq({ instanceId: 'device-1' }), res);
-  assert.equal(calls.statusCode, 410);
+  assert.equal(calls.statusCode, 400);
 });

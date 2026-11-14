@@ -556,7 +556,12 @@
   position: relative;
   width: min(440px, 100%);
   max-height: min(640px, calc(100dvh - 40px));
-  overflow: auto;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #355166 transparent;
   padding: 24px;
   border: 1px solid rgba(126, 200, 255, 0.34);
   border-radius: 8px;
@@ -594,6 +599,7 @@
 }
 .welcome-class-dialog h2 {
   margin: 0;
+  color: #eaf1f7;
   font-family: var(--font-region-display);
   font-size: 24px;
 }
@@ -718,7 +724,13 @@
 }
 @media (max-width: 420px) {
   .welcome-class-dialog {
-    padding: 20px 16px;
+    padding: 12px 14px;
+  }
+  .welcome-class-dialog p {
+    margin: 7px 0 10px;
+  }
+  .welcome-class-management {
+    padding-top: 9px;
   }
   .welcome-class-dialog__close {
     top: 12px;
