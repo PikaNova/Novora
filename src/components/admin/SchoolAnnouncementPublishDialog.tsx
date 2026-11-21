@@ -64,7 +64,7 @@ export default function SchoolAnnouncementPublishDialog({
             </div>
             <div>
               <dt>级别</dt>
-              <dd>{draft.level === 'urgent' ? '紧急（置顶，不可关闭）' : '普通（可关闭）'}</dd>
+              <dd>{draft.level === 'urgent' ? '紧急（置顶，不可手动关闭）' : '普通（可关闭）'}</dd>
             </div>
             <div>
               <dt>范围</dt>

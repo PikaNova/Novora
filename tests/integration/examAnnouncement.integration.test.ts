@@ -631,13 +631,16 @@ test('未读强提醒：写入 remindAt 并同步到教室端，撤回后不再�
     scopeType: 'class',
     scopeIds: ['c1'],
     silent: true,
+    autoCloseSeconds: 15,
     expiresInMinutes: 0,
   });
   const id = String(objectOf(sent).id);
   assert.equal(objectOf(sent).silent, true, '静默发布要落库');
+  assert.equal(objectOf(sent).autoCloseSeconds, 15, '自动关闭秒数要返回');
 
   const before = await deviceList('remind-dev-1');
   assert.equal(rows(before)[0].silent, true);
+  assert.equal(rows(before)[0].autoCloseSeconds, 15, '教室端要收到自动关闭秒数');
   assert.equal(rows(before)[0].remindAt, null);
 
   const reminded = await remind(admin.token, id, 'unseen');

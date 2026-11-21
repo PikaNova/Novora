@@ -57,6 +57,15 @@ export default function SchoolAnnouncementOverlay({
 }: Props) {
   const hasUrgent = announcements.some((item) => item.level === 'urgent');
   const [tab, setTab] = useState<'current' | 'history'>('current');
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const timerKey = announcements.map((item) => `${item.id}:${item.autoCloseSeconds ?? ''}`).sort().join('|');
+  useEffect(() => {
+    if (!open || !announcements.length || announcements.some((item) => !item.autoCloseSeconds)) return;
+    const seconds = Math.max(...announcements.map((item) => item.autoCloseSeconds!));
+    const timer = setTimeout(() => onCloseRef.current(), seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [open, timerKey]);
   // 每次重新打开都回到「当前」；历史只在用户切过去时拉一次。
   useEffect(() => {
     if (open) setTab('current');

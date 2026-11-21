@@ -58,6 +58,8 @@ type Draft = {
   style: AnnouncementStyle;
   /** 静默发布：只进公告列表，不自动弹（免打扰）。 */
   silent: boolean;
+  autoClose: boolean;
+  autoCloseSeconds: string;
   scope: AnnouncementScopeType;
   gradeIds: string[];
   classIds: string[];
@@ -70,6 +72,8 @@ const emptyDraft = (): Draft => ({
   level: 'normal',
   style: 'card',
   silent: false,
+  autoClose: false,
+  autoCloseSeconds: '10',
   scope: 'all',
   gradeIds: [],
   classIds: [],
@@ -328,6 +332,10 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       setDraftError(draft.scope === 'grade' ? '请选择至少一个年级。' : '请选择至少一个班级。');
       return;
     }
+    if (draft.autoClose && (!/^\d+$/.test(draft.autoCloseSeconds) || Number(draft.autoCloseSeconds) < 1 || Number(draft.autoCloseSeconds) > 3600)) {
+      setDraftError('自动关闭时间请输入 1 至 3600 秒的整数。');
+      return;
+    }
     setDraftError('');
     setConfirmOpen(true);
   };
@@ -395,6 +403,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
         level: draft.level,
         style: draft.style,
         silent: draft.silent,
+        autoCloseSeconds: draft.autoClose ? Number(draft.autoCloseSeconds) : null,
         scopeType: draft.scope,
         scopeIds: draft.scope === 'all' ? [] : scopeIdsForSend,
         expiresInMinutes: Number(draft.expiry),
@@ -460,7 +469,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
               公告
               <HelpTip title="学校公告与作者端公告">
                 这里是学校自己发的公告，会下发到所选范围的教室大屏；正文支持 Markdown 与图片，可选三种大屏样式，
-                发送前会先给你看预览。紧急公告置顶且不能关闭。作者端统一公告由遥测台发布，可在「更多 →
+                发送前会先给你看预览。紧急公告置顶且不能手动关闭。作者端统一公告由遥测台发布，可在「更多 →
                 查看公告」里查看。
               </HelpTip>
             </span>
@@ -671,7 +680,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
                   onChange={(value) => setDraft({ ...draft, level: value === 'urgent' ? 'urgent' : 'normal' })}
                   options={[
                     { value: 'normal', label: '普通（可关闭）' },
-                    { value: 'urgent', label: '紧急（置顶，不可关闭）' },
+                    { value: 'urgent', label: '紧急（置顶，不可手动关闭）' },
                   ]}
                 />
               </label>
@@ -719,6 +728,13 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
               <p className="sann-note sann-note--inline">
                 自动弹出：教室大屏在下次轮询（≤60 秒）立刻弹出，考试进行中、夜间同样弹。
               </p>
+            </div>
+            <div className="sann-compose__row">
+              <label className="admin-label">
+                <span><input type="checkbox" checked={draft.autoClose} disabled={!canSend || sending} onChange={(event) => setDraft({ ...draft, autoClose: event.target.checked })} /> 自动关闭</span>
+                {draft.autoClose && <span><input className="admin-input" type="number" min="1" max="3600" step="1" value={draft.autoCloseSeconds} disabled={!canSend || sending} onChange={(event) => setDraft({ ...draft, autoCloseSeconds: event.target.value })} aria-label="自动关闭秒数" /> 秒后关闭</span>}
+              </label>
+              {draft.autoClose && <p className="sann-note sann-note--inline">多条公告同时显示时，所有公告都设置自动关闭才会关闭窗口。</p>}
             </div>
             <div className="sann-style-picker">
               <span className="sann-scope-picker__title">大屏样式</span>
@@ -924,7 +940,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
           draft={{ title: draft.title.trim(), body: draft.body.trim(), level: draft.level, style: draft.style }}
           audience={scopeSummary}
           expiryLabel={draft.expiry === '0' ? '不过期（需要手动撤回）' : `展示 ${expiryLabel}`}
-          delivery={draft.silent ? '只进公告列表，不自动弹出' : '自动弹出（教室大屏立刻弹出，考试进行中、夜间同样弹）'}
+          delivery={`${draft.silent ? '只进公告列表，不自动弹出' : '自动弹出'}；${draft.autoClose ? `${draft.autoCloseSeconds} 秒后自动关闭` : '不自动关闭'}`}
           busy={sending}
           error={draftError}
           onConfirm={() => void publish()}

@@ -76,6 +76,7 @@ function announcementJson(row: Row, now: number): Record<string, unknown> {
     style: parseAnnouncementStyle(row.style),
     /** 静默发布：只进列表，不自动弹。 */
     silent: row.silent === true,
+    autoCloseSeconds: row.auto_close_seconds == null ? null : number(row.auto_close_seconds),
     /** 管理端最近一次"提醒未读教室"的时间（大屏据此决定是否再弹）。 */
     remindAt: row.remind_at == null ? null : number(row.remind_at),
     remindScope: parseAnnouncementRemindScope(row.remind_scope),
@@ -183,7 +184,7 @@ async function handleAnnouncementList(req: VercelRequest, res: VercelResponse): 
   const now = Date.now();
   const classGradeIds = await loadClassGradeIds(sql, actor);
   const rows = (await sql`
-    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.remind_at, a.remind_scope,
+    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.auto_close_seconds, a.remind_at, a.remind_scope,
       a.exam_id, a.scope_type, a.scope_ids, a.created_by, a.created_at, a.expires_at, a.status,
       -- 回执计数：一台设备一行，delivered=拉到过，seen=真正看过（≥3 秒）
       (SELECT COUNT(*) FROM exam_announcement_receipts r WHERE r.announcement_id = a.id) AS delivered_count,
@@ -264,7 +265,7 @@ async function handleDeviceAnnouncements(req: VercelRequest, res: VercelResponse
   if (history) {
     const limit = Math.min(50, Math.max(1, Math.trunc(number(req.query?.limit, 30))));
     const rows = (await sql`
-      SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.remind_at, a.remind_scope,
+      SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.auto_close_seconds, a.remind_at, a.remind_scope,
         a.exam_id, a.scope_type, a.scope_ids, a.created_by, a.created_at, a.expires_at, a.status,
         r.first_seen_at AS seen_at
       FROM exam_announcements a
@@ -282,7 +283,7 @@ async function handleDeviceAnnouncements(req: VercelRequest, res: VercelResponse
     return;
   }
   const rows = (await sql`
-    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.remind_at, a.remind_scope,
+    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.auto_close_seconds, a.remind_at, a.remind_scope,
       a.exam_id, a.scope_type, a.scope_ids, a.created_by, a.created_at, a.expires_at, a.status,
       r.first_seen_at AS seen_at
     FROM exam_announcements a
@@ -334,6 +335,11 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
   // 静默发布：只进公告列表、不自动弹（这是管理员显式选择；客户端只在时间/考试状态上叠加展示时机，
   // 2026-09-26 起不再按夜间或考试进行中拦截自动弹出）。
   const silent = bool(req.body?.silent);
+  const autoCloseSeconds = req.body?.autoCloseSeconds == null ? null : req.body.autoCloseSeconds;
+  if (autoCloseSeconds !== null && (typeof autoCloseSeconds !== 'number' || !Number.isInteger(autoCloseSeconds) || autoCloseSeconds < 1 || autoCloseSeconds > 3600)) {
+    error(res, 400, 'INVALID_AUTO_CLOSE', '自动关闭时间必须是 1 至 3600 秒的整数');
+    return;
+  }
   const scopeType = ['all', 'grade', 'class'].includes(text(req.body?.scopeType)) ? text(req.body?.scopeType) : 'all';
   const scopeIds = scopeType === 'all' ? [] : idList(req.body?.scopeIds).slice(0, ANNOUNCEMENT_SCOPE_ID_MAX);
   if (scopeType !== 'all' && !scopeIds.length) {
@@ -364,8 +370,8 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
   }
   try {
     await sql`
-      INSERT INTO exam_announcements (id, title, body, level, style, silent, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status)
-      VALUES (${id}, ${title}, ${body}, ${level}, ${style}, ${silent}, ${examId}, ${scopeType}, ${JSON.stringify(scopeIds)}::jsonb, ${actor.id}, ${now}, ${expiresAt}, 'sent')
+      INSERT INTO exam_announcements (id, title, body, level, style, silent, auto_close_seconds, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status)
+      VALUES (${id}, ${title}, ${body}, ${level}, ${style}, ${silent}, ${autoCloseSeconds}, ${examId}, ${scopeType}, ${JSON.stringify(scopeIds)}::jsonb, ${actor.id}, ${now}, ${expiresAt}, 'sent')
     `;
   } catch (caught) {
     if (missingRelation(caught)) {
@@ -379,6 +385,7 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
     level,
     style,
     silent,
+    autoCloseSeconds,
     scopeType,
     scopeIds,
     ...(examId ? { examId } : {}),
@@ -394,6 +401,7 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
       level,
       style,
       silent,
+      autoCloseSeconds,
       remindAt: null,
       remindScope: 'unseen',
       status: 'active',
@@ -435,7 +443,7 @@ async function handleAnnouncementRevoke(req: VercelRequest, res: VercelResponse)
   const rows = (await sql`
     UPDATE exam_announcements SET status = 'revoked'
     WHERE id = ${id} AND status = 'sent'
-    RETURNING id, title, body, level, style, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status
+    RETURNING id, title, body, level, style, silent, auto_close_seconds, remind_at, remind_scope, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status
   `) as unknown as Row[];
   if (!rows.length) {
     error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已经撤回');

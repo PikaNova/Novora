@@ -19,7 +19,8 @@ export const SCHEMA_COMPONENT_VERSIONS: Record<SchemaComponent, number> = {
   // 11：跨 Serverless 实例共享的 API 限流计数。
   // 12：配对码独立状态 ID、停用时间及可调有效期。
   // 13：授权管理员可持续查看的加密配对码。
-  exams: 13,
+  // 14：学校公告增加自动关闭秒数。
+  exams: 14,
 };
 
 export type SchemaComponent = 'auth' | 'exams';
