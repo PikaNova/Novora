@@ -447,64 +447,95 @@ select.set-input {
 /* 设置页按钮：外观统一在 styles/controls.css（本文件顶部 @import），这里只留图标尺寸与排布。 */
 
 .set-about {
+  max-width: 520px;
+  margin: 0 auto;
+}
+.set-about__identity {
+  display: flex;
+  justify-content: center;
+  padding: 36px 0 32px;
+}
+.set-about__lockup {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 10px;
-  flex-wrap: wrap;
+  gap: 18px;
 }
-.set-about__meta {
-  display: grid;
-  gap: 8px;
-  flex: 1 1 100%;
-  min-width: 0;
-}
-.set-about__topline,
-.set-about__release {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.set-about__topline {
-  justify-content: space-between;
+.set-about__mascot {
+  flex: none;
+  width: 80px;
+  height: 80px;
+  border-radius: 0;
+  object-fit: contain;
 }
 .set-about__brand {
-  font-size: 16px;
+  color: #f2f5f8;
+  font-size: 30px;
+  font-weight: 750;
+  line-height: 1.1;
+  white-space: nowrap;
 }
-.set-about__release {
+.set-about__description {
+  margin: 8px 0 0;
+  color: #93a0ad;
   font-size: 13px;
+}
+.set-about__details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin: 0;
+  padding: 20px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   font-variant-numeric: tabular-nums;
 }
-.set-about__version {
-  font-size: 14px;
-}
-.set-about__separator,
-.set-about__build-label {
+.set-about__details dt {
   color: #8b95a1;
+  font-size: 12px;
+}
+.set-about__details dd {
+  min-width: 0;
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+}
+.set-about__version {
+  color: #f2f5f8;
+  font-size: 20px;
+  font-weight: 700;
 }
 .set-about__build {
-  color: #aeb8c2;
-  font: 12px var(--on-num, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: #c4ccd4;
+  font: 13px var(--on-num, ui-monospace, SFMono-Regular, Menlo, monospace);
   overflow-wrap: anywhere;
 }
-.set-about__actions {
+.set-about__resources {
   display: flex;
-  gap: 10px;
   flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 14px 0 18px;
 }
-.set-about__link {
+.set-about__resource {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: #82c5fa;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #c4ccd4;
+  font: inherit;
+  font-size: 13px;
   text-decoration: none;
-  overflow-wrap: anywhere;
+  cursor: pointer;
 }
-.set-about__link:hover {
-  color: #b8ddff;
-  text-decoration: underline;
+.set-about__resource:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+.set-about__resource:focus-visible {
+  outline: 2px solid #3498db;
+  outline-offset: 2px;
 }
 .set-author-watermark {
   padding: 4px 0 12px;
@@ -711,19 +742,26 @@ select.set-input {
   .set-btn--primary {
     width: 100%;
   }
-  .set-about {
-    flex-direction: column;
-    align-items: stretch;
+  .set-about__identity {
+    padding: 28px 0;
   }
-  .set-about__actions {
-    width: 100%;
+  .set-about__mascot {
+    width: 64px;
+    height: 64px;
   }
-  .set-about__actions .set-btn {
-    width: 100%;
+  .set-about__resource {
+    min-height: 44px;
   }
   /* 手机端隐藏“新标签页打开 README”（blob 常被拦截），仅保留页内展开 */
   .set-btn--desktop-only {
     display: none;
+  }
+}
+
+@media (max-width: 320px) {
+  .set-about__details {
+    grid-template-columns: 1fr;
+    gap: 16px;
   }
 }
 

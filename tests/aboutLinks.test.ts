@@ -32,16 +32,20 @@ test('关于卡片：版本号与构建号分开显示', () => {
   const source = readFileSync(path, 'utf8');
 
   assert.match(source, /APP_VERSION.*COMMIT_SHA|COMMIT_SHA.*APP_VERSION/, '关于卡片要同时读取版本和构建标识');
-  assert.match(source, /set-about__build-label[^>]*>构建</, '关于卡片要显示构建号');
+  assert.match(source, /<dt>Version<\/dt>/, '版本号要有独立标签');
+  assert.match(source, /<dt>Build<\/dt>/, '构建号要有独立标签');
+  assert.match(source, /COMMIT_SHA === 'dev' \|\| !COMMIT_SHA \? '未知' : COMMIT_SHA/, '构建号来自实际构建标识');
 });
 
-test('关于卡片：产品链接和版本信息使用紧凑布局', () => {
+test('关于卡片：品牌与资源入口分开', () => {
   const path = candidates.find((url) => existsSync(url));
   assert.ok(path, '找不到 AboutSection.tsx');
   const source = readFileSync(path, 'utf8');
 
-  assert.match(source, /set-about__topline/, '产品和 GitHub 链接应在身份行');
-  assert.match(source, /set-about__release/, '版本和构建号应在同一行');
+  assert.match(source, /set-about__lockup/, '品牌与吉祥物组合展示');
+  assert.match(source, /set-about__details/, '版本与构建号有独立信息区');
+  assert.match(source, /onClick={toggleReadme}/, '保留页内 README');
+  assert.match(source, /onClick={openReadmeInNewTab}/, '保留新标签页 README');
   assert.doesNotMatch(source, /作者：/, '作者只在底部署名显示');
 });
 
