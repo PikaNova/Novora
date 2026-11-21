@@ -1,0 +1,110 @@
+.audit-dashboard__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: flex-start;
+}
+.audit-dashboard__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--set-accent, #2563eb);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.audit-dashboard__lead {
+  max-width: 720px;
+  color: var(--set-muted, #64748b);
+  margin: 6px 0 0;
+}
+.audit-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(150px, 1fr));
+  gap: 12px;
+  padding: 16px 0;
+  align-items: end;
+}
+.audit-filters label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.audit-filters .set-btn {
+  min-height: 38px;
+}
+.audit-dashboard__meta {
+  color: var(--set-muted, #64748b);
+  font-size: 12px;
+  padding: 4px 0 10px;
+}
+.audit-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--set-border, #d8dee9);
+  background: var(--set-surface, #fff);
+}
+.audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 820px;
+  font-size: 13px;
+}
+.audit-table th,
+.audit-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--set-border, #e5e7eb);
+}
+.audit-table th {
+  background: var(--set-subtle, #f8fafc);
+  color: var(--set-muted, #64748b);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.audit-table tr:last-child td {
+  border-bottom: 0;
+}
+.audit-table code {
+  color: var(--set-text, #1e293b);
+}
+.audit-table details summary {
+  cursor: pointer;
+  color: var(--set-accent, #2563eb);
+}
+.audit-table pre {
+  max-width: 320px;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  margin: 8px 0 0;
+  font-size: 11px;
+}
+.audit-table__empty {
+  text-align: center !important;
+  color: var(--set-muted, #64748b);
+  padding: 42px !important;
+}
+.audit-dashboard__footer {
+  display: flex;
+  justify-content: center;
+  padding: 18px 0 4px;
+}
+.audit-spin {
+  animation: audit-spin 900ms linear infinite;
+}
+@keyframes audit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 800px) {
+  .audit-dashboard__header {
+    flex-direction: column;
+  }
+  .audit-filters {
+    grid-template-columns: 1fr;
+  }
+}

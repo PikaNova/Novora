@@ -58,7 +58,7 @@ export {
   repairSuperAdmin,
 } from './_auth/recovery.js';
 export { changeOwnCredentials, changeOwnPassword, changeOwnUsername } from './_auth/credentials.js';
-export { writeAudit } from './_auth/audit.js';
+export { writeAudit, writeAuditTx } from './_auth/audit.js';
 
 export type { AdminActor, AdminScope, LoginAttemptRow } from './_auth/shapes.js';
 export type { LoginFailureAlert } from '../src/shared/authContracts.js';

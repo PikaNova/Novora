@@ -29,6 +29,7 @@ import SettingsRail, { type SettingsRailGroup } from '../components/settings/Set
 import { adminSectionUrl } from '../hooks/admin/adminRoutes';
 import SettingsCollapsibleCard from '../components/settings/SettingsCollapsibleCard';
 import RuntimeDashboard from '../components/settings/RuntimeDashboard';
+import AuditDashboard from '../components/settings/AuditDashboard';
 import { hasAllScope } from '../shared/permissionRules';
 import { getAppSettings, updateExamSettings, APP_SETTINGS_CHANGED_EVENT } from '../utils/appSettings';
 import { Switch } from '../components/settings/Switch';
@@ -47,6 +48,7 @@ import {
   Megaphone,
   RadioTower,
   ScrollText,
+  ShieldCheck,
 } from 'lucide-react';
 import { confirmDialog } from '../services/appDialog';
 import { fetchDevicePairingSettings, updateDevicePairingSettings } from '../services/classBinding';
@@ -54,7 +56,7 @@ import { notify } from '../services/notify';
 
 /** 设置分组只剩导航职责，具体权限在下面按分组判定；见 groups 计算。 */
 type SettingsGroupId =
-  'site' | 'announcements' | 'account' | 'exam' | 'runtime' | 'logs' | 'release' | 'maintenance' | 'about';
+  'site' | 'announcements' | 'account' | 'exam' | 'runtime' | 'logs' | 'audit' | 'release' | 'maintenance' | 'about';
 
 const ABOUT_GROUP: SettingsRailGroup = { id: 'about', label: '关于', icon: <Info size={16} /> };
 
@@ -151,6 +153,7 @@ export default function SettingsPage() {
   const canResetDatabase = adminUser ? adminUser.permissions.includes('*') : !hasValidLocalToken();
   const canReadDiagnostics = adminUser ? adminCan('diagnostics.read', adminUser) : !hasValidLocalToken();
   const canReadRuntime = !!adminUser && canReadDiagnostics && hasAllScope(adminUser);
+  const canReadAudit = !!adminUser && adminCan('audit.read', adminUser) && hasAllScope(adminUser);
   const canExportRuntime = !!adminUser && adminCan('diagnostics.download', adminUser);
   const canUploadDiagnostics = adminUser ? adminCan('diagnostics.upload', adminUser) : !hasValidLocalToken();
   const canEditDiagnostics = adminUser ? adminCan('diagnostics.settings', adminUser) : !hasValidLocalToken();
@@ -178,6 +181,7 @@ export default function SettingsPage() {
     if (canEditSettings || canReadAlerts || canResetDatabase || canReadDiagnostics)
       list.push({ id: 'runtime', label: '运行与诊断', icon: <Activity size={16} /> });
     if (canReadRuntime) list.push({ id: 'logs', label: '运行日志', icon: <ScrollText size={16} /> });
+    if (canReadAudit) list.push({ id: 'audit', label: '审计日志', icon: <ShieldCheck size={16} /> });
     if (canEditSettings) list.push({ id: 'release', label: '版本与更新', icon: <RadioTower size={16} /> });
     if (canResetDatabase) list.push({ id: 'maintenance', label: '数据与维护', icon: <DatabaseZap size={16} /> });
     return list;
@@ -191,6 +195,7 @@ export default function SettingsPage() {
     canReadAlerts,
     canReadDiagnostics,
     canReadRuntime,
+    canReadAudit,
   ]);
   const availableGroups = useMemo(() => [...groups.map((item) => item.id), ABOUT_GROUP.id], [groups]);
   const activeGroup = (group ?? '') as SettingsGroupId;
@@ -225,17 +230,17 @@ export default function SettingsPage() {
           onSelect={(id) => void navigateSettings(`/settings/${id}`)}
         />
         <div className="set-content">
-          {activeGroup !== 'logs' && !hasAnyEditable && (
+          {activeGroup !== 'logs' && activeGroup !== 'audit' && !hasAnyEditable && (
             <div className="set-note set-note--warn">
               当前账号没有可修改的系统设置项，以下仅保留“我的账户/关于”等个人与只读板块。
             </div>
           )}
-          {activeGroup !== 'logs' && !canEditSettings && (
+          {activeGroup !== 'logs' && activeGroup !== 'audit' && !canEditSettings && (
             <div className="set-note set-note--warn">
               当前账号只能修改已授权的系统设置项，其余全局设置保持只读。如需修改登录密码，请前往“用户与权限”。
             </div>
           )}
-          {activeGroup !== 'logs' && (
+          {activeGroup !== 'logs' && activeGroup !== 'audit' && (
             <div className="set-note set-note--local-hint">
               显示风格、动效与字体属于本机偏好，请前往
               <Link
@@ -492,6 +497,8 @@ export default function SettingsPage() {
               <RuntimeDashboard canExport={canExportRuntime} canSystem={canResetDatabase} />
             </section>
           )}
+
+          {activeGroup === 'audit' && canReadAudit && <AuditDashboard />}
 
           {activeGroup === 'release' && (
             <section id="set-group-release" className="set-group" data-group="release">

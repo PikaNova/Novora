@@ -70,6 +70,8 @@ export function authSchemaStatements(tx: SqlTx) {
         detail JSONB,
         created_at BIGINT NOT NULL
       )`,
+    tx`CREATE INDEX IF NOT EXISTS idx_app_audit_logs_created_id ON app_audit_logs (created_at DESC, id DESC)`,
+    tx`CREATE INDEX IF NOT EXISTS idx_app_audit_logs_action_created ON app_audit_logs (action, created_at DESC)`,
     tx`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS email TEXT`,
     tx`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS email_bound_at BIGINT`,
     tx`CREATE UNIQUE INDEX IF NOT EXISTS idx_app_users_email ON app_users (email) WHERE email IS NOT NULL`,

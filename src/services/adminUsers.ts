@@ -264,6 +264,17 @@ export async function fetchAuditLogs(): Promise<AuditLog[]> {
   return parseList(data.logs, parseAuditLog);
 }
 
+export async function searchAuditLogs(
+  filters: Record<string, string>,
+): Promise<{ logs: AuditLog[]; nextCursor: string | null }> {
+  const query = new URLSearchParams({ resource: 'audit-search', ...filters });
+  const data = await request(`/api/users?${query}`);
+  return {
+    logs: parseList(data.logs, parseAuditLog),
+    nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+  };
+}
+
 export async function fetchAuditOverview(): Promise<{ logs: AuditLog[]; loginFailureAlerts: LoginFailureAlert[] }> {
   const data = await request('/api/users?resource=audit');
   return {

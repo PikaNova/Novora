@@ -274,6 +274,17 @@ async function getAudit(token: string) {
   return calls;
 }
 
+async function searchAudit(token: string, query: Record<string, string> = {}) {
+  const { res, calls } = makeRes();
+  const req = {
+    ...makeReq(token, {}),
+    method: 'GET',
+    query: { resource: 'audit-search', ...query },
+  } as unknown as VercelRequest;
+  await usersHandler(req, res);
+  return calls;
+}
+
 /** 走真实的 GET /api/exams（顶层入口），用于验证 ETag 协商。 */
 async function getSnapshot(token: string, headers: Record<string, string> = {}, query: Record<string, string> = {}) {
   const { res, calls } = makeRes();
@@ -748,6 +759,21 @@ test('database audit route: an all-scope administrator receives recent login fai
     ),
     true,
   );
+});
+
+test('database audit search: filters, validation and detail privacy', async () => {
+  const now = Date.now();
+  await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, created_at)
+    VALUES (NULL, 'audit-search-user', 'exam.publish', 'exam_record', 'audit-exam', '{"secret":"private"}'::jsonb, ${now})`;
+  const filtered = await searchAudit(admin.token, { username: 'audit-search-user', action: 'exam.publish' });
+  assert.equal(filtered.statusCode, 200);
+  const logs = Array.isArray(filtered.body?.logs) ? filtered.body.logs : [];
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0]?.resourceId, 'audit-exam');
+  assert.equal(typeof logs[0]?.id, 'number');
+  assert.equal('detail' in logs[0], false);
+  const invalid = await searchAudit(admin.token, { from: String(now), to: String(now - 1) });
+  assert.equal(invalid.statusCode, 400);
 });
 
 test('database transaction: a later foreign-key failure rolls back the earlier write', async () => {
