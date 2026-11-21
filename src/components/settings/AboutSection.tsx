@@ -1,6 +1,6 @@
 import { Info } from 'lucide-react';
 import Mascot from '../Mascot';
-import { APP_VERSION } from '../../services/telemetry';
+import { APP_VERSION, COMMIT_SHA } from '../../services/telemetry';
 import { useAboutSettings } from '../../hooks/settings/useAboutSettings';
 
 const AUTHOR_NAME = 'PikaNova';
@@ -31,6 +31,9 @@ export default function AboutSection() {
           <div className="set-about__meta">
             <div>
               <b>Novora</b> · v{APP_VERSION}
+            </div>
+            <div>
+              构建号：<b>{COMMIT_SHA === 'dev' || !COMMIT_SHA ? '未知' : COMMIT_SHA}</b>
             </div>
             <div>
               作者：<b>{AUTHOR_NAME}</b>

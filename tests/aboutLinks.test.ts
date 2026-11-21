@@ -25,3 +25,12 @@ test('关于卡片：GitHub 链接指向公开仓库 Novora', () => {
   assert.doesNotMatch(source, /REPOSITORY_URL\s*=\s*'[^']*docs\./, 'GitHub 链接不能指向文档站');
   assert.doesNotMatch(source, /REPOSITORY_URL\s*=\s*'[^']*Novora-future/, '公开链接不要写成内部开发仓库');
 });
+
+test('关于卡片：版本号与构建号分开显示', () => {
+  const path = candidates.find((url) => existsSync(url));
+  assert.ok(path, '找不到 AboutSection.tsx');
+  const source = readFileSync(path, 'utf8');
+
+  assert.match(source, /APP_VERSION.*COMMIT_SHA|COMMIT_SHA.*APP_VERSION/, '关于卡片要同时读取版本和构建标识');
+  assert.match(source, /构建号：/, '关于卡片要显示构建号');
+});
