@@ -18,7 +18,7 @@ import {
   type PluginInstanceRow,
 } from '../../../src/shared/deviceContracts.js';
 import { formatDateTimeInZone } from '../../../src/utils/zonedTime.js';
-import { type AdminActor, canAccessClass, requireActor, writeAudit } from '../../_auth.js';
+import { ensureAuthTables, type AdminActor, canAccessClass, requireActor, writeAudit, writeAuditTx } from '../../_auth.js';
 import { createDevicePairingCode, hashDeviceSecret } from '../deviceCredentials.js';
 import {
   readPairingSettings,
@@ -492,6 +492,10 @@ export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelRe
       UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
       WHERE viewer_instance_id IN (SELECT instance_id FROM replaced)
       RETURNING plugin_instance_id
+    ), audit_insert AS (
+      INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+      SELECT ${setupActor.id}, ${setupActor.username}, 'device.setup', 'device', ${instanceId},
+        ${JSON.stringify({ bindManagement, gradeId, classId, replaced: replaceExisting })}::jsonb, 'success', ${now} FROM bound
     ) SELECT instance_id FROM bound`,
     bindManagement
       ? transaction`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now} WHERE viewer_instance_id=${instanceId}
@@ -503,12 +507,6 @@ export async function handleManagedDeviceSetup(req: VercelRequest, res: VercelRe
     res.status(409).json({ ok: false, error: '设备绑定已变化或班级已有设备，请刷新后重试' });
     return;
   }
-  await writeAudit(setupActor, 'device.setup', 'device', instanceId, {
-    bindManagement,
-    gradeId,
-    classId,
-    replaced: replaceExisting,
-  });
   res.status(200).json({
     ok: true,
     binding: {
@@ -584,17 +582,16 @@ export async function handleDeviceRoleUpdate(req: VercelRequest, res: VercelResp
       ), plugins AS (
         UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
         WHERE viewer_instance_id IN (SELECT instance_id FROM changed) RETURNING plugin_instance_id
+      ), audit_insert AS (
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${roleActor.id}, ${roleActor.username}, 'device.role.management', 'device', ${instanceId},
+          ${JSON.stringify({ previousRole: target.is_management ? 'management' : 'class-terminal', previousGradeId: target.grade_id, previousClassId: target.class_id })}::jsonb, 'success', ${now} FROM changed
       ) SELECT instance_id FROM changed`,
     ]);
     if (!(results[1] as unknown[]).length) {
       res.status(409).json({ ok: false, error: '设备绑定已变化，请刷新后重试' });
       return;
     }
-    await writeAudit(roleActor, 'device.role.management', 'device', instanceId, {
-      previousRole: target.is_management ? 'management' : 'class-terminal',
-      previousGradeId: target.grade_id,
-      previousClassId: target.class_id,
-    });
     res.status(200).json({
       ok: true,
       binding: {
@@ -660,26 +657,16 @@ export async function handleDeviceRoleUpdate(req: VercelRequest, res: VercelResp
     ), linked AS (
       UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, updated_at=${now}
       WHERE viewer_instance_id IN (SELECT instance_id FROM changed) AND paired=TRUE RETURNING plugin_instance_id
+    ), audit_insert AS (
+      INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+      SELECT ${roleActor.id}, ${roleActor.username}, 'device.role.class-terminal', 'device', ${instanceId}, ${gradeId}, ${classId},
+        ${JSON.stringify({ previousRole: target.is_management ? 'management' : 'class-terminal', gradeId, classId, replaced: !!occupied[0] })}::jsonb, 'success', ${now} FROM changed
     ) SELECT instance_id FROM changed`,
   ]);
   if (!(results[1] as unknown[]).length) {
     res.status(409).json({ ok: false, error: '设备绑定已变化或班级已有设备，请刷新后重试' });
     return;
   }
-  await writeAudit(
-    roleActor,
-    'device.role.class-terminal',
-    'device',
-    instanceId,
-    {
-      previousRole: target.is_management ? 'management' : 'class-terminal',
-      gradeId,
-      classId,
-      replaced: !!occupied[0],
-    },
-    gradeId,
-    classId,
-  );
   res.status(200).json({
     ok: true,
     binding: { gradeId, classId, revoked: false, isManagement: false },
@@ -713,6 +700,7 @@ export async function handleDeviceCommand(req: VercelRequest, res: VercelRespons
       return;
     }
     if (!canManageDevice(deviceActor, bindings[0])) {
+      await writeAudit(deviceActor, `device.command.${commandAction}`, 'device', instanceId, null, '', '', 'rejected');
       res.status(403).json({ ok: false, error: '设备超出当前账号的管理范围' });
       return;
     }
@@ -744,6 +732,7 @@ export async function handleDeviceCommand(req: VercelRequest, res: VercelRespons
     }
   }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
+  await ensureAuthTables();
   const createdAt = Date.now();
   /*
    * 手动指令默认保留 24 小时（上限也是 24h）：以前是 15 分钟，设备离线一会儿指令就被标成
@@ -764,16 +753,20 @@ export async function handleDeviceCommand(req: VercelRequest, res: VercelRespons
     expiresAt,
   };
   let persisted: DeviceCommand = command;
-  const transactionResults = await sql.transaction((transaction) => [
-    transaction`INSERT INTO device_commands (id, instance_id, action, minutes, created_at, status, idempotency_key, expires_at)
-      VALUES (${command.id}, ${instanceId}, ${command.action}, ${command.minutes ?? null}, ${command.createdAt}, 'pending', ${idempotencyKey}, ${expiresAt})
-      ON CONFLICT (instance_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING
-      RETURNING id, action, minutes, created_at, status, idempotency_key, expires_at`,
-  ]);
-  const inserted = transactionResults[0] as unknown as Array<Record<string, unknown>>;
-  if (inserted[0]) {
-    await sql`UPDATE device_instances SET temporary_command=${JSON.stringify(command)}::jsonb, updated_at=${Date.now()} WHERE instance_id=${instanceId}`;
-  }
+  const inserted = await sql`WITH created AS (
+    INSERT INTO device_commands (id, instance_id, action, minutes, created_at, status, idempotency_key, expires_at)
+    VALUES (${command.id}, ${instanceId}, ${command.action}, ${command.minutes ?? null}, ${command.createdAt}, 'pending', ${idempotencyKey}, ${expiresAt})
+    ON CONFLICT (instance_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING
+    RETURNING id, action, minutes, created_at, status, idempotency_key, expires_at
+  ), device_update AS (
+    UPDATE device_instances SET temporary_command=${JSON.stringify(command)}::jsonb, updated_at=${Date.now()}
+    WHERE instance_id=${instanceId} AND EXISTS (SELECT 1 FROM created)
+  ), audit_insert AS (
+    INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+    SELECT ${deviceActor?.id ?? null}, ${deviceActor?.username ?? ''}, ${`device.command.${commandAction}`}, 'device', ${instanceId}, '', '',
+      ${JSON.stringify({ commandId: command.id, status: command.status, ...(command.minutes == null ? {} : { minutes: command.minutes }) })}::jsonb,
+      'success', ${Date.now()} FROM created
+  ) SELECT * FROM created`;
   if (!inserted[0] && idempotencyKey) {
     const existing =
       (await sql`SELECT id, action, minutes, created_at, status, idempotency_key, expires_at, claimed_at, acknowledged_at, failure_reason
@@ -795,7 +788,6 @@ export async function handleDeviceCommand(req: VercelRequest, res: VercelRespons
       } satisfies DeviceCommand;
     }
   }
-  await writeAudit(deviceActor, `device.command.${commandAction}`, 'device', instanceId);
   // 目标设备当前在不在线：不在线时前端要明确提示"指令会保留到设备上线"，而不是乐观报成功。
   const deviceRows =
     (await sql`SELECT last_seen_at FROM device_instances WHERE instance_id=${instanceId}`) as unknown as Array<{
@@ -842,6 +834,7 @@ export async function handleDeviceRevoke(req: VercelRequest, res: VercelResponse
         }>)
       : [];
     if (bindings[0] && !canManageDevice(deviceActor, bindings[0])) {
+      await writeAudit(deviceActor, 'device.revoke', 'device', instanceId, null, '', '', 'rejected');
       res.status(403).json({ ok: false, error: '设备超出当前账号的管理范围' });
       return;
     }
@@ -852,22 +845,20 @@ export async function handleDeviceRevoke(req: VercelRequest, res: VercelResponse
           class_id: string;
         }>;
       if (plugins.some((item) => !canAccessClass(deviceActor!, item.grade_id, item.class_id))) {
+        await writeAudit(deviceActor, 'device.revoke', 'device', instanceId || pluginInstanceIds.join(','), null, '', '', 'rejected');
         res.status(403).json({ ok: false, error: '插件实例超出当前账号的管理范围' });
         return;
       }
     }
   }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
-  if (instanceId)
-    await sql`UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', is_management=FALSE, device_credential_hash='', updated_at=${Date.now()} WHERE instance_id=${instanceId}`;
-  if (pluginInstanceIds.length && instanceId) {
-    await sql`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${Date.now()} WHERE plugin_instance_id=ANY(${pluginInstanceIds}) OR viewer_instance_id=${instanceId}`;
-  } else if (pluginInstanceIds.length) {
-    await sql`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${Date.now()} WHERE plugin_instance_id=ANY(${pluginInstanceIds})`;
-  } else if (instanceId) {
-    await sql`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${Date.now()} WHERE viewer_instance_id=${instanceId}`;
-  }
-  await writeAudit(deviceActor, 'device.revoke', 'device', instanceId || pluginInstanceIds.join(','));
+  const now = Date.now();
+  await sql.transaction((tx) => [
+    ...(instanceId ? [tx`UPDATE device_instances SET revoked=TRUE, grade_id='', class_id='', is_management=FALSE, device_credential_hash='', updated_at=${now} WHERE instance_id=${instanceId}`] : []),
+    tx`UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', updated_at=${now}
+      WHERE (${pluginInstanceIds.length > 0} AND plugin_instance_id=ANY(${pluginInstanceIds})) OR (${instanceId !== ''} AND viewer_instance_id=${instanceId})`,
+    writeAuditTx(tx, deviceActor, 'device.revoke', 'device', instanceId || pluginInstanceIds.join(',')),
+  ]);
   res.status(200).json({ ok: true });
   return;
 }

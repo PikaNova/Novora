@@ -436,8 +436,8 @@ export const PERMISSION_CATALOG = [
   },
   {
     id: 'audit.read',
-    label: '查看操作日志',
-    description: '查看最近的登录与数据修改记录。',
+    label: '查看审计日志',
+    description: '查看全校登录与操作审计记录，不按年级或班级过滤。',
     group: 'audit',
     groupLabel: '日志',
     module: 'audit',

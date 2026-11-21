@@ -5,6 +5,12 @@ import { assertRows, isString, rowShape } from '../_validation.js';
 import { authSql, ensureAuthTables, invalidateLegacySharedToken } from './db.js';
 import { userById } from './identities.js';
 import { makePasswordHash, matches } from './passwords.js';
+import { writeAuditTx } from './audit.js';
+import type { AdminActor } from './shapes.js';
+
+function credentialActor(id: number, username: string): AdminActor {
+  return { id, username, displayName: '', roleId: '', roleName: '', permissions: [], scopes: [], mustChangePassword: false };
+}
 
 export async function changeOwnPassword(
   actorId: number,
@@ -20,7 +26,10 @@ export async function changeOwnPassword(
     return { ok: false, error: '班级管理员首次登录必须同时设置新的用户名和密码' };
   const { hash, salt } = await makePasswordHash(nextPassword);
   await invalidateLegacySharedToken();
-  await authSql()`UPDATE app_users SET password_hash=${hash}, password_salt=${salt}, must_change_password=FALSE, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${actorId}`;
+  await authSql().transaction((tx) => [
+    tx`UPDATE app_users SET password_hash=${hash}, password_salt=${salt}, must_change_password=FALSE, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${actorId}`,
+    writeAuditTx(tx, credentialActor(actorId, row.username), 'user.password.change', 'user', String(actorId)),
+  ]);
   return { ok: true };
 }
 
@@ -37,7 +46,12 @@ export async function changeOwnUsername(
     return { ok: false, error: '当前密码不正确' };
   try {
     await invalidateLegacySharedToken();
-    await authSql()`UPDATE app_users SET username=${username}, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${actorId}`;
+    await authSql().transaction((tx) => [
+      tx`UPDATE app_users SET username=${username}, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${actorId}`,
+      writeAuditTx(tx, credentialActor(actorId, row.username), 'user.username.change', 'user', String(actorId), {
+        from: row.username, to: username,
+      }),
+    ]);
     return { ok: true, oldUsername: row.username };
   } catch (error) {
     if (/unique/i.test(error instanceof Error ? error.message : String(error)))
@@ -90,8 +104,13 @@ export async function changeOwnCredentials(
     : { hash: row.password_hash, salt: row.password_salt };
   try {
     await invalidateLegacySharedToken();
-    await authSql()`UPDATE app_users SET username=${username}, password_hash=${password.hash}, password_salt=${password.salt},
-      must_change_password=${nextPassword ? false : row.must_change_password}, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${actorId}`;
+    await authSql().transaction((tx) => [
+      tx`UPDATE app_users SET username=${username}, password_hash=${password.hash}, password_salt=${password.salt},
+        must_change_password=${nextPassword ? false : row.must_change_password}, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${actorId}`,
+      writeAuditTx(tx, credentialActor(actorId, row.username), 'user.credentials.change', 'user', String(actorId), {
+        from: row.username, to: username, passwordChanged: Boolean(nextPassword),
+      }),
+    ]);
     return { ok: true, oldUsername: row.username, username };
   } catch (error) {
     if (/unique/i.test(error instanceof Error ? error.message : String(error)))

@@ -317,20 +317,24 @@ export async function handleDeviceHeartbeat(req: VercelRequest, res: VercelRespo
     const timeSyncRequestAt = Math.max(0, Math.trunc(Number(req.body?.timeSyncRequestAt) || 0));
     const deviceCredentialHash = hashDeviceSecret(credential);
     if (acknowledgedCommandId) {
-      await sql`UPDATE device_commands SET status='acknowledged', acknowledged_at=${now}, failure_reason=''
+      await sql`WITH changed AS (
+        UPDATE device_commands SET status='acknowledged', acknowledged_at=${now}, failure_reason=''
         WHERE id=${acknowledgedCommandId} AND instance_id=${instanceId} AND status IN ('pending','claimed')
-          AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash})`;
-      await sql`UPDATE device_instances SET temporary_command=NULL WHERE instance_id=${instanceId}
-        AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash}
-        AND temporary_command->>'id'=${acknowledgedCommandId}`;
+          AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash}) RETURNING action, minutes
+      ) INSERT INTO app_audit_logs (username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT '', 'device.command.result', 'device', ${instanceId},
+          jsonb_strip_nulls(jsonb_build_object('commandId', ${acknowledgedCommandId}::text, 'commandAction', action, 'status', 'acknowledged', 'minutes', minutes)), 'success', ${now} FROM changed`;
+      await sql`UPDATE device_instances SET temporary_command=NULL WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash} AND temporary_command->>'id'=${acknowledgedCommandId}`;
     }
     if (failedCommandId) {
-      await sql`UPDATE device_commands SET status='failed', failure_reason=${commandFailureReason || '设备执行失败'}
+      await sql`WITH changed AS (
+        UPDATE device_commands SET status='failed', failure_reason=${commandFailureReason || '设备执行失败'}
         WHERE id=${failedCommandId} AND instance_id=${instanceId} AND status IN ('pending','claimed')
-          AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash})`;
-      await sql`UPDATE device_instances SET temporary_command=NULL WHERE instance_id=${instanceId}
-        AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash}
-        AND temporary_command->>'id'=${failedCommandId}`;
+          AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash}) RETURNING action, minutes
+      ) INSERT INTO app_audit_logs (username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT '', 'device.command.result', 'device', ${instanceId},
+          jsonb_strip_nulls(jsonb_build_object('commandId', ${failedCommandId}::text, 'commandAction', action, 'status', 'failed', 'minutes', minutes)), 'failed', ${now} FROM changed`;
+      await sql`UPDATE device_instances SET temporary_command=NULL WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash} AND temporary_command->>'id'=${failedCommandId}`;
     }
     // 心跳写入合并成一条语句：内容没变且 60 秒内已经刷新过 last_seen_at 时，DO UPDATE 的
     // WHERE 不成立就不会真正写行（省掉一次 UPDATE 的 WAL 与死元组）；命中写入时用 RETURNING
@@ -371,8 +375,14 @@ export async function handleDeviceHeartbeat(req: VercelRequest, res: VercelRespo
               FROM device_instances WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash}`,
           ]
         : []),
-      transaction`UPDATE device_commands SET status='expired', failure_reason='命令已过期' WHERE instance_id=${instanceId} AND status IN ('pending','claimed') AND expires_at IS NOT NULL AND expires_at <= ${now}
-        AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash})`,
+      transaction`WITH changed AS (
+        UPDATE device_commands SET status='expired', failure_reason='命令已过期'
+        WHERE instance_id=${instanceId} AND status IN ('pending','claimed') AND expires_at IS NOT NULL AND expires_at <= ${now}
+          AND EXISTS (SELECT 1 FROM device_instances WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${deviceCredentialHash})
+        RETURNING id, action, minutes
+      ) INSERT INTO app_audit_logs (username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT '', 'device.command.result', 'device', ${instanceId},
+          jsonb_strip_nulls(jsonb_build_object('commandId', id, 'commandAction', action, 'status', 'expired', 'minutes', minutes)), 'failed', ${now} FROM changed`,
       transaction`UPDATE device_commands SET status='claimed', claimed_at=${now}
         WHERE id = (
           SELECT id FROM device_commands

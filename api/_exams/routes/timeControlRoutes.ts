@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { acquireWriteSlotOrReject, database, ensureTableOnce } from '../db.js';
 import { allScope } from '../permissions.js';
-import { type AdminActor, isPasswordRequired, requireActor, writeAudit } from '../../_auth.js';
+import { type AdminActor, isPasswordRequired, requireActor, writeAuditTx } from '../../_auth.js';
 
 const MAX_OFFSET_MS = 5 * 60_000;
 
@@ -75,8 +75,10 @@ export async function handleTimeControl(req: VercelRequest, res: VercelResponse)
   const now = Date.now();
   if (operation === 'request-sync') {
     const requestId = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    await sql`UPDATE app_time_control SET revision=revision+1, sync_request_id=${requestId}, sync_requested_at=${now}, updated_at=${now}, updated_by=${actor?.id ?? 0} WHERE id=1`;
-    await writeAudit(actor, 'settings.time-sync.broadcast', 'app_time_control', '1', { requestId });
+    await sql.transaction((transaction) => [
+      transaction`UPDATE app_time_control SET revision=revision+1, sync_request_id=${requestId}, sync_requested_at=${now}, updated_at=${now}, updated_by=${actor?.id ?? 0} WHERE id=1`,
+      writeAuditTx(transaction, actor, 'settings.time-sync.broadcast', 'app_time_control', '1', { requestId }),
+    ]);
   } else if (operation === 'set-offset') {
     const offsetMs = Number(req.body?.offsetMs);
     if (!Number.isFinite(offsetMs) || Math.abs(offsetMs) > MAX_OFFSET_MS) {
@@ -84,8 +86,10 @@ export async function handleTimeControl(req: VercelRequest, res: VercelResponse)
       return;
     }
     const roundedOffset = Math.round(offsetMs);
-    await sql`UPDATE app_time_control SET offset_ms=${roundedOffset}, revision=revision+1, updated_at=${now}, updated_by=${actor?.id ?? 0} WHERE id=1`;
-    await writeAudit(actor, 'settings.time-sync.offset', 'app_time_control', '1', { offsetMs: roundedOffset });
+    await sql.transaction((transaction) => [
+      transaction`UPDATE app_time_control SET offset_ms=${roundedOffset}, revision=revision+1, updated_at=${now}, updated_by=${actor?.id ?? 0} WHERE id=1`,
+      writeAuditTx(transaction, actor, 'settings.time-sync.offset', 'app_time_control', '1', { offsetMs: roundedOffset }),
+    ]);
   } else {
     res.status(400).json({ ok: false, error: 'Invalid time-control operation' });
     return;

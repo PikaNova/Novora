@@ -32,6 +32,7 @@ import { preserveServerLifecycleFields } from '../examSnapshotPatch.js';
 import { projectCurrentExamRecords } from '../examRecordProjection.js';
 import { quickMajorTransitions } from '../quickMajorTransitions.js';
 import { operationLogKey } from '../operationLog.js';
+import { sameJson } from '../../../src/shared/jsonCompare.js';
 import { creationBlockedResponse, findMajorExamLock } from '../scheduleCreationGuard.js';
 import type { ExamRow, UpdatedRow } from '../types.js';
 import {
@@ -544,6 +545,9 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
   const runUpdate = async (): Promise<UpdatedRow[]> => {
     const results = await sql.transaction((transaction) => [
       transaction`
+      WITH prior AS (SELECT id AS prior_id, revisions AS prior_revisions, majors AS prior_majors,
+        weekly_plans AS prior_weekly_plans, grades AS prior_grades, classes AS prior_classes
+        FROM exam_data WHERE id = 1 FOR UPDATE), updated AS (
       UPDATE exam_data
       SET items = CASE WHEN ${hasItems}::boolean THEN ${itemsJson}::jsonb ELSE items END,
           title = CASE WHEN ${hasTitle}::boolean THEN ${titleText} ELSE title END,
@@ -599,7 +603,8 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
           updated_at = GREATEST(${updatedAt}::BIGINT, updated_at + 1)
       -- 携带 baseRevisions 时按域判定并发（只看本次要写的域），否则沿用整行版本比较。
       -- 显式 BIGINT：毫秒级 baseUpdatedAt 不能在与字面量 0 比较时被 PostgreSQL 推断为 INTEGER。
-      WHERE id = 1 AND CASE WHEN ${usesRevisions}::boolean THEN (
+      FROM prior
+      WHERE id = prior.prior_id AND CASE WHEN ${usesRevisions}::boolean THEN (
               (NOT ${guardsRevisionDomain('major')}::boolean OR COALESCE((revisions->>'major')::bigint, 0) = ${baseRevisionOf('major')}::bigint)
           AND (NOT ${guardsRevisionDomain('alerts')}::boolean OR COALESCE((revisions->>'alerts')::bigint, 0) = ${baseRevisionOf('alerts')}::bigint)
           AND (NOT ${guardsRevisionDomain('weekly')}::boolean OR COALESCE((revisions->>'weekly')::bigint, 0) = ${baseRevisionOf('weekly')}::bigint)
@@ -608,7 +613,13 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
           AND (NOT ${guardsRevisionDomain('classes')}::boolean OR COALESCE((revisions->>'classes')::bigint, 0) = ${baseRevisionOf('classes')}::bigint)
           AND (NOT ${guardsRevisionDomain('initialization')}::boolean OR COALESCE((revisions->>'initialization')::bigint, 0) = ${baseRevisionOf('initialization')}::bigint)
         ) ELSE (${expectedVersion}::BIGINT <= 0 OR updated_at = ${expectedVersion}::BIGINT) END
-      RETURNING updated_at, revisions
+      RETURNING updated_at, revisions, prior.prior_revisions, prior.prior_majors,
+        prior.prior_weekly_plans, prior.prior_grades, prior.prior_classes
+      ), audit_insert AS (
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${actor?.id ?? null}, ${actor?.username ?? ''}, 'exam-data.update', 'exam_data', '1',
+          jsonb_build_object('updatedAt', updated.updated_at), 'success', ${updatedAt} FROM updated
+      ) SELECT * FROM updated
     `,
       projectCurrentExamRecords(transaction),
     ]);
@@ -686,10 +697,115 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
       ),
     );
   }
-  if (actor)
-    await writeAudit(actor, 'exam-data.update', 'exam_data', '1', {
-      updatedAt: persistedUpdatedAt,
-    });
+  if (actor) {
+    const nextRevisions = parseExamRevisions((updatedRows[0] as { revisions?: unknown } | undefined)?.revisions);
+    const previousRevisions = parseExamRevisions(
+      (updatedRows[0] as { prior_revisions?: unknown } | undefined)?.prior_revisions,
+    );
+    const changedDomains = EXAM_REVISION_DOMAINS.filter(
+      (domain) => (nextRevisions[domain] ?? 0) > (previousRevisions[domain] ?? 0),
+    );
+    const actionByDomain: Record<ExamRevisionDomain, string> = {
+      major: 'exam-data.major.update',
+      alerts: 'exam-data.alerts.update',
+      weekly: 'exam-data.weekly.update',
+      schedule: 'exam-data.schedule.update',
+      grades: 'exam-data.grades.update',
+      classes: 'exam-data.classes.update',
+      initialization: 'exam-data.initialization.update',
+    };
+    const objectDomains: Partial<
+      Record<ExamRevisionDomain, { field: string; priorField: string; resourceType: string }>
+    > = {
+      major: { field: 'majors', priorField: 'prior_majors', resourceType: 'exam_record' },
+      weekly: { field: 'weeklyPlans', priorField: 'prior_weekly_plans', resourceType: 'weekly_plan' },
+      grades: { field: 'grades', priorField: 'prior_grades', resourceType: 'grade' },
+      classes: { field: 'classes', priorField: 'prior_classes', resourceType: 'class' },
+    };
+    const objectActions: Record<string, string> = {
+      'exam_record.create': 'exam-data.major.create',
+      'exam_record.update': 'exam-data.major.edit',
+      'exam_record.delete': 'exam-data.major.delete',
+      'weekly_plan.create': 'exam-data.weekly.create',
+      'weekly_plan.update': 'exam-data.weekly.edit',
+      'weekly_plan.delete': 'exam-data.weekly.delete',
+      'grade.create': 'exam-data.grade.create',
+      'grade.update': 'exam-data.grade.edit',
+      'grade.delete': 'exam-data.grade.delete',
+      'class.create': 'exam-data.class.create',
+      'class.update': 'exam-data.class.edit',
+      'class.delete': 'exam-data.class.delete',
+    };
+    const objectEvents: Array<{ action: string; resourceType: string; resourceId: string; detail?: Record<string, unknown> }> = [];
+    for (const domain of changedDomains) {
+      const objectDomain = objectDomains[domain];
+      if (!objectDomain) continue;
+      const previousRows = (updatedRows[0] as unknown as Record<string, unknown>)[objectDomain.priorField];
+      const nextRows = writeBody[objectDomain.field];
+      if (!Array.isArray(previousRows) || !Array.isArray(nextRows)) continue;
+      if (
+        ![...previousRows, ...nextRows].every(
+          (item) => item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string' && item.id,
+        )
+      )
+        continue;
+      const previousById = new Map(
+        (previousRows as Array<Record<string, unknown>>).map((item) => [String(item.id ?? ''), item]),
+      );
+      const nextById = new Map(
+        (nextRows as Array<Record<string, unknown>>).map((item) => [String(item.id ?? ''), item]),
+      );
+      for (const [id, item] of nextById) {
+        if (!id) continue;
+        const previous = previousById.get(id);
+        const operation = !previous ? 'create' : sameJson(previous, item) ? '' : 'update';
+        if (operation)
+          objectEvents.push({
+            action: objectActions[`${objectDomain.resourceType}.${operation}`],
+            resourceType: objectDomain.resourceType,
+            resourceId: id,
+            detail: {
+              ...(typeof previous?.name === 'string' && previous.name.length <= 120 ? { oldName: previous.name } : {}),
+              ...(typeof item.name === 'string' && item.name.length <= 120 ? { newName: item.name } : {}),
+              ...(typeof previous?.enabled === 'boolean' ? { oldEnabled: previous.enabled } : {}),
+              ...(typeof item.enabled === 'boolean' ? { newEnabled: item.enabled } : {}),
+            },
+          });
+      }
+      for (const id of previousById.keys()) {
+        if (id && !nextById.has(id))
+          objectEvents.push({
+            action: objectActions[`${objectDomain.resourceType}.delete`],
+            resourceType: objectDomain.resourceType,
+            resourceId: id,
+          });
+      }
+    }
+    if (changedDomains.length) {
+      await Promise.all(
+        changedDomains.flatMap((domain) => {
+          const objectDomain = objectDomains[domain];
+          const events = objectDomain
+            ? objectEvents.filter((event) => event.resourceType === objectDomain.resourceType)
+            : [];
+          if (events.length)
+            return events.map((event) =>
+              writeAudit(actor, event.action, event.resourceType, event.resourceId, {
+                updatedAt: persistedUpdatedAt,
+                revision: nextRevisions[domain] ?? 0,
+                ...event.detail,
+              }),
+            );
+          return [
+            writeAudit(actor, actionByDomain[domain], 'exam_data', '1', {
+              updatedAt: persistedUpdatedAt,
+              revision: nextRevisions[domain] ?? 0,
+            }),
+          ];
+        }),
+      );
+    }
+  }
   res.setHeader('Server-Timing', `app;dur=${Date.now() - startedAt}`);
   res.status(200).json({
     ok: true,

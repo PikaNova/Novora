@@ -35,6 +35,7 @@ export type AuditLog = {
   gradeId: string;
   classId: string;
   detail: unknown;
+  result?: 'success' | 'failed' | 'rejected' | null;
   createdAt: number;
 };
 
@@ -106,6 +107,7 @@ function parseAuditLog(data: unknown): AuditLog | null {
     gradeId: a.gradeId,
     classId: a.classId,
     detail: a.detail,
+    result: a.result === 'success' || a.result === 'failed' || a.result === 'rejected' ? a.result : null,
     createdAt: typeof a.createdAt === 'number' && Number.isFinite(a.createdAt) ? a.createdAt : 0,
   };
 }

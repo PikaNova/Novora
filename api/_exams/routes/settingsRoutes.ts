@@ -3,7 +3,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { acquireWriteSlotOrReject, database, ensureTableOnce, missingRelation } from '../db.js';
 import { allScope } from '../permissions.js';
-import { type AdminActor, isPasswordRequired, requireActor, writeAudit } from '../../_auth.js';
+import { type AdminActor, isPasswordRequired, requireActor, writeAudit, writeAuditTx } from '../../_auth.js';
 import { readPairingSettings, MIN_PAIRING_MINUTES, MAX_PAIRING_MINUTES } from '../../../src/shared/devicePairing.js';
 
 export type DesignPolicyRule = {
@@ -275,13 +275,11 @@ export async function handleResetData(req: VercelRequest, res: VercelResponse): 
     ...(resetDevices
       ? [transaction`DELETE FROM device_instances`, transaction`DELETE FROM classisland_plugin_instances`]
       : []),
+    writeAuditTx(transaction, resetActor, 'database.reset', 'exam_data', '1', { categories }),
   ]);
   const persistedUpdatedAt = Number(
     ((resetResults[0] ?? []) as unknown as Array<{ updated_at?: number | string }>)[0]?.updated_at ?? at,
   );
-  await writeAudit(resetActor, 'database.reset', 'exam_data', '1', {
-    categories,
-  });
   res.status(200).json({ ok: true, updatedAt: persistedUpdatedAt });
   return;
 }

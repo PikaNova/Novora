@@ -220,7 +220,7 @@ async function handleSend(req: VercelRequest, res: VercelResponse): Promise<void
     fromTs,
     toTs,
     status: sent.ok ? 'sent' : 'failed',
-  });
+  }, '', '', sent.ok ? 'success' : 'failed');
   res
     .status(202)
     .json({ ok: true, bundleId, status: sent.ok ? 'sent' : 'failed', detail: sent.ok ? undefined : sent.detail });

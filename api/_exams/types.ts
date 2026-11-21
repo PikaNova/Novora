@@ -28,7 +28,7 @@ export type ExamRow = {
   binding_is_management?: boolean | null;
 };
 
-export type UpdatedRow = { updated_at: number | string; revisions?: unknown };
+export type UpdatedRow = { updated_at: number | string; revisions?: unknown; prior_revisions?: unknown };
 
 export type PluginInstanceRow = {
   plugin_instance_id: string;

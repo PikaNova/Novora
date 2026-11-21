@@ -4,6 +4,9 @@
 import { authSql, ensureAuthTables } from './db.js';
 import type { SqlTx } from '../_dbAdapter.js';
 import type { AdminActor } from './shapes.js';
+import { logServer } from '../_runtimeLogs/serverJournal.js';
+
+type AuditResult = 'success' | 'failed' | 'rejected';
 
 async function insertAudit(
   executor: SqlTx,
@@ -14,9 +17,10 @@ async function insertAudit(
   detail: unknown = null,
   gradeId = '',
   classId = '',
+  result: AuditResult = 'success',
 ): Promise<void> {
-  await executor`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, created_at)
-      VALUES (${actor?.id ?? null}, ${actor?.username ?? ''}, ${action}, ${resourceType}, ${resourceId}, ${gradeId}, ${classId}, ${detail == null ? null : JSON.stringify(detail)}::jsonb, ${Date.now()})`;
+  await executor`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+      VALUES (${actor?.id ?? null}, ${actor?.username ?? ''}, ${action}, ${resourceType}, ${resourceId}, ${gradeId}, ${classId}, ${detail == null ? null : JSON.stringify(detail)}::jsonb, ${result}, ${Date.now()})`;
 }
 
 export async function writeAudit(
@@ -27,12 +31,14 @@ export async function writeAudit(
   detail: unknown = null,
   gradeId = '',
   classId = '',
+  result: AuditResult = 'success',
 ): Promise<void> {
   try {
     await ensureAuthTables();
-    await insertAudit(authSql(), actor, action, resourceType, resourceId, detail, gradeId, classId);
+    await insertAudit(authSql(), actor, action, resourceType, resourceId, detail, gradeId, classId, result);
   } catch {
-    /* 审计失败不能让业务操作产生第二次提交。 */
+    logServer('server.audit.write_failed', {}, 'error', '审计记录写入失败');
+    console.error('[audit] 审计记录写入失败');
   }
 }
 
@@ -46,7 +52,8 @@ export function writeAuditTx(
   detail: unknown = null,
   gradeId = '',
   classId = '',
+  result: AuditResult = 'success',
 ): ReturnType<SqlTx> {
-  return executor`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, created_at)
-    VALUES (${actor?.id ?? null}, ${actor?.username ?? ''}, ${action}, ${resourceType}, ${resourceId}, ${gradeId}, ${classId}, ${detail == null ? null : JSON.stringify(detail)}::jsonb, ${Date.now()})`;
+  return executor`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+    VALUES (${actor?.id ?? null}, ${actor?.username ?? ''}, ${action}, ${resourceType}, ${resourceId}, ${gradeId}, ${classId}, ${detail == null ? null : JSON.stringify(detail)}::jsonb, ${result}, ${Date.now()})`;
 }

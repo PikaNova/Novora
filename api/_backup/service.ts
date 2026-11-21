@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { authSql, ensureAuthTables, writeAudit, type AdminActor } from '../_auth.js';
+import { authSql, ensureAuthTables, writeAuditTx, type AdminActor } from '../_auth.js';
 import { invalidateAuthConfigCache } from '../_auth/db.js';
 import { ensureTableOnce } from '../_exams/db.js';
 import type { SqlTx } from '../_dbAdapter.js';
@@ -653,12 +653,11 @@ export async function restoreBackup(
   const owner = await acquire(true);
   try {
     if (storageMode() === 'local') protectionId = await persist('protection', () => snapshot(owner));
-    await applyRestore(file, owner);
+    await applyRestore(file, owner, { actor, resourceId: input.id ?? input.uploadId ?? '', protectionId });
     invalidateAuthConfigCache();
     // Cleanup errors after COMMIT must not be reported as a rollback.
     try {
       await authSql()`DELETE FROM app_backup_uploads WHERE owner_id=${actor.id} AND purpose='restore'`;
-      await writeAudit(actor, 'backup.restore', 'backup', input.id ?? input.uploadId ?? '', { protectionId });
     } catch {
       console.error('backup post-restore cleanup failed');
     }
@@ -676,7 +675,11 @@ export async function restoreBackup(
     await release(owner, true).catch(() => console.error('backup restore lease cleanup failed'));
   }
 }
-export async function applyRestore(file: BackupFile, owner: string) {
+export async function applyRestore(
+  file: BackupFile,
+  owner: string,
+  audit?: { actor: AdminActor; resourceId: string; protectionId?: string },
+) {
   const sql = authSql();
   const now = Date.now();
   const data = sanitizeData(structuredClone(file.data));
@@ -706,5 +709,6 @@ export async function applyRestore(file: BackupFile, owner: string) {
         `SELECT setval(pg_get_serial_sequence('${table}','id'), GREATEST(COALESCE((SELECT MAX(id) FROM ${table}),1), (SELECT last_value FROM ${table}_id_seq)), true)`,
       ),
     ),
+    ...(audit ? [writeAuditTx(tx, audit.actor, 'backup.restore', 'backup', audit.resourceId, { protectionId: audit.protectionId })] : []),
   ]);
 }

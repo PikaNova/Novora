@@ -95,8 +95,8 @@ export async function getRecentLoginFailureAlerts(): Promise<LoginFailureAlert[]
 async function recordFailedLoginAttempt(username: string): Promise<void> {
   try {
     await ensureAuthTables();
-    await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, created_at)
-      VALUES (NULL, ${username}, 'auth.login.failed', 'user', '', '', '', NULL, ${Date.now()})`;
+    await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+      VALUES (NULL, ${username}, 'auth.login.failed', 'user', '', '', '', NULL, 'failed', ${Date.now()})`;
   } catch {
     // Audit availability must not obscure the ordinary invalid-credentials response.
   }

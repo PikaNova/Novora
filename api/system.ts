@@ -7,6 +7,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { readFileSync } from 'node:fs';
 import { cpus, freemem, hostname, loadavg, totalmem } from 'node:os';
 import { authSql, ensureAuthTables, isAdminRecoveryConfigured, requireActor } from './_auth.js';
+import { publicAuditDetail } from './_auth/auditDetail.js';
 import { ensureTableOnce } from './_exams/db.js';
 import { assertRows, rowShape, isString, isDatabaseInt8, type DatabaseInt8 } from './_validation.js';
 import { requestId, sendDatabaseError } from './_apiError.js';
@@ -521,7 +522,7 @@ async function collectEvents(): Promise<
     username: row.username,
     action: row.action,
     resourceType: row.resource_type,
-    detail: row.detail,
+    detail: publicAuditDetail(row.action, row.detail),
     createdAt: Number(row.created_at),
   }));
 }

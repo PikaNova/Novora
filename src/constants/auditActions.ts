@@ -60,6 +60,25 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
 
   // 考试与设置
   'exam-data.update': '修改考试数据',
+  'exam-data.major.update': '修改大型考试',
+  'exam-data.alerts.update': '修改提醒设置',
+  'exam-data.weekly.update': '修改周测计划',
+  'exam-data.schedule.update': '修改考试安排',
+  'exam-data.grades.update': '修改年级',
+  'exam-data.classes.update': '修改班级',
+  'exam-data.initialization.update': '初始化学校数据',
+  'exam-data.major.create': '创建大型考试',
+  'exam-data.major.edit': '编辑大型考试',
+  'exam-data.major.delete': '删除大型考试',
+  'exam-data.weekly.create': '创建周测计划',
+  'exam-data.weekly.edit': '编辑周测计划',
+  'exam-data.weekly.delete': '删除周测计划',
+  'exam-data.grade.create': '创建年级',
+  'exam-data.grade.edit': '编辑年级',
+  'exam-data.grade.delete': '删除年级',
+  'exam-data.class.create': '创建班级',
+  'exam-data.class.edit': '编辑班级',
+  'exam-data.class.delete': '删除班级',
   'exam.announcement.send': '发送考试公告',
   'exam.announcement.revoke': '撤回考试公告',
   'exam.announcement.remind': '提醒未读教室',
@@ -81,6 +100,7 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   'diagnostics.runtime.export': '导出学校运行日志',
   'diagnostics.settings.update': '修改诊断日志设置',
   'diagnostics.bundle.send': '上传诊断日志包',
+  'device.command.result': '设备指令执行结果',
 };
 
 /**
@@ -143,6 +163,9 @@ export const AUDIT_RESOURCE_LABEL: Record<string, string> = {
   device: '教室设备',
   exam_data: '考试数据',
   exam_record: '考试记录',
+  weekly_plan: '周测计划',
+  grade: '年级',
+  class: '班级',
   exam_announcement: '考试公告',
   exam_announcement_template: '公告模板',
   diagnostics: '诊断日志',

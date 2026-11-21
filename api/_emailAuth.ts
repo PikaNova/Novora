@@ -195,8 +195,8 @@ async function emailLockout(email: string): Promise<{ locked: boolean; retryAfte
 }
 
 async function recordEmailFailure(email: string): Promise<void> {
-  await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, created_at)
-    VALUES (NULL, ${email}, 'auth.email.failed', 'user', '', '', '', NULL, ${Date.now()})`;
+  await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+    VALUES (NULL, ${email}, 'auth.email.failed', 'user', '', '', '', NULL, 'failed', ${Date.now()})`;
 }
 
 async function issueAndEnqueueCode(

@@ -5,6 +5,7 @@ import {
   BUILTIN_ROLES,
   authenticateUser,
   authSql,
+  changeOwnPassword,
   ensureAuthTables,
   getActor,
   makePasswordHash,
@@ -15,6 +16,8 @@ import {
   handleDevicePairingCode,
   handleDevicePairingCodes,
   handleDeviceBindingOptions,
+  handleDeviceCommand,
+  handleDeviceRoleUpdate,
   handleDeviceRevoke,
   handleManagedDeviceSetup,
 } from '../../api/_exams/routes/deviceAdminRoutes.js';
@@ -36,6 +39,8 @@ import {
   consumeRequestRateLimit,
   readRateLimitSetting,
 } from '../../api/_rateLimiter.js';
+
+import { handleTimeControl } from '../../api/_exams/routes/timeControlRoutes.js';
 import type { ExamRow } from '../../api/_exams/types.js';
 import examsHandler from '../../api/exams.js';
 import usersHandler from '../../api/users.js';
@@ -661,6 +666,117 @@ test('database device route: a grade administrator cannot revoke a device in ano
       revoked: boolean;
     }>;
   assert.equal(rows[0]?.revoked, false);
+  const denied = await authSql()`SELECT result FROM app_audit_logs WHERE action='device.revoke' AND resource_id='other-grade-device'`;
+  assert.equal(denied[0]?.result, 'rejected');
+});
+
+test('database audit search: revoking a device is visible to an all-scope administrator', async () => {
+  await database()`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, updated_at)
+    VALUES ('audit-device', 'g1', 'c1', FALSE, ${Date.now()})`;
+  const response = await postDeviceRevoke(admin.token, 'audit-device');
+  assert.equal(response.statusCode, 200);
+  const result = await searchAudit(admin.token, { action: 'device.revoke', target: 'audit-device' });
+  assert.equal(result.statusCode, 200);
+  const logs = Array.isArray(result.body.logs) ? result.body.logs : [];
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].resourceId, 'audit-device');
+  assert.equal(logs[0].username, 'admin');
+  assert.equal(logs[0].result, 'success');
+});
+
+test('database device route: audit failure rolls back device revocation', async () => {
+  const sql = database();
+  await sql`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, updated_at)
+    VALUES ('audit-rollback-device', 'g1', 'c1', FALSE, ${Date.now()})`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_device_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action = 'device.revoke' THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_device_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_device_audit()`;
+  try {
+    await assert.rejects(postDeviceRevoke(admin.token, 'audit-rollback-device'));
+    const rows = await sql`SELECT revoked, grade_id, class_id FROM device_instances WHERE instance_id='audit-rollback-device'`;
+    assert.equal(rows[0]?.revoked, false);
+    assert.equal(rows[0]?.grade_id, 'g1');
+    assert.equal(rows[0]?.class_id, 'c1');
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_device_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_device_audit()`;
+  }
+});
+
+test('database audit failure rolls back device role and time-control changes', async () => {
+  const sql = database();
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  await sql`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, updated_at)
+    VALUES ('role-rollback-device', 'g1', 'c1', FALSE, FALSE, ${Date.now()})`;
+  const beforeTime = await sql`SELECT offset_ms, revision FROM app_time_control WHERE id=1`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_role_time_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action IN ('device.role.management', 'settings.time-sync.offset') THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_role_time_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_role_time_audit()`;
+  try {
+    const roleResponse = makeRes();
+    await assert.rejects(handleDeviceRoleUpdate(makeReq(admin.token, {
+      instanceId: 'role-rollback-device', targetRole: 'management',
+    }), roleResponse.res));
+    const device = await sql`SELECT grade_id, class_id, is_management FROM device_instances WHERE instance_id='role-rollback-device'`;
+    assert.equal(device[0]?.grade_id, 'g1');
+    assert.equal(device[0]?.class_id, 'c1');
+    assert.equal(device[0]?.is_management, false);
+    await releaseWriteSlot();
+    const timeResponse = makeRes();
+    await assert.rejects(handleTimeControl(makeReq(admin.token, { operation: 'set-offset', offsetMs: 5000 }), timeResponse.res));
+    const afterTime = await sql`SELECT offset_ms, revision FROM app_time_control WHERE id=1`;
+    assert.deepEqual(afterTime, beforeTime);
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_role_time_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_role_time_audit()`;
+  }
+});
+
+test('database audit failure rolls back an own-password change', async () => {
+  const sql = authSql();
+  const before = await sql`SELECT password_hash, password_salt, token_version FROM app_users WHERE id=${admin.id}`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_password_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action = 'user.password.change' THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_password_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_password_audit()`;
+  try {
+    await assert.rejects(changeOwnPassword(admin.id, adminPassword, 'replacement-password'));
+    const after = await sql`SELECT password_hash, password_salt, token_version FROM app_users WHERE id=${admin.id}`;
+    assert.deepEqual(after, before);
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_password_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_password_audit()`;
+  }
+  const result = await changeOwnPassword(admin.id, adminPassword, 'replacement-password');
+  assert.equal(result.ok, true);
+  const audits = await sql`SELECT username, result FROM app_audit_logs WHERE action='user.password.change'`;
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].username, 'admin');
+  assert.equal(audits[0].result, 'success');
+});
+
+test('database audit failure rolls back a new device command', async () => {
+  const sql = database();
+  await sql`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, updated_at)
+    VALUES ('command-rollback-device', 'g1', 'c1', FALSE, FALSE, ${Date.now()})`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_command_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action LIKE 'device.command.%' THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_command_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_command_audit()`;
+  try {
+    await assert.rejects(handleDeviceCommand(makeReq(admin.token, {
+      instanceId: 'command-rollback-device', commandAction: 'pause', idempotencyKey: 'rollback-command',
+    }), makeRes().res));
+    const commands = await sql`SELECT id FROM device_commands WHERE instance_id='command-rollback-device'`;
+    assert.equal(commands.length, 0);
+    const devices = await sql`SELECT temporary_command FROM device_instances WHERE instance_id='command-rollback-device'`;
+    assert.equal(devices[0]?.temporary_command, null);
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_command_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_command_audit()`;
+  }
 });
 
 test('database reset route: a scoped actor with reset permission cannot reset school data', async () => {
@@ -677,6 +793,63 @@ test('database reset route: a scoped actor with reset permission cannot reset sc
     persisted.grades.some((grade) => grade.id === 'g1'),
     true,
   );
+});
+
+test('device receipt writes audit once and rolls back when audit fails', async () => {
+  const sql = database();
+  const now = Date.now();
+  const credential = createDeviceCredential();
+  await sql`INSERT INTO device_instances (instance_id, device_credential_hash, updated_at) VALUES ('receipt-test', ${hashDeviceSecret(credential)}, ${now})`;
+  await sql`INSERT INTO device_commands (id, instance_id, action, created_at, status) VALUES ('receipt-1', 'receipt-test', 'pause', ${now}, 'claimed')`;
+  const heartbeat = async () => {
+    const { res, calls } = makeRes();
+    await handleDeviceHeartbeat(makeTopLevelReq('POST', { instanceId: 'receipt-test', acknowledgedCommandId: 'receipt-1', currentExam: 'active' }, { authorization: `Bearer ${credential}` }), res);
+    return calls;
+  };
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_receipt_test CHECK (action <> 'device.command.result') NOT VALID`;
+  try {
+    await assert.rejects(heartbeat());
+    assert.equal((await sql`SELECT status FROM device_commands WHERE id='receipt-1'`)[0].status, 'claimed');
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_receipt_test`;
+  }
+  assert.equal((await heartbeat()).statusCode, 200);
+  assert.equal((await heartbeat()).statusCode, 200);
+  assert.equal((await sql`SELECT id FROM app_audit_logs WHERE action='device.command.result' AND detail->>'commandId'='receipt-1'`).length, 1);
+  await sql`INSERT INTO device_commands (id, instance_id, action, created_at, status, expires_at) VALUES ('expired-1', 'receipt-test', 'end', ${now}, 'pending', ${now - 1})`;
+  await heartbeat();
+  await heartbeat();
+  assert.equal((await sql`SELECT status FROM device_commands WHERE id='expired-1'`)[0].status, 'expired');
+  assert.equal((await sql`SELECT id FROM app_audit_logs WHERE action='device.command.result' AND detail->>'commandId'='expired-1'`).length, 1);
+});
+
+test('database users route: user creation writes scopes and audit together', async () => {
+  const response = await postUser(admin.token, {
+    action: 'create', username: 'new-admin', displayName: 'New admin', password: 'strong-password',
+    roleId: 'grade_admin', scopes: [{ type: 'grade', gradeId: 'g1' }],
+  });
+  assert.equal(response.statusCode, 200);
+  const users = await authSql()`SELECT id FROM app_users WHERE username='new-admin'`;
+  assert.equal(users.length, 1);
+  const scopeRows = await authSql()`SELECT grade_id FROM app_user_scopes WHERE user_id=${users[0].id}`;
+  assert.equal(scopeRows[0].grade_id, 'g1');
+  const audits = await authSql()`SELECT resource_id FROM app_audit_logs WHERE action='user.create'`;
+  assert.equal(audits[0].resource_id, String(users[0].id));
+});
+
+test('database users route: audit failure rolls back user creation', async () => {
+  const sql = authSql();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_create_test CHECK (action <> 'user.create') NOT VALID`;
+  try {
+    const response = await postUser(admin.token, {
+      action: 'create', username: 'audit-rollback', displayName: 'Rollback', password: 'strong-password',
+      roleId: 'grade_admin', scopes: [{ type: 'grade', gradeId: 'g1' }],
+    });
+    assert.notEqual(response.statusCode, 200);
+    assert.equal((await sql`SELECT id FROM app_users WHERE username='audit-rollback'`).length, 0);
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_create_test`;
+  }
 });
 
 test('database users route: role changes invalidate the old token', async () => {
@@ -761,7 +934,7 @@ test('database audit route: an all-scope administrator receives recent login fai
   );
 });
 
-test('database audit search: filters, validation and detail privacy', async () => {
+test('database audit search: filters and only exposes whitelisted device command details', async () => {
   const now = Date.now();
   await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, created_at)
     VALUES (NULL, 'audit-search-user', 'exam.publish', 'exam_record', 'audit-exam', '{"secret":"private"}'::jsonb, ${now})`;
@@ -771,9 +944,78 @@ test('database audit search: filters, validation and detail privacy', async () =
   assert.equal(logs.length, 1);
   assert.equal(logs[0]?.resourceId, 'audit-exam');
   assert.equal(typeof logs[0]?.id, 'number');
-  assert.equal('detail' in logs[0], false);
+  assert.equal(logs[0]?.detail, null, 'non-device audit details remain private');
+  const legacy = await getAudit(admin.token);
+  const legacyLogs = Array.isArray(legacy.body.logs) ? legacy.body.logs : [];
+  assert.equal(legacyLogs.find((row: { action: string }) => row.action === 'exam.publish')?.detail, null);
+  await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, created_at)
+    VALUES (NULL, 'device-result-user', 'device.command.result', 'device', 'classroom-1',
+      '{"commandId":"cmd-1","commandAction":"pause","status":"acknowledged","private":"omit"}'::jsonb, ${now + 1})`;
+  const deviceResult = await searchAudit(admin.token, { action: 'device.command.result' });
+  const deviceLogs = Array.isArray(deviceResult.body?.logs) ? deviceResult.body.logs : [];
+  assert.deepEqual(deviceLogs[0]?.detail, {
+    commandId: 'cmd-1',
+    commandAction: 'pause',
+    status: 'acknowledged',
+  });
   const invalid = await searchAudit(admin.token, { from: String(now), to: String(now - 1) });
   assert.equal(invalid.statusCode, 400);
+});
+
+test('database audit search filters recorded results and preserves unknown history', async () => {
+  const now = Date.now();
+  for (const result of ['success', 'failed', 'rejected', null]) {
+    await authSql()`INSERT INTO app_audit_logs (username, action, result, created_at)
+      VALUES ('result-filter-test', 'test.result', ${result}, ${now})`;
+  }
+  for (const result of ['success', 'failed', 'rejected', 'unknown']) {
+    const response = await searchAudit(admin.token, { username: 'result-filter-test', result });
+    assert.equal(response.statusCode, 200);
+    const logs = Array.isArray(response.body.logs) ? response.body.logs : [];
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].result, result === 'unknown' ? null : result);
+  }
+  const invalid = await searchAudit(admin.token, { result: 'unexpected' });
+  assert.equal(invalid.statusCode, 400);
+});
+
+test('database audit search combines categories and result filters', async () => {
+  const now = Date.now();
+  for (const [action, result] of [
+    ['auth.login.failed', 'failed'],
+    ['exam-data.grade.create', 'success'],
+    ['exam.record.pause', 'success'],
+    ['device.command.result', 'failed'],
+    ['backup.restore', 'success'],
+    ['legacy.event', null],
+  ]) {
+    await authSql()`INSERT INTO app_audit_logs (username, action, result, created_at)
+      VALUES ('category-filter-test', ${action}, ${result}, ${now})`;
+  }
+  for (const [category, expected] of [['account', 1], ['exam', 2], ['device', 1], ['system', 1], ['other', 1]] as const) {
+    const response = await searchAudit(admin.token, { username: 'category-filter-test', category });
+    assert.equal(response.statusCode, 200);
+    assert.equal(Array.isArray(response.body.logs) ? response.body.logs.length : 0, expected);
+  }
+  const filtered = await searchAudit(admin.token, { username: 'category-filter-test', category: 'device', result: 'failed' });
+  assert.equal(Array.isArray(filtered.body.logs) ? filtered.body.logs.length : 0, 1);
+  assert.equal((await searchAudit(admin.token, { category: 'invalid' })).statusCode, 400);
+});
+
+test('database audit reads follow the assigned role permission', async () => {
+  const now = Date.now();
+  await authSql()`INSERT INTO app_roles (id, name, description, permissions, built_in, created_at, updated_at)
+    VALUES ('audit_all', 'Audit all', '', '["audit.read"]'::jsonb, FALSE, ${now}, ${now})`;
+  const other = await createUser('audit-all-user', 'audit_all', [{ type: 'all' }]);
+  assert.equal((await getAudit(other.token)).statusCode, 200);
+  assert.equal((await searchAudit(other.token)).statusCode, 200);
+  const scoped = await createUser('audit-scoped-user', 'audit_all', [{ type: 'grade', gradeId: 'g1' }]);
+  assert.equal((await getAudit(scoped.token)).statusCode, 200);
+  assert.equal((await searchAudit(scoped.token)).statusCode, 200);
+  const denied = await createUser('audit-denied-user', 'viewer', [{ type: 'all' }]);
+  assert.equal((await getAudit(denied.token)).statusCode, 403);
+  assert.equal((await searchAudit(denied.token)).statusCode, 403);
+  assert.equal((await getAudit(admin.token)).statusCode, 200);
 });
 
 test('database transaction: a later foreign-key failure rolls back the earlier write', async () => {
@@ -1061,6 +1303,54 @@ test('classroom snapshot authenticates binding and blocks cross-class and anonym
   const revoked = makeRes();
   await handleClassroomSnapshot(makeTopLevelReq('GET', {}, headers, query), revoked.res, Date.now());
   assert.equal(revoked.calls.statusCode, 403);
+
+});
+
+test('database audit: changed revision domains are classified without attributing stale unrelated changes', async () => {
+  const initial = await readPayload();
+  const baseRevisions = initial.revisions;
+  await releaseWriteSlot();
+  const first = await post(admin.token, {
+    grades: [{ id: 'g1', name: 'Grade one' }],
+    baseUpdatedAt: initial.updatedAt,
+    baseRevisions,
+  });
+  assert.equal(first.statusCode, 200);
+  await releaseWriteSlot();
+  const second = await post(admin.token, {
+    alerts: { enabled: false, durationSec: 8, states: {}, custom: [], silentMode: 'all', updatedAt: Date.now() },
+    baseUpdatedAt: initial.updatedAt,
+    baseRevisions,
+  });
+  assert.equal(second.statusCode, 200);
+  const rows =
+    (await authSql()`SELECT action FROM app_audit_logs WHERE action LIKE 'exam-data.%' AND action <> 'exam-data.update' ORDER BY id`) as Array<{
+      action: string;
+    }>;
+  assert.deepEqual(
+    rows.map((row) => row.action),
+    ['exam-data.grade.create', 'exam-data.alerts.update'],
+  );
+});
+
+test('database audit: grade create, edit and delete identify the changed object', async () => {
+  for (const grades of [[{ id: 'g1', name: 'First' }], [{ id: 'g1', name: 'Changed' }], []]) {
+    const before = await readPayload();
+    await releaseWriteSlot();
+    const response = await post(admin.token, { grades, baseUpdatedAt: before.updatedAt });
+    assert.equal(response.statusCode, 200);
+  }
+  const rows = await authSql()`SELECT action, resource_type, resource_id FROM app_audit_logs
+    WHERE action LIKE 'exam-data.grade.%' ORDER BY id`;
+  assert.deepEqual(rows.map((row) => [row.action, row.resource_type, row.resource_id]), [
+    ['exam-data.grade.create', 'grade', 'g1'],
+    ['exam-data.grade.edit', 'grade', 'g1'],
+    ['exam-data.grade.delete', 'grade', 'g1'],
+  ]);
+  const response = await searchAudit(admin.token, { action: 'exam-data.grade.edit' });
+  const logs = Array.isArray(response.body.logs) ? response.body.logs : [];
+  assert.equal(logs[0]?.detail?.oldName, 'First');
+  assert.equal(logs[0]?.detail?.newName, 'Changed');
 });
 
 test('database write: the global write slot admits exactly one concurrent acquirer', async () => {

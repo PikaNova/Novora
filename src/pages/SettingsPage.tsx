@@ -153,7 +153,7 @@ export default function SettingsPage() {
   const canResetDatabase = adminUser ? adminUser.permissions.includes('*') : !hasValidLocalToken();
   const canReadDiagnostics = adminUser ? adminCan('diagnostics.read', adminUser) : !hasValidLocalToken();
   const canReadRuntime = !!adminUser && canReadDiagnostics && hasAllScope(adminUser);
-  const canReadAudit = !!adminUser && adminCan('audit.read', adminUser) && hasAllScope(adminUser);
+  const canReadAudit = !!adminUser && adminCan('audit.read', adminUser);
   const canExportRuntime = !!adminUser && adminCan('diagnostics.download', adminUser);
   const canUploadDiagnostics = adminUser ? adminCan('diagnostics.upload', adminUser) : !hasValidLocalToken();
   const canEditDiagnostics = adminUser ? adminCan('diagnostics.settings', adminUser) : !hasValidLocalToken();

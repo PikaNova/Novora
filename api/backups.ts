@@ -189,7 +189,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const rows =
         await authSql()`SELECT password_hash,password_salt FROM app_users WHERE id=${actor.id} AND status='active'`;
       if (!rows[0] || !(await matches(body.password, String(rows[0].password_hash), String(rows[0].password_salt)))) {
-        await writeAudit(actor, 'auth.login.failed', 'user', String(actor.id));
+        await writeAudit(actor, 'auth.login.failed', 'user', String(actor.id), null, '', '', 'failed');
         throw new BackupError('当前密码不正确', 403);
       }
       await writeAudit(actor, 'auth.login', 'user', String(actor.id));

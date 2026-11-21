@@ -226,6 +226,7 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
           /事务已回滚/,
         );
         assert.equal((await sql`SELECT title FROM exam_data WHERE id=1`)[0].title, '恢复前数据');
+        assert.equal(Number((await sql`SELECT COUNT(*) AS count FROM app_audit_logs WHERE action='backup.restore'`)[0].count), 0);
         assert.deepEqual(
           (await sql`SELECT token_secret,session_secret,token_version FROM app_auth WHERE id=1`)[0],
           secrets,
@@ -259,6 +260,10 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
           confirm: 'RESTORE',
         });
         assert.equal(response.status, 200, JSON.stringify(response.body));
+        const audit = await sql`SELECT username, resource_id FROM app_audit_logs WHERE action='backup.restore'`;
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0].username, 'admin');
+        assert.equal(audit[0].resource_id, manual);
         assert.equal((await sql`SELECT title FROM exam_data WHERE id=1`)[0].title, '备份学校');
         assert.deepEqual((await sql`SELECT data FROM exam_announcement_images`)[0].data, image);
         assert.equal((await sql`SELECT token_secret FROM app_auth WHERE id=1`)[0].token_secret, oldSecret);

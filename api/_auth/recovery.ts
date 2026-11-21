@@ -3,7 +3,7 @@
 // 这是运维入口，与日常登录/鉴权分离：改动只影响恢复路径。
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { assertRows } from '../_validation.js';
-import { writeAudit } from './audit.js';
+import { writeAudit, writeAuditTx } from './audit.js';
 import { authSql, config, ensureAuthTables, invalidateAuthConfigCache, invalidateLegacySharedToken } from './db.js';
 import {
   BOOTSTRAP_PASSWORD,
@@ -69,9 +69,11 @@ export async function recoverSuperAdmin(
   if (!keyMatches || !rows[0]) return { ok: false, error: '恢复信息不正确' };
   const password = await makePasswordHash(nextPassword);
   await invalidateLegacySharedToken();
-  await authSql()`UPDATE app_users SET password_hash=${password.hash}, password_salt=${password.salt},
-    must_change_password=TRUE, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${rows[0].id}`;
-  await writeAudit(null, 'user.password.recover', 'user', String(rows[0].id), { username: rows[0].username });
+  await authSql().transaction((tx) => [
+    tx`UPDATE app_users SET password_hash=${password.hash}, password_salt=${password.salt},
+      must_change_password=TRUE, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${rows[0].id}`,
+    writeAuditTx(tx, null, 'user.password.recover', 'user', String(rows[0].id), { username: rows[0].username }),
+  ]);
   return { ok: true };
 }
 
@@ -103,7 +105,7 @@ export async function repairSuperAdmin(
 
   const keyMatches = await recoveryKeyMatches(recoveryKey);
   if (!keyMatches) {
-    await writeAudit(null, 'user.super_admin.repair.failed', 'user', '', { username: name });
+    await writeAudit(null, 'user.super_admin.repair.failed', 'user', '', { username: name }, '', '', 'failed');
     await new Promise((resolve) => setTimeout(resolve, 400));
     return { ok: false, error: '恢复信息不正确' };
   }
