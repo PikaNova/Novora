@@ -54,15 +54,20 @@ test('audit dashboard filters results and displays change details', async (t) =>
   });
   const root = renderer!.root;
   const selects = root.findAllByType(InlineSelect);
+  const actions = selects.find((node) => node.props.ariaLabel === '筛选操作')!;
+  assert.ok(actions.props.options.some((option: { value: string }) => option.value === 'exam.record.pause'));
+  assert.ok(actions.props.options.some((option: { value: string }) => option.value === 'device.command.extend'));
   await act(async () => {
     selects.find((node) => node.props.ariaLabel === '筛选分类')!.props.onChange('exam');
     selects.find((node) => node.props.ariaLabel === '筛选结果')!.props.onChange('success');
+    actions.props.onChange('exam.record.pause');
   });
   await act(async () => {
     root.findByType('form').props.onSubmit({ preventDefault() {} });
   });
   assert.equal(requests.at(-1)?.searchParams.get('category'), 'exam');
   assert.equal(requests.at(-1)?.searchParams.get('result'), 'success');
+  assert.equal(requests.at(-1)?.searchParams.get('action'), 'exam.record.pause');
   const action = root.findAllByType('button').find((node) => node.props.title === 'exam-data.grade.edit');
   assert.ok(action);
   await act(async () => {
@@ -71,4 +76,3 @@ test('audit dashboard filters results and displays change details', async (t) =>
   assert.match(JSON.stringify(renderer!.toJSON()), /原名称 → 新名称/);
   act(() => renderer!.unmount());
 });
-

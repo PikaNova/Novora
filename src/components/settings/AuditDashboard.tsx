@@ -2,7 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Clock3, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { DateTimeField } from '../touch-datetime-picker';
 import InlineSelect from '../InlineSelect';
-import { AUDIT_ACTION_LABEL, auditActionLabel, auditResourceText } from '../../constants/auditActions';
+import {
+  AUDIT_ACTION_FAMILY_OPTIONS,
+  AUDIT_ACTION_LABEL,
+  auditActionLabel,
+  auditResourceText,
+} from '../../constants/auditActions';
 import { searchAuditLogs, type AuditLog } from '../../services/adminUsers';
 import '../../styles/runtime-dashboard.css';
 import '../../styles/audit-dashboard.css';
@@ -22,11 +27,24 @@ function resultLabel(result: AuditLog['result']): string {
 }
 
 function resultClass(result: AuditLog['result']): string {
-  return result === 'success' ? 'is-success' : result === 'failed' ? 'is-failed' : result === 'rejected' ? 'is-rejected' : 'is-unknown';
+  return result === 'success'
+    ? 'is-success'
+    : result === 'failed'
+      ? 'is-failed'
+      : result === 'rejected'
+        ? 'is-rejected'
+        : 'is-unknown';
 }
 
 function categoryLabel(category: string): string {
-  return ({ account: '账号与权限', exam: '考试与学校数据', device: '设备', system: '设置与运维', other: '其他' } as Record<string, string>)[category] ?? '全部分类';
+  return (
+    (
+      { account: '账号与权限', exam: '考试与学校数据', device: '设备', system: '设置与运维', other: '其他' } as Record<
+        string,
+        string
+      >
+    )[category] ?? '全部分类'
+  );
 }
 
 function detailSummary(detail: unknown): string {
@@ -76,7 +94,14 @@ function changeDetail(detail: unknown): Array<[string, string]> {
   }
   if (typeof data.oldEnabled === 'boolean' || typeof data.newEnabled === 'boolean') {
     const label = (value: unknown) => (value === true ? '启用' : value === false ? '停用' : '未记录');
-    entries.push(['状态', data.oldEnabled !== data.newEnabled && typeof data.oldEnabled === 'boolean' && typeof data.newEnabled === 'boolean' ? `${label(data.oldEnabled)} → ${label(data.newEnabled)}` : label(data.newEnabled ?? data.oldEnabled)]);
+    entries.push([
+      '状态',
+      data.oldEnabled !== data.newEnabled &&
+      typeof data.oldEnabled === 'boolean' &&
+      typeof data.newEnabled === 'boolean'
+        ? `${label(data.oldEnabled)} → ${label(data.newEnabled)}`
+        : label(data.newEnabled ?? data.oldEnabled),
+    ]);
   }
   return entries;
 }
@@ -193,20 +218,40 @@ export default function AuditDashboard() {
       </header>
       <div className="audit-summary" aria-label="审计记录概览">
         <div className="audit-summary__item">
-          <span className="audit-summary__icon"><Activity size={16} /></span>
-          <span><small>已加载记录</small><strong>{logs.length}</strong></span>
+          <span className="audit-summary__icon">
+            <Activity size={16} />
+          </span>
+          <span>
+            <small>已加载记录</small>
+            <strong>{logs.length}</strong>
+          </span>
         </div>
         <div className="audit-summary__item is-success">
-          <span className="audit-summary__icon"><CheckCircle2 size={16} /></span>
-          <span><small>成功</small><strong>{summary.success}</strong></span>
+          <span className="audit-summary__icon">
+            <CheckCircle2 size={16} />
+          </span>
+          <span>
+            <small>成功</small>
+            <strong>{summary.success}</strong>
+          </span>
         </div>
         <div className="audit-summary__item is-attention">
-          <span className="audit-summary__icon"><AlertTriangle size={16} /></span>
-          <span><small>失败 / 拒绝</small><strong>{summary.attention}</strong></span>
+          <span className="audit-summary__icon">
+            <AlertTriangle size={16} />
+          </span>
+          <span>
+            <small>失败 / 拒绝</small>
+            <strong>{summary.attention}</strong>
+          </span>
         </div>
         <div className="audit-summary__item is-unknown">
-          <span className="audit-summary__icon"><Clock3 size={16} /></span>
-          <span><small>历史未标记</small><strong>{summary.unknown}</strong></span>
+          <span className="audit-summary__icon">
+            <Clock3 size={16} />
+          </span>
+          <span>
+            <small>历史未标记</small>
+            <strong>{summary.unknown}</strong>
+          </span>
         </div>
       </div>
       <form className="runtime-filters audit-filters" onSubmit={apply}>
@@ -268,6 +313,7 @@ export default function AuditDashboard() {
               ...Object.entries(AUDIT_ACTION_LABEL).map(([value, label]) => ({ value, label })),
               { value: 'exam.record.', label: '考试记录操作' },
               { value: 'device.command.', label: '设备指令' },
+              ...AUDIT_ACTION_FAMILY_OPTIONS,
             ]}
           />
         </label>
@@ -300,7 +346,9 @@ export default function AuditDashboard() {
           <button type="submit" className="set-btn set-btn--primary">
             <Search size={15} /> 查询
           </button>
-          <button type="button" className="set-btn" onClick={reset} disabled={loading}>重置</button>
+          <button type="button" className="set-btn" onClick={reset} disabled={loading}>
+            重置
+          </button>
         </div>
       </form>
       {error && (
@@ -311,7 +359,10 @@ export default function AuditDashboard() {
       <div className="runtime-list-heading audit-list-heading">
         <div>
           <h3>操作记录</h3>
-          <small>{categoryLabel(applied.category || '')} · {loading && !logs.length ? '正在读取…' : `已加载 ${logs.length} 条`}</small>
+          <small>
+            {categoryLabel(applied.category || '')} ·{' '}
+            {loading && !logs.length ? '正在读取…' : `已加载 ${logs.length} 条`}
+          </small>
         </div>
         {nextCursor && <span className="audit-list-heading__live">还有更多记录</span>}
       </div>
@@ -348,7 +399,12 @@ export default function AuditDashboard() {
                   </button>
                   {detailSummary(log.detail) && <small>{detailSummary(log.detail)}</small>}
                 </td>
-                <td data-label="结果"><span className={`audit-result ${resultClass(log.result)}`}><i />{resultLabel(log.result)}</span></td>
+                <td data-label="结果">
+                  <span className={`audit-result ${resultClass(log.result)}`}>
+                    <i />
+                    {resultLabel(log.result)}
+                  </span>
+                </td>
                 <td data-label="对象">
                   <code title={log.resourceId || log.resourceType}>
                     {auditResourceText(log.resourceType, log.resourceId)}

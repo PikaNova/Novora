@@ -30,7 +30,7 @@ test('email backup encrypts its attachment and verifies the matching sidecar bef
     () =>
       verifyEncryptedBackupChecksum(
         encryptedText,
-        `0${String(backup.attachments[1].content).slice(1)}`,
+        `${backup.fileSha256[0] === '0' ? '1' : '0'}${String(backup.attachments[1].content).slice(1)}`,
         backup.filename,
       ),
     /SHA-256 校验失败/,

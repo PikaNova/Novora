@@ -120,6 +120,7 @@ function auditSecondaryText(log: AuditLog): string {
 
 function cloudChangeLabel(log: AuditLog) {
   if (log.action === 'exam-data.update') return '同步了考试、班级或系统设置改动';
+  if (log.action.startsWith('exam-data.')) return `${auditActionLabel(log.action)}并同步到学校服务`;
   if (log.action === 'database.reset') return '执行了数据重置';
   return auditActionLabel(log.action);
 }
@@ -284,7 +285,7 @@ export default function OverviewPanel({
   });
   const canReadAudit = user.permissions.includes('*') || user.permissions.includes('audit.read');
   const cloudChangeLogs = auditLogs
-    .filter((item) => item.action === 'exam-data.update' || item.action === 'database.reset')
+    .filter((item) => item.action.startsWith('exam-data.') || item.action === 'database.reset')
     .slice(0, 12);
   const highRiskLogs = auditLogs.filter((item) => HIGH_RISK_ACTIONS.has(item.action)).slice(0, 12);
   const activeErrorCount =

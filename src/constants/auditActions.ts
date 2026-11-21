@@ -142,6 +142,10 @@ const ACTION_FAMILIES: Array<{
   },
 ];
 
+export const AUDIT_ACTION_FAMILY_OPTIONS = ACTION_FAMILIES.flatMap(({ prefix, suffix }) =>
+  Object.entries(suffix).map(([action, label]) => ({ value: `${prefix}${action}`, label })),
+);
+
 /** 动作码 → 中文名。永远不返回原始英文码。 */
 export function auditActionLabel(action: unknown): string {
   const key = typeof action === 'string' ? action.trim() : '';
@@ -171,6 +175,7 @@ export const AUDIT_RESOURCE_LABEL: Record<string, string> = {
   diagnostics: '诊断日志',
   settings: '系统设置',
   deployment: '部署与更新',
+  backup: '备份',
 };
 
 export function auditResourceLabel(resourceType: unknown): string {

@@ -21,4 +21,3 @@ test('audit write failure is observable without exposing audit data or failing t
     else process.env.VERCEL = previousVercel;
   }
 });
-
