@@ -1,4 +1,4 @@
-import { Info } from 'lucide-react';
+import { ExternalLink, Info } from 'lucide-react';
 import Mascot from '../Mascot';
 import { APP_VERSION, COMMIT_SHA } from '../../services/telemetry';
 import { useAboutSettings } from '../../hooks/settings/useAboutSettings';
@@ -29,22 +29,20 @@ export default function AboutSection() {
         </div>
         <div className="set-about">
           <div className="set-about__meta">
-            <div>
-              <b>Novora</b> · v{APP_VERSION}
-            </div>
-            <div>
-              构建号：<b>{COMMIT_SHA === 'dev' || !COMMIT_SHA ? '未知' : COMMIT_SHA}</b>
-            </div>
-            <div>
-              作者：<b>{AUTHOR_NAME}</b>
-            </div>
-            <div>
-              GitHub：{' '}
+            <div className="set-about__topline">
+              <b className="set-about__brand">Novora</b>
               <a className="set-about__link" href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer">
-                PikaNova/Novora
+                PikaNova/Novora <ExternalLink size={14} aria-hidden="true" />
               </a>
             </div>
-            <div className="set-note">React + Vite + Vercel Serverless · Neon Postgres</div>
+            <div className="set-about__release">
+              <b className="set-about__version">v{APP_VERSION}</b>
+              <span className="set-about__separator" aria-hidden="true">
+                ·
+              </span>
+              <span className="set-about__build-label">构建</span>
+              <code className="set-about__build">{COMMIT_SHA === 'dev' || !COMMIT_SHA ? '未知' : COMMIT_SHA}</code>
+            </div>
           </div>
           <div className="set-about__actions">
             <button className="set-btn" onClick={toggleReadme}>

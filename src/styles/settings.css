@@ -455,8 +455,39 @@ select.set-input {
   flex-wrap: wrap;
 }
 .set-about__meta {
+  display: grid;
+  gap: 8px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.set-about__topline,
+.set-about__release {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.set-about__topline {
+  justify-content: space-between;
+}
+.set-about__brand {
+  font-size: 16px;
+}
+.set-about__release {
   font-size: 13px;
-  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+.set-about__version {
+  font-size: 14px;
+}
+.set-about__separator,
+.set-about__build-label {
+  color: #8b95a1;
+}
+.set-about__build {
+  color: #aeb8c2;
+  font: 12px var(--on-num, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow-wrap: anywhere;
 }
 .set-about__actions {
   display: flex;
@@ -464,6 +495,9 @@ select.set-input {
   flex-wrap: wrap;
 }
 .set-about__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: #82c5fa;
   text-decoration: none;
   overflow-wrap: anywhere;

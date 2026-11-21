@@ -32,5 +32,29 @@ test('关于卡片：版本号与构建号分开显示', () => {
   const source = readFileSync(path, 'utf8');
 
   assert.match(source, /APP_VERSION.*COMMIT_SHA|COMMIT_SHA.*APP_VERSION/, '关于卡片要同时读取版本和构建标识');
-  assert.match(source, /构建号：/, '关于卡片要显示构建号');
+  assert.match(source, /set-about__build-label[^>]*>构建</, '关于卡片要显示构建号');
+});
+
+test('关于卡片：产品链接和版本信息使用紧凑布局', () => {
+  const path = candidates.find((url) => existsSync(url));
+  assert.ok(path, '找不到 AboutSection.tsx');
+  const source = readFileSync(path, 'utf8');
+
+  assert.match(source, /set-about__topline/, '产品和 GitHub 链接应在身份行');
+  assert.match(source, /set-about__release/, '版本和构建号应在同一行');
+  assert.doesNotMatch(source, /作者：/, '作者只在底部署名显示');
+});
+
+test('应用全局版本为 2.8.5', () => {
+  const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as {
+    version: string;
+  };
+  const packageLock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as {
+    version: string;
+    packages: { '': { version: string } };
+  };
+
+  assert.equal(packageJson.version, '2.8.5');
+  assert.equal(packageLock.version, packageJson.version);
+  assert.equal(packageLock.packages[''].version, packageJson.version);
 });
