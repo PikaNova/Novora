@@ -32,7 +32,6 @@ import { preserveServerLifecycleFields } from '../examSnapshotPatch.js';
 import { projectCurrentExamRecords } from '../examRecordProjection.js';
 import { quickMajorTransitions } from '../quickMajorTransitions.js';
 import { operationLogKey } from '../operationLog.js';
-import { sameJson } from '../../../src/shared/jsonCompare.js';
 import { creationBlockedResponse, findMajorExamLock } from '../scheduleCreationGuard.js';
 import type { ExamRow, UpdatedRow } from '../types.js';
 import {
@@ -42,7 +41,6 @@ import {
   hasPermission,
   isPasswordRequired,
   requireActor,
-  writeAudit,
 } from '../../_auth.js';
 
 export async function handleBootstrap(req: VercelRequest, res: VercelResponse, startedAt: number): Promise<void> {
@@ -614,12 +612,56 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
           AND (NOT ${guardsRevisionDomain('initialization')}::boolean OR COALESCE((revisions->>'initialization')::bigint, 0) = ${baseRevisionOf('initialization')}::bigint)
         ) ELSE (${expectedVersion}::BIGINT <= 0 OR updated_at = ${expectedVersion}::BIGINT) END
       RETURNING updated_at, revisions, prior.prior_revisions, prior.prior_majors,
-        prior.prior_weekly_plans, prior.prior_grades, prior.prior_classes
+        prior.prior_weekly_plans, prior.prior_grades, prior.prior_classes,
+        majors, weekly_plans, grades, classes
       ), audit_insert AS (
         INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
         SELECT ${actor?.id ?? null}, ${actor?.username ?? ''}, 'exam-data.update', 'exam_data', '1',
           jsonb_build_object('updatedAt', updated.updated_at), 'success', ${updatedAt} FROM updated
-      ) SELECT * FROM updated
+      ), domains AS (
+        SELECT u.updated_at, u.revisions, d.*
+        FROM updated u CROSS JOIN LATERAL (VALUES
+          ('major', 'exam-data.major.update', 'exam_record', 'exam-data.major', u.prior_majors, CASE WHEN ${hasMajors} THEN u.majors ELSE NULL END),
+          ('weekly', 'exam-data.weekly.update', 'weekly_plan', 'exam-data.weekly', u.prior_weekly_plans, CASE WHEN ${hasWeeklyPlans} THEN u.weekly_plans ELSE NULL END),
+          ('grades', 'exam-data.grades.update', 'grade', 'exam-data.grade', u.prior_grades, CASE WHEN ${hasGrades} THEN u.grades ELSE NULL END),
+          ('classes', 'exam-data.classes.update', 'class', 'exam-data.class', u.prior_classes, CASE WHEN ${hasClasses} THEN u.classes ELSE NULL END),
+          ('alerts', 'exam-data.alerts.update', NULL, NULL, NULL::jsonb, NULL::jsonb),
+          ('schedule', 'exam-data.schedule.update', NULL, NULL, NULL::jsonb, NULL::jsonb),
+          ('initialization', 'exam-data.initialization.update', NULL, NULL, NULL::jsonb, NULL::jsonb)
+        ) AS d(domain, fallback_action, resource_type, action_prefix, old_rows, new_rows)
+        WHERE ${actor != null} AND COALESCE((u.revisions->>d.domain)::bigint, 0) > COALESCE((u.prior_revisions->>d.domain)::bigint, 0)
+      ), valid_domains AS (
+        SELECT d.*, jsonb_typeof(old_rows) = 'array' AND jsonb_typeof(new_rows) = 'array'
+          AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(old_rows) = 'array' THEN old_rows ELSE '[]'::jsonb END
+              || CASE WHEN jsonb_typeof(new_rows) = 'array' THEN new_rows ELSE '[]'::jsonb END) AS e(item)
+            WHERE jsonb_typeof(item) <> 'object' OR jsonb_typeof(item->'id') IS DISTINCT FROM 'string' OR item->>'id' = ''
+          ) AS valid FROM domains d
+      ), object_events AS (
+        SELECT d.domain, d.resource_type, d.action_prefix, d.updated_at, d.revisions,
+          COALESCE(n.id, o.id) AS resource_id, o.item AS old_item, n.item AS new_item,
+          CASE WHEN o.id IS NULL THEN 'create' WHEN n.id IS NULL THEN 'delete' ELSE 'edit' END AS operation
+        FROM valid_domains d CROSS JOIN LATERAL (
+          SELECT old_objects.id AS old_id, old_objects.item AS old_item, new_objects.id AS new_id, new_objects.item AS new_item
+          FROM (SELECT DISTINCT ON (item->>'id') item->>'id' AS id, item FROM jsonb_array_elements(CASE WHEN d.valid THEN d.old_rows ELSE '[]'::jsonb END) WITH ORDINALITY e(item, ord) ORDER BY item->>'id', ord DESC) old_objects
+          FULL JOIN (SELECT DISTINCT ON (item->>'id') item->>'id' AS id, item FROM jsonb_array_elements(CASE WHEN d.valid THEN d.new_rows ELSE '[]'::jsonb END) WITH ORDINALITY e(item, ord) ORDER BY item->>'id', ord DESC) new_objects ON old_objects.id = new_objects.id
+        ) pairs
+        CROSS JOIN LATERAL (SELECT pairs.old_id AS id, pairs.old_item AS item) o
+        CROSS JOIN LATERAL (SELECT pairs.new_id AS id, pairs.new_item AS item) n
+        WHERE d.valid AND o.item IS DISTINCT FROM n.item
+      ), detail_audit AS (
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${actor?.id ?? null}::bigint, ${actor?.username ?? ''}::text, action_prefix || '.' || operation, resource_type, resource_id,
+          jsonb_strip_nulls(jsonb_build_object('updatedAt', updated_at, 'revision', COALESCE((revisions->>domain)::bigint, 0),
+            'oldName', CASE WHEN jsonb_typeof(old_item->'name') = 'string' AND length(old_item->>'name') <= 120 THEN old_item->>'name' END,
+            'newName', CASE WHEN jsonb_typeof(new_item->'name') = 'string' AND length(new_item->>'name') <= 120 THEN new_item->>'name' END,
+            'oldEnabled', CASE WHEN jsonb_typeof(old_item->'enabled') = 'boolean' THEN old_item->'enabled' END,
+            'newEnabled', CASE WHEN jsonb_typeof(new_item->'enabled') = 'boolean' THEN new_item->'enabled' END)), 'success', ${updatedAt}::bigint FROM object_events
+        UNION ALL
+        SELECT ${actor?.id ?? null}::bigint, ${actor?.username ?? ''}::text, d.fallback_action, 'exam_data', '1',
+          jsonb_build_object('updatedAt', d.updated_at, 'revision', COALESCE((d.revisions->>d.domain)::bigint, 0)), 'success', ${updatedAt}::bigint
+        FROM valid_domains d WHERE NOT EXISTS (SELECT 1 FROM object_events e WHERE e.domain = d.domain)
+      ) SELECT updated_at, revisions, prior_revisions, prior_majors, prior_weekly_plans, prior_grades, prior_classes FROM updated
     `,
       projectCurrentExamRecords(transaction),
     ]);
@@ -696,115 +738,6 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
       `,
       ),
     );
-  }
-  if (actor) {
-    const nextRevisions = parseExamRevisions((updatedRows[0] as { revisions?: unknown } | undefined)?.revisions);
-    const previousRevisions = parseExamRevisions(
-      (updatedRows[0] as { prior_revisions?: unknown } | undefined)?.prior_revisions,
-    );
-    const changedDomains = EXAM_REVISION_DOMAINS.filter(
-      (domain) => (nextRevisions[domain] ?? 0) > (previousRevisions[domain] ?? 0),
-    );
-    const actionByDomain: Record<ExamRevisionDomain, string> = {
-      major: 'exam-data.major.update',
-      alerts: 'exam-data.alerts.update',
-      weekly: 'exam-data.weekly.update',
-      schedule: 'exam-data.schedule.update',
-      grades: 'exam-data.grades.update',
-      classes: 'exam-data.classes.update',
-      initialization: 'exam-data.initialization.update',
-    };
-    const objectDomains: Partial<
-      Record<ExamRevisionDomain, { field: string; priorField: string; resourceType: string }>
-    > = {
-      major: { field: 'majors', priorField: 'prior_majors', resourceType: 'exam_record' },
-      weekly: { field: 'weeklyPlans', priorField: 'prior_weekly_plans', resourceType: 'weekly_plan' },
-      grades: { field: 'grades', priorField: 'prior_grades', resourceType: 'grade' },
-      classes: { field: 'classes', priorField: 'prior_classes', resourceType: 'class' },
-    };
-    const objectActions: Record<string, string> = {
-      'exam_record.create': 'exam-data.major.create',
-      'exam_record.update': 'exam-data.major.edit',
-      'exam_record.delete': 'exam-data.major.delete',
-      'weekly_plan.create': 'exam-data.weekly.create',
-      'weekly_plan.update': 'exam-data.weekly.edit',
-      'weekly_plan.delete': 'exam-data.weekly.delete',
-      'grade.create': 'exam-data.grade.create',
-      'grade.update': 'exam-data.grade.edit',
-      'grade.delete': 'exam-data.grade.delete',
-      'class.create': 'exam-data.class.create',
-      'class.update': 'exam-data.class.edit',
-      'class.delete': 'exam-data.class.delete',
-    };
-    const objectEvents: Array<{ action: string; resourceType: string; resourceId: string; detail?: Record<string, unknown> }> = [];
-    for (const domain of changedDomains) {
-      const objectDomain = objectDomains[domain];
-      if (!objectDomain) continue;
-      const previousRows = (updatedRows[0] as unknown as Record<string, unknown>)[objectDomain.priorField];
-      const nextRows = writeBody[objectDomain.field];
-      if (!Array.isArray(previousRows) || !Array.isArray(nextRows)) continue;
-      if (
-        ![...previousRows, ...nextRows].every(
-          (item) => item && typeof item === 'object' && !Array.isArray(item) && typeof item.id === 'string' && item.id,
-        )
-      )
-        continue;
-      const previousById = new Map(
-        (previousRows as Array<Record<string, unknown>>).map((item) => [String(item.id ?? ''), item]),
-      );
-      const nextById = new Map(
-        (nextRows as Array<Record<string, unknown>>).map((item) => [String(item.id ?? ''), item]),
-      );
-      for (const [id, item] of nextById) {
-        if (!id) continue;
-        const previous = previousById.get(id);
-        const operation = !previous ? 'create' : sameJson(previous, item) ? '' : 'update';
-        if (operation)
-          objectEvents.push({
-            action: objectActions[`${objectDomain.resourceType}.${operation}`],
-            resourceType: objectDomain.resourceType,
-            resourceId: id,
-            detail: {
-              ...(typeof previous?.name === 'string' && previous.name.length <= 120 ? { oldName: previous.name } : {}),
-              ...(typeof item.name === 'string' && item.name.length <= 120 ? { newName: item.name } : {}),
-              ...(typeof previous?.enabled === 'boolean' ? { oldEnabled: previous.enabled } : {}),
-              ...(typeof item.enabled === 'boolean' ? { newEnabled: item.enabled } : {}),
-            },
-          });
-      }
-      for (const id of previousById.keys()) {
-        if (id && !nextById.has(id))
-          objectEvents.push({
-            action: objectActions[`${objectDomain.resourceType}.delete`],
-            resourceType: objectDomain.resourceType,
-            resourceId: id,
-          });
-      }
-    }
-    if (changedDomains.length) {
-      await Promise.all(
-        changedDomains.flatMap((domain) => {
-          const objectDomain = objectDomains[domain];
-          const events = objectDomain
-            ? objectEvents.filter((event) => event.resourceType === objectDomain.resourceType)
-            : [];
-          if (events.length)
-            return events.map((event) =>
-              writeAudit(actor, event.action, event.resourceType, event.resourceId, {
-                updatedAt: persistedUpdatedAt,
-                revision: nextRevisions[domain] ?? 0,
-                ...event.detail,
-              }),
-            );
-          return [
-            writeAudit(actor, actionByDomain[domain], 'exam_data', '1', {
-              updatedAt: persistedUpdatedAt,
-              revision: nextRevisions[domain] ?? 0,
-            }),
-          ];
-        }),
-      );
-    }
   }
   res.setHeader('Server-Timing', `app;dur=${Date.now() - startedAt}`);
   res.status(200).json({

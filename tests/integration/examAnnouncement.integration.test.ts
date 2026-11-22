@@ -621,6 +621,25 @@ test('模板：保存后能列出、能被删除，空模板被拒绝', async ()
   assert.equal(removed.statusCode, 200);
   const afterDelete = await listTemplates(admin.token);
   assert.equal((afterDelete.body.data as unknown[]).length, 0);
+  const audit = await database()`SELECT action FROM app_audit_logs WHERE resource_id=${templateId} ORDER BY id`;
+  assert.deepEqual(audit.map((entry) => entry.action), ['exam.announcement.template_save', 'exam.announcement.template_delete']);
+});
+
+test('公告审计失败时发送和撤回不会提交', async () => {
+  const sql = database();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_announcement_test
+    CHECK (action NOT IN ('exam.announcement.send', 'exam.announcement.revoke')) NOT VALID`;
+  try {
+    await assert.rejects(send(admin.token, { title: 'Rollback', scopeType: 'all' }));
+    assert.equal((await sql`SELECT id FROM exam_announcements WHERE title='Rollback'`).length, 0);
+    await sql`INSERT INTO exam_announcements (id, title, body, level, style, silent, scope_type, scope_ids, created_by, created_at, status)
+      VALUES ('rollback-revoke', 'Existing', '', 'normal', 'card', FALSE, 'all', '[]'::jsonb, ${admin.id}, ${Date.now()}, 'sent')`;
+    await assert.rejects(send(admin.token, { id: 'rollback-revoke' }, 'announce-revoke'));
+    const rows = await sql`SELECT status FROM exam_announcements WHERE id='rollback-revoke'`;
+    assert.equal(rows[0]?.status, 'sent');
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_announcement_test`;
+  }
 });
 
 test('未读强提醒：写入 remindAt 并同步到教室端，撤回后不再允许提醒', async () => {

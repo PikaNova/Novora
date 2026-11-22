@@ -116,27 +116,31 @@ export async function repairSuperAdmin(
     isUserIdRow,
     'app_users',
   );
-  let userId: number;
-  let created = false;
   if (existing[0]) {
-    userId = Number(existing[0].id);
+    const userId = Number(existing[0].id);
     await invalidateLegacySharedToken();
-    await sql`UPDATE app_users SET role_id='super_admin', status='active', password_hash=${password.hash}, password_salt=${password.salt},
-      must_change_password=TRUE, token_version=token_version+1, updated_at=${now} WHERE id=${userId}`;
-  } else {
-    const insertedRows = assertRows(
-      await sql`INSERT INTO app_users (username, display_name, password_hash, password_salt, role_id, status, must_change_password, token_version, created_at, updated_at)
-      VALUES (${name}, '超级管理员', ${password.hash}, ${password.salt}, 'super_admin', 'active', TRUE, 1, ${now}, ${now}) RETURNING id`,
-      isUserIdRow,
-      'app_users',
-    );
-    userId = Number(insertedRows[0].id);
-    created = true;
+    await sql.transaction((tx) => [
+      tx`UPDATE app_users SET role_id='super_admin', status='active', password_hash=${password.hash}, password_salt=${password.salt},
+        must_change_password=TRUE, token_version=token_version+1, updated_at=${now} WHERE id=${userId}`,
+      tx`DELETE FROM app_user_scopes WHERE user_id=${userId}`,
+      tx`INSERT INTO app_user_scopes (user_id, scope_type, grade_id, class_id) VALUES (${userId}, 'all', '', '') ON CONFLICT DO NOTHING`,
+      writeAuditTx(tx, null, 'user.super_admin.repair', 'user', String(userId), { username: name, created: false }),
+    ]);
+    return { ok: true, created: false };
   }
-  await sql`DELETE FROM app_user_scopes WHERE user_id=${userId}`;
-  await sql`INSERT INTO app_user_scopes (user_id, scope_type, grade_id, class_id) VALUES (${userId}, 'all', '', '') ON CONFLICT DO NOTHING`;
-  await writeAudit(null, 'user.super_admin.repair', 'user', String(userId), { username: name, created });
-  return { ok: true, created };
+  await sql`
+    WITH inserted AS (
+      INSERT INTO app_users (username, display_name, password_hash, password_salt, role_id, status, must_change_password, token_version, created_at, updated_at)
+      VALUES (${name}, '超级管理员', ${password.hash}, ${password.salt}, 'super_admin', 'active', TRUE, 1, ${now}, ${now}) RETURNING id
+    ), scopes AS (
+      INSERT INTO app_user_scopes (user_id, scope_type, grade_id, class_id)
+      SELECT id, 'all', '', '' FROM inserted ON CONFLICT DO NOTHING
+    )
+    INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+    SELECT NULL, '', 'user.super_admin.repair', 'user', id::text, '', '',
+      ${JSON.stringify({ username: name, created: true })}::jsonb, 'success', ${now} FROM inserted
+  `;
+  return { ok: true, created: true };
 }
 
 /** 首次学校初始化时生成一次；数据库只保存加盐哈希，明文只返回给当前超级管理员。 */

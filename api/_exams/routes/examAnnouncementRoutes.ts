@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { canAccessClass, canAccessGrade, requireActor, writeAudit, type AdminActor } from '../../_auth.js';
+import { canAccessClass, canAccessGrade, requireActor, writeAuditTx, type AdminActor } from '../../_auth.js';
 import { database, ensureTableOnce, missingRelation } from '../db.js';
 import { examPayload } from '../payload.js';
 import { hasAllScope, hasGradeLevelAccess } from '../../../src/shared/permissionRules.js';
@@ -369,10 +369,13 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
     return;
   }
   try {
-    await sql`
+    await sql.transaction((tx) => [tx`
       INSERT INTO exam_announcements (id, title, body, level, style, silent, auto_close_seconds, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status)
       VALUES (${id}, ${title}, ${body}, ${level}, ${style}, ${silent}, ${autoCloseSeconds}, ${examId}, ${scopeType}, ${JSON.stringify(scopeIds)}::jsonb, ${actor.id}, ${now}, ${expiresAt}, 'sent')
-    `;
+    `, writeAuditTx(tx, actor, 'exam.announcement.send', 'exam_announcement', id, {
+      level, style, silent, autoCloseSeconds, scopeType, scopeIds,
+      ...(examId ? { examId } : {}), ...(expiresAt ? { expiresAt } : {}), title: title.slice(0, 80),
+    })]);
   } catch (caught) {
     if (missingRelation(caught)) {
       await ensureTableOnce();
@@ -381,17 +384,6 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
     }
     throw caught;
   }
-  await writeAudit(actor, 'exam.announcement.send', 'exam_announcement', id, {
-    level,
-    style,
-    silent,
-    autoCloseSeconds,
-    scopeType,
-    scopeIds,
-    ...(examId ? { examId } : {}),
-    ...(expiresAt ? { expiresAt } : {}),
-    title: title.slice(0, 80),
-  });
   res.status(200).json({
     ok: true,
     data: {
@@ -441,17 +433,19 @@ async function handleAnnouncementRevoke(req: VercelRequest, res: VercelResponse)
     return;
   }
   const rows = (await sql`
-    UPDATE exam_announcements SET status = 'revoked'
+    WITH updated AS (UPDATE exam_announcements SET status = 'revoked'
     WHERE id = ${id} AND status = 'sent'
     RETURNING id, title, body, level, style, silent, auto_close_seconds, remind_at, remind_scope, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status
+    ), audit_insert AS (
+      INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+      SELECT ${actor.id}, ${actor.username}, 'exam.announcement.revoke', 'exam_announcement', id,
+        jsonb_build_object('title', left(title, 80)), 'success', ${now} FROM updated
+    ) SELECT * FROM updated
   `) as unknown as Row[];
   if (!rows.length) {
     error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已经撤回');
     return;
   }
-  await writeAudit(actor, 'exam.announcement.revoke', 'exam_announcement', id, {
-    title: text(rows[0].title).slice(0, 80),
-  });
   res.status(200).json({ ok: true, data: announcementJson(rows[0], now) });
 }
 
@@ -484,18 +478,19 @@ async function handleAnnouncementRemind(req: VercelRequest, res: VercelResponse)
     return;
   }
   const rows = (await sql`
-    UPDATE exam_announcements SET remind_at = ${now}, remind_scope = ${scope}
+    WITH updated AS (UPDATE exam_announcements SET remind_at = ${now}, remind_scope = ${scope}
     WHERE id = ${id} AND status = 'sent'
     RETURNING id, title, remind_at AS "remindAt", remind_scope AS "remindScope"
+    ), audit_insert AS (
+      INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+      SELECT ${actor.id}, ${actor.username}, 'exam.announcement.remind', 'exam_announcement', id,
+        jsonb_build_object('scope', ${scope}::text, 'title', left(title, 80)), 'success', ${now} FROM updated
+    ) SELECT * FROM updated
   `) as unknown as Row[];
   if (!rows.length) {
     error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已撤回');
     return;
   }
-  await writeAudit(actor, 'exam.announcement.remind', 'exam_announcement', id, {
-    scope,
-    title: text(rows[0].title).slice(0, 80),
-  });
   res.status(200).json({
     ok: true,
     data: { id, remindAt: now, remindScope: scope },
@@ -620,7 +615,12 @@ async function handleAnnouncementTemplates(req: VercelRequest, res: VercelRespon
       error(res, 400, 'INVALID_TEMPLATE', 'id is required');
       return;
     }
-    await sql`DELETE FROM exam_announcement_templates WHERE id = ${id}`;
+    await sql.transaction((tx) => [
+      tx`WITH deleted AS (DELETE FROM exam_announcement_templates WHERE id=${id} RETURNING id)
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${editor.id}, ${editor.username}, 'exam.announcement.template_delete', 'exam_announcement_template', id,
+          NULL, 'success', ${Date.now()} FROM deleted`,
+    ]);
     res.status(200).json({ ok: true });
     return;
   }
@@ -633,15 +633,14 @@ async function handleAnnouncementTemplates(req: VercelRequest, res: VercelRespon
   const style = parseAnnouncementStyle(req.body?.style);
   const level = text(req.body?.level) === 'urgent' ? 'urgent' : 'normal';
   const now = Date.now();
-  const rows = (await sql`
+  const templateId = `tpl_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
+  await sql.transaction((tx) => [tx`
     INSERT INTO exam_announcement_templates (id, title, body, style, level, created_by, created_at, updated_at)
-    VALUES (${`tpl_${randomUUID().replace(/-/g, '').slice(0, 20)}`}, ${title}, ${body}, ${style}, ${level}, ${editor.id}, ${now}, ${now})
-    RETURNING id
-  `) as unknown as Row[];
-  await writeAudit(editor, 'exam.announcement.template_save', 'exam_announcement_template', text(rows[0]?.id), {
+    VALUES (${templateId}, ${title}, ${body}, ${style}, ${level}, ${editor.id}, ${now}, ${now})
+  `, writeAuditTx(tx, editor, 'exam.announcement.template_save', 'exam_announcement_template', templateId, {
     title: title.slice(0, 80),
-  });
-  res.status(200).json({ ok: true, data: { id: text(rows[0]?.id), title, body, style, level, updatedAt: now } });
+  })]);
+  res.status(200).json({ ok: true, data: { id: templateId, title, body, style, level, updatedAt: now } });
 }
 
 /** 公告正文图片的同源地址（后台编辑器插入、教室大屏加载都用它）。 */

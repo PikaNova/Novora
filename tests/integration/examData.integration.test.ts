@@ -704,6 +704,46 @@ test('database device route: audit failure rolls back device revocation', async 
   }
 });
 
+test('exam snapshot audits object changes atomically and rejects conflicts without audit events', async () => {
+  const sql = database();
+  await seedExam({ grades: [{ id: 'g1', name: 'Old' }, { id: 'g2', name: 'Removed' }] });
+  const before = await readPayload();
+  const saved = await post(admin.token, {
+    grades: [{ id: 'g1', name: 'New' }, { id: 'g3', name: 'Added' }],
+    baseUpdatedAt: before.updatedAt,
+  });
+  assert.equal(saved.statusCode, 200);
+  const events = await sql`SELECT action, resource_id, detail FROM app_audit_logs
+    WHERE action LIKE 'exam-data.grade.%' ORDER BY resource_id`;
+  assert.deepEqual(events.map((row) => [row.action, row.resource_id]), [
+    ['exam-data.grade.edit', 'g1'],
+    ['exam-data.grade.delete', 'g2'],
+    ['exam-data.grade.create', 'g3'],
+  ]);
+  assert.equal((events[0].detail as Record<string, unknown>).oldName, 'Old');
+  assert.equal((events[0].detail as Record<string, unknown>).newName, 'New');
+  await releaseWriteSlot();
+  const conflict = await post(admin.token, { grades: [{ id: 'g4', name: 'Conflict' }], baseUpdatedAt: before.updatedAt });
+  assert.equal(conflict.statusCode, 409);
+  assert.equal((await sql`SELECT id FROM app_audit_logs WHERE action LIKE 'exam-data.grade.%'`).length, 3);
+});
+
+test('exam snapshot rolls back when object audit fails', async () => {
+  const sql = database();
+  await seedExam({ grades: [{ id: 'g1', name: 'Old' }] });
+  const before = await readPayload();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_grade_test CHECK (action <> 'exam-data.grade.edit') NOT VALID`;
+  try {
+    await assert.rejects(post(admin.token, { grades: [{ id: 'g1', name: 'New' }], baseUpdatedAt: before.updatedAt }));
+    const after = await readPayload();
+    assert.deepEqual(after.grades, before.grades);
+    assert.equal(after.updatedAt, before.updatedAt);
+    assert.equal((await sql`SELECT id FROM app_audit_logs WHERE action='exam-data.update'`).length, 0);
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_grade_test`;
+  }
+});
+
 test('database audit failure rolls back device role and time-control changes', async () => {
   const sql = database();
   await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });

@@ -125,6 +125,19 @@ test('抢修：错误密钥只写失败审计，正确密钥重设口令后新�
   assert.equal(await authTokenVersion(), before, 'creating a brand-new account must not bump the shared token version');
 });
 
+test('抢修：审计写入失败时新账号及授权范围均回滚', async () => {
+  const sql = authSql();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT repair_audit_failure_test
+    CHECK (action <> 'user.super_admin.repair') NOT VALID`;
+  try {
+    await assert.rejects(repairSuperAdmin(PROBE_USERNAME, recoveryKey, 'ProbePass12345'));
+    assert.equal((await sql`SELECT id FROM app_users WHERE username=${PROBE_USERNAME}`).length, 0);
+    assert.equal((await recoveryAuditCounts()).succeeded, 0);
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT repair_audit_failure_test`;
+  }
+});
+
 test('抢修：同一窗口内失败达到上限后，连正确密钥也先被限流挡住', async () => {
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     const rejected = await repairSuperAdmin(PROBE_USERNAME, EMPTY_RECOVERY, 'ProbePass12345');
