@@ -297,7 +297,6 @@ export default function QuickMajorPublishModal({
             <X aria-hidden="true" />
           </button>
         </div>
-        {error && <div className="admin-error">{error}</div>}
         <div className="admin-workflow-layout">
           <AdminWizardSteps
             active={step - 1}
@@ -597,6 +596,7 @@ export default function QuickMajorPublishModal({
           </div>
         </div>
 
+        {error && <div className="admin-error">{error}</div>}
         <div className="admin-modal__actions">
           <button
             className="admin-btn"

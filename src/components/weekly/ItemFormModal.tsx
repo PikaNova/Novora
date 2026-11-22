@@ -78,7 +78,6 @@ export default function ItemFormModal({
               {creationMessage}；已有周测仍可查看和维护。
             </div>
           )}
-          {editError && <div className="admin-error">{editError}</div>}
           <div className="admin-workflow-layout">
             <AdminWizardSteps
               active={itemWizardStep}
@@ -253,6 +252,7 @@ export default function ItemFormModal({
               )}
             </div>
           </div>
+          {editError && <div className="admin-error">{editError}</div>}
           <div className="admin-modal__actions">
             <button
               className="admin-btn"

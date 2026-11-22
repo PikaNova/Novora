@@ -120,7 +120,6 @@ export function MajorModalWizard({
             setMajorError('');
           }}
         />
-        {majorError && <div className="admin-error">{majorError}</div>}
         <div className="admin-workflow-layout">
           <AdminWizardSteps
             active={majorModalStep}
@@ -330,6 +329,7 @@ export function MajorModalWizard({
             )}
           </div>
         </div>
+        {majorError && <div className="admin-error">{majorError}</div>}
         <div className="admin-modal__actions">
           <button
             className="admin-btn"

@@ -294,11 +294,11 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
     event.target.value = '';
     if (!file) return;
     if (!isAnnouncementImageType(file.type)) {
-      setDraftError('图片只支持 PNG、JPG、WEBP、GIF。');
+      notify('error', '图片只支持 PNG、JPG、WEBP、GIF。', '无法插入图片');
       return;
     }
     if (file.size > ANNOUNCEMENT_IMAGE_MAX_BYTES) {
-      setDraftError('图片不能超过 2MB。');
+      notify('error', '图片不能超过 2MB。', '无法插入图片');
       return;
     }
     setImageBusy(true);
@@ -314,7 +314,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       insertMarkdown(`${needsBreak ? '\n' : ''}![${file.name}](${uploaded.url})\n`);
       notify('success', '图片已插入正文，可在右侧预览里确认。', '图片已上传');
     } catch (cause) {
-      setDraftError(formatApiError(cause, '图片上传失败'));
+      notify('error', formatApiError(cause, '图片上传失败'), '图片上传失败');
     } finally {
       setImageBusy(false);
     }
@@ -332,7 +332,12 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       setDraftError(draft.scope === 'grade' ? '请选择至少一个年级。' : '请选择至少一个班级。');
       return;
     }
-    if (draft.autoClose && (!/^\d+$/.test(draft.autoCloseSeconds) || Number(draft.autoCloseSeconds) < 1 || Number(draft.autoCloseSeconds) > 3600)) {
+    if (
+      draft.autoClose &&
+      (!/^\d+$/.test(draft.autoCloseSeconds) ||
+        Number(draft.autoCloseSeconds) < 1 ||
+        Number(draft.autoCloseSeconds) > 3600)
+    ) {
       setDraftError('自动关闭时间请输入 1 至 3600 秒的整数。');
       return;
     }
@@ -356,8 +361,9 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
   };
 
   const saveTemplate = async () => {
+    setDraftError('');
     if (!draft.title.trim() && !draft.body.trim()) {
-      setDraftError('先把标题或内容写好，再存成模板。');
+      notify('error', '先把标题或内容写好，再存成模板。', '无法保存模板');
       return;
     }
     try {
@@ -370,7 +376,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       setTemplates(await fetchAnnouncementTemplates());
       notify('success', '已存为常用模板，下次发布可以直接套用。', '模板已保存');
     } catch (cause) {
-      setDraftError(formatApiError(cause, '模板保存失败'));
+      notify('error', formatApiError(cause, '模板保存失败'), '模板保存失败');
     }
   };
 
@@ -389,7 +395,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       setTemplateId('');
       notify('success', '模板已删除。', '已删除');
     } catch (cause) {
-      setDraftError(formatApiError(cause, '模板删除失败'));
+      notify('error', formatApiError(cause, '模板删除失败'), '模板删除失败');
     }
   };
 
@@ -731,10 +737,35 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
             </div>
             <div className="sann-compose__row">
               <label className="admin-label">
-                <span><input type="checkbox" checked={draft.autoClose} disabled={!canSend || sending} onChange={(event) => setDraft({ ...draft, autoClose: event.target.checked })} /> 自动关闭</span>
-                {draft.autoClose && <span><input className="admin-input" type="number" min="1" max="3600" step="1" value={draft.autoCloseSeconds} disabled={!canSend || sending} onChange={(event) => setDraft({ ...draft, autoCloseSeconds: event.target.value })} aria-label="自动关闭秒数" /> 秒后关闭</span>}
+                <span>
+                  <input
+                    type="checkbox"
+                    checked={draft.autoClose}
+                    disabled={!canSend || sending}
+                    onChange={(event) => setDraft({ ...draft, autoClose: event.target.checked })}
+                  />{' '}
+                  自动关闭
+                </span>
+                {draft.autoClose && (
+                  <span>
+                    <input
+                      className="admin-input"
+                      type="number"
+                      min="1"
+                      max="3600"
+                      step="1"
+                      value={draft.autoCloseSeconds}
+                      disabled={!canSend || sending}
+                      onChange={(event) => setDraft({ ...draft, autoCloseSeconds: event.target.value })}
+                      aria-label="自动关闭秒数"
+                    />{' '}
+                    秒后关闭
+                  </span>
+                )}
               </label>
-              {draft.autoClose && <p className="sann-note sann-note--inline">多条公告同时显示时，所有公告都设置自动关闭才会关闭窗口。</p>}
+              {draft.autoClose && (
+                <p className="sann-note sann-note--inline">多条公告同时显示时，所有公告都设置自动关闭才会关闭窗口。</p>
+              )}
             </div>
             <div className="sann-style-picker">
               <span className="sann-scope-picker__title">大屏样式</span>
