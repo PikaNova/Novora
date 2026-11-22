@@ -1,6 +1,6 @@
 .device-pairing {
   display: grid;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
   color: #e4edf5;
   text-align: left;
@@ -12,7 +12,7 @@
 }
 .device-pairing label {
   color: #d5e1ec;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
 }
 .device-pairing small {
@@ -27,8 +27,13 @@
 }
 .device-pairing__entry {
   display: grid;
-  gap: 10px;
-  width: min(100%, 360px);
+  gap: 14px;
+  width: min(100%, 420px);
+  padding: 18px;
+  border: 1px solid rgba(148, 180, 208, 0.24);
+  border-radius: 12px;
+  background: #0c1219;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.2);
 }
 .device-pairing__entry-head {
   display: flex;
@@ -43,7 +48,7 @@
 }
 .device-pairing__slots {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 14px repeat(3, minmax(0, 1fr));
   gap: 7px;
   cursor: text;
 }
@@ -51,21 +56,27 @@
   display: grid;
   place-items: center;
   min-width: 0;
-  aspect-ratio: 0.92;
-  border: 1px solid #35495c;
-  border-radius: 6px;
-  background: #17232e;
-  color: #e5eff8;
-  font-size: 21px;
+  height: 58px;
+  border: 1px solid rgba(148, 180, 208, 0.24);
+  border-radius: 8px;
+  background: #070b10;
+  color: #eaf2f8;
+  font-family: var(--font-region-numeric);
+  font-size: 28px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   transition:
     border-color 160ms ease,
     background-color 160ms ease,
     transform 160ms ease;
 }
+.device-pairing__slots span:nth-child(4) {
+  grid-column: 5;
+}
 .device-pairing__slots span.is-current {
-  border-color: #59b8f1;
-  background: #1c3445;
+  border-color: #3b8fd0;
+  background: rgba(59, 143, 208, 0.14);
+  box-shadow: 0 0 0 3px rgba(59, 143, 208, 0.18);
 }
 .device-pairing__slots.is-validating span {
   animation: pairing-verify-pulse 180ms ease-out both;
@@ -89,20 +100,22 @@
 .device-pairing__keypad {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 .device-pairing .device-pairing__keypad button {
   display: grid;
   place-items: center;
   min-width: 0;
-  min-height: 42px;
-  padding: 6px;
-  border: 1px solid #304354;
-  border-radius: 6px;
-  background: #1b2834;
+  min-height: 48px;
+  padding: 7px;
+  border: 1px solid rgba(148, 180, 208, 0.24);
+  border-radius: 8px;
+  background: #16202b;
   color: #e1ebf4;
   font: inherit;
-  font-size: 16px;
+  font-family: var(--font-region-numeric);
+  font-size: 18px;
+  font-weight: 700;
   cursor: pointer;
   transition:
     background-color 150ms ease,
@@ -110,8 +123,8 @@
     transform 150ms ease;
 }
 .device-pairing .device-pairing__keypad button:hover:not(:disabled) {
-  border-color: #5caedc;
-  background: #22394a;
+  border-color: #3b8fd0;
+  background: #1b2d3d;
 }
 .device-pairing .device-pairing__keypad button:active:not(:disabled) {
   transform: scale(0.97);
@@ -122,10 +135,12 @@
 }
 .device-pairing .device-pairing__keypad .device-pairing__keypad-action {
   color: #8eabba;
+  font-family: inherit;
   font-size: 12px;
+  font-weight: 600;
 }
 .device-pairing button:focus-visible {
-  outline: 2px solid #69c7f5;
+  outline: 2px solid #3b8fd0;
   outline-offset: 2px;
 }
 .device-pairing__error,
@@ -377,18 +392,24 @@
 @media (max-width: 600px) {
   .device-pairing__entry {
     width: 100%;
+    padding: 14px;
   }
   .device-pairing__slots {
-    gap: 4px;
-  }
-  .device-pairing__slots span {
-    font-size: 19px;
-  }
-  .device-pairing__keypad {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 8px repeat(3, minmax(0, 1fr));
     gap: 5px;
   }
+  .device-pairing__slots span {
+    height: 52px;
+    font-size: 24px;
+  }
+  .device-pairing__slots span:nth-child(4) {
+    grid-column: 5;
+  }
+  .device-pairing__keypad {
+    gap: 6px;
+  }
   .device-pairing .device-pairing__keypad button {
-    min-height: 40px;
+    min-height: 46px;
   }
   .device-code-manager {
     padding: 13px;

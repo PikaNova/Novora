@@ -276,10 +276,10 @@ export default function DevicePairingForm({
         void submitCode(code);
       }}
     >
-      <p>请管理员在班级管理中生成配对码，在本机输入后完成绑定。</p>
+      <p>输入管理员提供的 6 位数字配对码，也可直接粘贴。</p>
       <div className="device-pairing__entry">
         <div className="device-pairing__entry-head">
-          <label htmlFor={`${id}-paste`}>输入 6 位配对码</label>
+          <label htmlFor={`${id}-paste`}>设备配对码</label>
           <span aria-live="polite">{busy ? '正在验证…' : `${code.length}/6`}</span>
         </div>
         <div
