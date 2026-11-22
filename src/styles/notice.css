@@ -11,6 +11,7 @@
 }
 
 .notice-toast {
+  position: relative;
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) 28px;
   gap: 10px;
@@ -23,6 +24,35 @@
   box-shadow: 0 12px 36px #0008;
   pointer-events: auto;
   animation: notice-in 0.18s ease-out;
+  overflow: hidden;
+}
+
+.notice-toast__progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  transform-origin: left;
+  animation: notice-countdown var(--notice-duration) linear forwards;
+}
+
+.notice-toast.is-error .notice-toast__progress {
+  background: #ff756a;
+}
+
+.notice-toast.is-warning .notice-toast__progress {
+  background: #f1c45f;
+}
+
+.notice-toast.is-success .notice-toast__progress {
+  background: #69d68e;
+}
+
+.notice-host__queued {
+  justify-self: end;
+  color: #c6cdd4;
+  font-size: 12px;
 }
 
 .notice-toast > svg {
@@ -159,6 +189,16 @@
   }
 }
 
+@keyframes notice-countdown {
+  from {
+    transform: scaleX(1);
+  }
+
+  to {
+    transform: scaleX(0);
+  }
+}
+
 @keyframes notice-queue-spin {
   to {
     transform: rotate(360deg);
@@ -241,5 +281,10 @@
   .notice-toast.is-queue > svg,
   .notice-toast__queue-bar::after {
     animation: none;
+  }
+
+  .notice-toast__progress {
+    animation: none;
+    transform: scaleX(0);
   }
 }
