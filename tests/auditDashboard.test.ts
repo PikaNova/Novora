@@ -50,7 +50,7 @@ test('audit dashboard filters results and displays change details', async (t) =>
           createdAt: 1700000000000,
         },
       ],
-      nextCursor: null,
+      nextCursor: requests.at(-1)?.searchParams.has('cursor') ? null : '1',
     });
   });
   let renderer: TestRenderer.ReactTestRenderer;
@@ -71,8 +71,22 @@ test('audit dashboard filters results and displays change details', async (t) =>
     root.findByType('form').props.onSubmit({ preventDefault() {} });
   });
   assert.equal(requests.at(-1)?.searchParams.get('category'), 'exam');
+  await act(async () => {
+    root.findAllByType('button').find((node) => node.children.includes('下一页'))!.props.onClick();
+  });
+  assert.equal(requests.at(-1)?.searchParams.get('cursor'), '1');
+  await act(async () => {
+    root.findAllByType('button').find((node) => node.children.includes('上一页'))!.props.onClick();
+  });
+  assert.equal(requests.at(-1)?.searchParams.get('cursor'), '');
   assert.equal(requests.at(-1)?.searchParams.get('result'), 'success');
   assert.equal(requests.at(-1)?.searchParams.get('action'), 'exam.record.pause');
+  assert.equal(requests.at(-1)?.searchParams.get('limit'), '10');
+  await act(async () => {
+    root.findAllByType(InlineSelect).find((node) => node.props.ariaLabel === '审计日志每页条数')!.props.onChange('20');
+  });
+  assert.equal(requests.at(-1)?.searchParams.get('limit'), '20');
+  assert.equal(requests.at(-1)?.searchParams.get('category'), 'exam');
   const action = root.findAllByType('button').find((node) => node.props.title === 'exam-data.grade.edit');
   assert.ok(action);
   await act(async () => {

@@ -118,6 +118,9 @@ export default function AuditDashboard() {
   const [applied, setApplied] = useState<Record<string, string>>({});
   const [logs, setLogs] = useState<AuditLog[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [pageSize, setPageSize] = useState(10);
+  const [cursors, setCursors] = useState<string[]>(['']);
+  const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<AuditLog | null>(null);
@@ -128,19 +131,19 @@ export default function AuditDashboard() {
     return { success, attention, unknown: Math.max(0, logs.length - success - attention) };
   }, [logs]);
 
-  const load = useCallback(async (filters: Record<string, string>, append = false) => {
+  const load = useCallback(async (filters: Record<string, string>) => {
     const sequence = ++requestSequence.current;
     setLoading(true);
     setError('');
     try {
       const result = await searchAuditLogs(filters);
       if (sequence !== requestSequence.current) return;
-      setLogs((previous) => (append ? [...previous, ...result.logs] : result.logs));
+      setLogs(result.logs);
       setNextCursor(result.nextCursor);
     } catch (cause) {
       if (sequence !== requestSequence.current) return;
       setError(cause instanceof Error ? cause.message : '审计日志暂时不可用');
-      if (!append) setLogs([]);
+      setLogs([]);
     } finally {
       if (sequence === requestSequence.current) setLoading(false);
     }
@@ -148,7 +151,7 @@ export default function AuditDashboard() {
 
   useEffect(() => {
     const sequence = requestSequence;
-    void load({});
+    void load({ limit: '10' });
     return () => {
       sequence.current++;
     };
@@ -175,13 +178,9 @@ export default function AuditDashboard() {
       target: target.trim(),
     };
     setApplied(filters);
-    void load(filters);
-  };
-
-  const loadMore = () => {
-    if (!nextCursor || loading) return;
-    const next = { ...applied, cursor: nextCursor };
-    void load(next, true);
+    setPage(0);
+    setCursors(['']);
+    void load({ ...filters, limit: String(pageSize) });
   };
 
   const reset = () => {
@@ -193,7 +192,9 @@ export default function AuditDashboard() {
     setResult('');
     setTarget('');
     setApplied({});
-    void load({});
+    setPage(0);
+    setCursors(['']);
+    void load({ limit: String(pageSize) });
   };
 
   return (
@@ -209,7 +210,7 @@ export default function AuditDashboard() {
           <button
             type="button"
             className="set-btn"
-            onClick={() => void load(applied)}
+            onClick={() => { setPage(0); setCursors(['']); void load({ ...applied, limit: String(pageSize) }); }}
             disabled={loading}
             title="刷新审计日志"
           >
@@ -423,13 +424,12 @@ export default function AuditDashboard() {
           </tbody>
         </table>
       </div>
-      {nextCursor && (
-        <div className="audit-dashboard__footer">
-          <button type="button" className="set-btn" onClick={loadMore} disabled={loading}>
-            加载更多
-          </button>
-        </div>
-      )}
+      <div className="audit-dashboard__footer runtime-actions runtime-pagination">
+        <span>第 {page + 1} 页 · 本页 {logs.length} 条</span>
+        <label className="log-page-size">每页 <InlineSelect className="set-input" ariaLabel="审计日志每页条数" value={String(pageSize)} options={[10, 20, 50].map((n) => ({ value: String(n), label: String(n) }))} onChange={(value) => { setPageSize(Number(value)); setPage(0); setCursors(['']); void load({ ...applied, limit: value }); }} /> 条</label>
+        <button type="button" className="set-btn" disabled={loading || page === 0} onClick={() => { const previous = page - 1; setPage(previous); void load({ ...applied, limit: String(pageSize), cursor: cursors[previous] }); }}>上一页</button>
+        <button type="button" className="set-btn" disabled={loading || !nextCursor} onClick={() => { if (!nextCursor) return; setCursors((previous) => [...previous.slice(0, page + 1), nextCursor]); setPage(page + 1); void load({ ...applied, limit: String(pageSize), cursor: nextCursor }); }}>下一页</button>
+      </div>
       {selected &&
         createPortal(
           <div

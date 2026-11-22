@@ -114,6 +114,8 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
   const [auto, setAuto] = useState(true);
   const [live, setLive] = useState(true);
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const [cursorHistory, setCursorHistory] = useState<string[]>([]);
   const generation = useRef(0);
   const active = useRef(false);
   const detailGeneration = useRef(0);
@@ -129,6 +131,7 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
       );
       if (g === generation.current) {
         setData(next);
+        setPage((current) => Math.min(current, Math.max(0, Math.ceil(next.entries.length / pageSize) - 1)));
         setError('');
       }
     } catch (e) {
@@ -150,7 +153,7 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
         if (g === generation.current) setSystemError(e instanceof Error ? e.message : '系统状态不可用');
       }
     }
-  }, [params, canSystem, live]);
+  }, [params, canSystem, live, pageSize]);
   useEffect(() => {
     active.current = false;
     void load();
@@ -215,6 +218,7 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
     }
     setSelected(null);
     setPage(0);
+    setCursorHistory([]);
     setLive(false);
     setParams({ from: String(a), to: String(b + 59999), instanceId: device, level, category, q: keyword });
   }
@@ -316,6 +320,8 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
                 checked={live}
                 onChange={(value) => {
                   setLive(value);
+                  setPage(0);
+                  setCursorHistory([]);
                   setParams((p) => ({ ...p, cursor: '' }));
                 }}
               />
@@ -366,6 +372,7 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
               setLevel('error');
               setParams((p) => ({ ...p, level: 'error', cursor: '' }));
               setPage(0);
+              setCursorHistory([]);
             }}
           >
             <span>错误事件</span>
@@ -637,7 +644,7 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
               </div>
             </div>
             <EventList
-              rows={(data?.entries || []).slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)}
+              rows={(data?.entries || []).slice(page * pageSize, (page + 1) * pageSize)}
               onSelect={(row) => {
                 setDetailView('summary');
                 setSelected(row);
@@ -647,27 +654,34 @@ export default function RuntimeDashboard({ canExport, canSystem }: { canExport: 
               <span>
                 {data
                   ? data.entries.length
-                    ? `${page * PAGE_SIZE + 1}-${Math.min((page + 1) * PAGE_SIZE, data.entries.length)} / ${data.entries.length} 条（共 ${data.summary.total} 条）`
+                    ? `${page * pageSize + 1}-${Math.min((page + 1) * pageSize, data.entries.length)} / ${data.entries.length} 条（共 ${data.summary.total} 条）`
                     : '0 条'
                   : ''}
               </span>
+              <label className="log-page-size">每页 <InlineSelect className="set-input" ariaLabel="运行日志每页条数" value={String(pageSize)} options={[10, 20, 50].map((n) => ({ value: String(n), label: String(n) }))} onChange={(value) => { setPageSize(Number(value)); setPage(0); setCursorHistory([]); setParams((p) => ({ ...p, cursor: '' })); }} /> 条</label>
               <button
                 className="set-btn"
                 disabled={(page === 0 && !params.cursor) || busy}
                 onClick={() => {
                   if (page > 0) setPage((value) => value - 1);
-                  else setParams((p) => ({ ...p, cursor: '' }));
+                  else {
+                    const previous = cursorHistory[cursorHistory.length - 1] || '';
+                    setCursorHistory((history) => history.slice(0, -1));
+                    setParams((p) => ({ ...p, cursor: previous }));
+                    setPage(Math.floor(100 / pageSize) - 1);
+                  }
                 }}
               >
-                {page === 0 && params.cursor ? '返回最新' : '上一页'}
+                上一页
               </button>
               <button
                 className="set-btn"
-                disabled={busy || (!!data && (page + 1) * PAGE_SIZE < data.entries.length ? false : !data?.hasMore)}
+                disabled={busy || (!!data && (page + 1) * pageSize < data.entries.length ? false : !data?.hasMore)}
                 onClick={() => {
-                  if (data && (page + 1) * PAGE_SIZE < data.entries.length) setPage((value) => value + 1);
+                  if (data && (page + 1) * pageSize < data.entries.length) setPage((value) => value + 1);
                   else {
                     setLive(false);
+                    setCursorHistory((history) => [...history, params.cursor || '']);
                     setPage(0);
                     setParams((p) => ({
                       ...p,

@@ -600,6 +600,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return fail(res, 403, '当前账号没有查看操作日志的权限');
       if (resource === 'audit-search') {
         const cursor = text(req.query?.cursor, 20);
+        const limitText = text(req.query?.limit, 3);
+        const limit = limitText ? Number(limitText) : 100;
         const from = text(req.query?.from, 16);
         const to = text(req.query?.to, 16);
         const username = text(req.query?.username, 120).toLowerCase();
@@ -609,6 +611,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const resourceQuery = text(req.query?.target, 120).toLowerCase();
         if (
           (category && !['account', 'exam', 'device', 'system', 'other'].includes(category)) ||
+          (limitText !== '' && (!/^\d+$/.test(limitText) || limit < 1 || limit > 100)) ||
           (resultFilter && !['success', 'failed', 'rejected', 'unknown'].includes(resultFilter)) ||
           (cursor && !/^[1-9]\d{0,15}$/.test(cursor)) ||
           (from && !/^\d{1,15}$/.test(from)) ||
@@ -632,15 +635,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               ELSE 'other' END = ${category})
             AND (${resultFilter} = '' OR (${resultFilter} = 'unknown' AND result IS NULL) OR result = ${resultFilter})
             AND (${resourceQuery} = '' OR POSITION(${resourceQuery} IN LOWER(resource_type)) > 0 OR POSITION(${resourceQuery} IN LOWER(resource_id)) > 0)
-          ORDER BY id DESC LIMIT 101`;
-        const logs = rows.slice(0, 100).map((row) => ({
+          ORDER BY id DESC LIMIT ${limit + 1}`;
+        const logs = rows.slice(0, limit).map((row) => ({
           ...row,
           detail: publicAuditDetail(String(row.action), row.detail),
           id: Number(row.id),
           userId: row.userId == null ? null : Number(row.userId),
           createdAt: Number(row.createdAt),
         }));
-        return res.json({ ok: true, logs, nextCursor: rows.length > 100 ? String(logs[logs.length - 1].id) : null });
+        return res.json({ ok: true, logs, nextCursor: rows.length > limit ? String(logs[logs.length - 1].id) : null });
       }
       const [logs, loginFailureAlerts] = await Promise.all([
         authSql()`SELECT id, user_id AS "userId", username, action, resource_type AS "resourceType", resource_id AS "resourceId", grade_id AS "gradeId", class_id AS "classId", detail, result, created_at AS "createdAt" FROM app_audit_logs ORDER BY created_at DESC LIMIT 300`,

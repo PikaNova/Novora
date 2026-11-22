@@ -87,6 +87,9 @@
   width: 100%;
   max-width: 900px;
 }
+.set-content > [data-group='logs'] {
+  max-width: none;
+}
 .set-rail__list,
 .set-rail__footer {
   display: grid;

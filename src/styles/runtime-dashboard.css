@@ -34,6 +34,11 @@
 .runtime-pagination {
   justify-content: flex-end;
 }
+.log-page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 .runtime-pagination > span {
   margin-right: auto;
   color: var(--text-muted, #888);
