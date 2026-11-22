@@ -40,6 +40,78 @@ test('GitHub backup requires a private repository with write access and an exist
   );
 });
 
+test('GitHub connection uses the repository default branch when no legacy branch is configured', async () => {
+  const calls: string[] = [];
+  const fetcher: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.endsWith('/repos/novora-school/private-backups'))
+      return Response.json({ private: true, archived: false, permissions: { push: true }, default_branch: 'trunk' });
+    if (url.endsWith('/branches/trunk')) return Response.json({ name: 'trunk' });
+    throw new Error(`Unexpected GitHub request: ${url}`);
+  };
+  assert.deepEqual(await testGitHubBackupConnection({ ...config, branch: '' }, fetcher), {
+    ok: true,
+    private: true,
+    branch: 'trunk',
+  });
+  assert.ok(calls.some((url) => url.endsWith('/branches/trunk')));
+});
+
+test('GitHub connection initializes an empty repository with one root commit and default branch', async () => {
+  const requests: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+    requests.push({ method, url, body });
+    if (url.endsWith('/repos/novora-school/private-backups'))
+      return Response.json({
+        private: true,
+        archived: false,
+        permissions: { push: true },
+        default_branch: 'trunk',
+      });
+    if (url.endsWith('/branches/trunk')) return new Response(null, { status: 404 });
+    if (url.endsWith('/branches?per_page=1')) return Response.json([]);
+    if (url.endsWith('/git/ref/heads/trunk')) return new Response(null, { status: 404 });
+    if (url.endsWith('/git/blobs')) return Response.json({ sha: 'readme-blob' });
+    if (url.endsWith('/git/trees')) return Response.json({ sha: 'root-tree' });
+    if (url.endsWith('/git/commits')) return Response.json({ sha: 'root-commit' });
+    if (url.endsWith('/git/refs') && method === 'POST') return Response.json({ ref: 'refs/heads/trunk' });
+    throw new Error(`Unexpected GitHub request: ${method} ${url}`);
+  };
+
+  assert.deepEqual(await testGitHubBackupConnection({ ...config, branch: '' }, fetcher), {
+    ok: true,
+    private: true,
+    branch: 'trunk',
+  });
+  const commit = requests.find((request) => request.url.endsWith('/git/commits'))?.body;
+  assert.deepEqual(commit, { message: 'Initialize Novora backup repository', tree: 'root-tree' });
+  assert.deepEqual(requests.find((request) => request.url.endsWith('/git/refs'))?.body, {
+    ref: 'refs/heads/trunk',
+    sha: 'root-commit',
+  });
+});
+
+test('GitHub connection does not initialize a repository with another existing branch', async () => {
+  const fetcher: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/repos/novora-school/private-backups'))
+      return Response.json({
+        private: true,
+        archived: false,
+        permissions: { push: true },
+        default_branch: 'trunk',
+      });
+    if (url.endsWith('/branches/trunk')) return new Response(null, { status: 404 });
+    if (url.endsWith('/branches?per_page=1')) return Response.json([{ name: 'main' }]);
+    throw new Error(`Unexpected GitHub request: ${url}`);
+  };
+  await assert.rejects(testGitHubBackupConnection({ ...config, branch: '' }, fetcher), /默认分支不存在/);
+});
+
 test('GitHub writes encrypted backup and SHA-256 sidecar in one commit, then validates and decrypts it', async (t) => {
   const previousKey = process.env.BACKUP_ENCRYPTION_KEY;
   process.env.BACKUP_ENCRYPTION_KEY = 'a'.repeat(64);

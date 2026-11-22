@@ -165,7 +165,6 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   const [confirm, setConfirm] = useState('');
   const [busyMessage, setBusyMessage] = useState('');
   const [githubRepository, setGithubRepository] = useState('');
-  const [githubBranch, setGithubBranch] = useState('main');
   const [githubDirectory, setGithubDirectory] = useState('novora-backups');
   const [githubToken, setGithubToken] = useState('');
   const [githubConfigured, setGithubConfigured] = useState(false);
@@ -186,7 +185,6 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
     setGithubRepository(
       next.github?.owner && next.github.repository ? `${next.github.owner}/${next.github.repository}` : '',
     );
-    setGithubBranch(next.github?.branch ?? 'main');
     setGithubDirectory(next.github?.directory ?? 'novora-backups');
     setGithubConfigured(next.github?.configured ?? false);
     setGithubEnabled(next.github?.enabled ?? false);
@@ -274,7 +272,6 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           action: 'github-configure',
           owner,
           repository,
-          branch: githubBranch,
           directory: githubDirectory,
           token: githubToken,
           enabled: githubEnabled,
@@ -283,7 +280,9 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
       setGithubToken('');
       notify(
         'success',
-        githubEnabled ? 'GitHub 配置已保存并通过私有仓库连接检查。' : 'GitHub 配置已保存；启用自动投递前请先测试连接。',
+        githubEnabled
+          ? 'GitHub 配置已保存并通过私有仓库连接检查。'
+          : 'GitHub 配置已保存，系统已自动确认备份分支并按需初始化空仓库。',
       );
     });
   const testGitHubConfig = () =>
@@ -293,7 +292,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'github-test' }),
       });
-      notify('success', 'GitHub 私有仓库连接正常，令牌具有分支读取和仓库写入权限。');
+      notify('success', 'GitHub 私有仓库连接正常，备份分支和仓库写入权限已确认。');
     }, false);
   const saveEmailConfig = () =>
     act(async () => {
@@ -790,6 +789,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           </summary>
           <p className="set-note">
             备份文件包含学校数据与管理员密码哈希，请使用私有仓库；令牌只需要此仓库的 Contents 读写权限。
+            首次配置时系统自动使用仓库默认分支并初始化空仓库；已有配置继续使用原分支。
             {githubConfigured ? ' 已保存访问令牌，留空即可保留。' : ''}
           </p>
           {!status?.github?.encryptionReady && (
@@ -819,16 +819,6 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
             />
           </div>
           <div className="set-row set-backup__settings-row">
-            <label className="set-label" htmlFor="backup-github-branch">
-              分支
-            </label>
-            <input
-              id="backup-github-branch"
-              className="set-input"
-              value={githubBranch}
-              disabled={busy}
-              onChange={(event) => setGithubBranch(event.target.value)}
-            />
             <label className="set-label" htmlFor="backup-github-directory">
               目录
             </label>
@@ -868,7 +858,11 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
             />
           </div>
           <div className="set-row set-backup__settings-row">
-            <button className="set-btn" disabled={busy} onClick={() => void saveGitHubConfig()}>
+            <button
+              className="set-btn"
+              disabled={busy || (!githubConfigured && !githubToken.trim())}
+              onClick={() => void saveGitHubConfig()}
+            >
               保存 GitHub 配置
             </button>
             <button className="set-btn" disabled={busy || !githubConfigured} onClick={() => void testGitHubConfig()}>

@@ -235,6 +235,7 @@ test('backup settings displays records across modes and only allows downloads wh
         assert.ok(renderer.root.findByProps({ 'aria-label': '自动备份频率' }));
         assert.equal(renderer.root.findByProps({ id: 'backup-automatic' }).props.disabled, false);
         assert.equal(renderer.root.findAllByProps({ 'aria-label': '下载备份' }).length, 0);
+        assert.equal(renderer.root.findAllByProps({ id: 'backup-github-branch' }).length, 0);
         assert.equal(renderer.root.findByProps({ id: 'backup-github-enabled' }).props.disabled, false);
         assert.equal(renderer.root.findByProps({ id: 'backup-email-enabled' }).props.disabled, false);
         assert.equal(renderer.root.findAllByProps({ className: 'set-backup__run-info' }).length, 4);

@@ -32,7 +32,7 @@ export const isGitHubBackupEncryptionReady = isBackupEncryptionReady;
 type SaveGitHubBackupInput = {
   owner: unknown;
   repository: unknown;
-  branch: unknown;
+  branch?: unknown;
   directory: unknown;
   token: unknown;
   enabled: unknown;
@@ -72,17 +72,7 @@ function safeFields(input: SaveGitHubBackupInput) {
   if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37})$/.test(owner)) throw new BackupError('GitHub 用户或组织名称无效');
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(repository) || repository === '.' || repository === '..')
     throw new BackupError('GitHub 仓库名称无效');
-  if (
-    !branch ||
-    branch.length > 255 ||
-    branch.startsWith('/') ||
-    branch.endsWith('/') ||
-    branch.includes('..') ||
-    branch.includes('//') ||
-    branch.includes('@{') ||
-    !/^[A-Za-z0-9._/-]+$/.test(branch)
-  )
-    throw new BackupError('GitHub 分支名称无效');
+  if (branch && !isValidBranch(branch)) throw new BackupError('GitHub 分支名称无效');
   if (
     directory.length > 180 ||
     (directory &&
@@ -91,6 +81,19 @@ function safeFields(input: SaveGitHubBackupInput) {
     throw new BackupError('GitHub 备份目录无效');
   if (typeof input.enabled !== 'boolean') throw new BackupError('GitHub 备份开关无效');
   return { owner, repository, branch, directory, enabled: input.enabled };
+}
+
+function isValidBranch(branch: string) {
+  return (
+    branch.length > 0 &&
+    branch.length <= 255 &&
+    !branch.startsWith('/') &&
+    !branch.endsWith('/') &&
+    !branch.includes('..') &&
+    !branch.includes('//') &&
+    !branch.includes('@{') &&
+    /^[A-Za-z0-9._/-]+$/.test(branch)
+  );
 }
 
 async function readConfig(
@@ -154,14 +157,21 @@ export async function saveGitHubBackupConfig(input: SaveGitHubBackupInput): Prom
     throw new BackupError('已保存的 GitHub 令牌无法解密，请输入新令牌后保存配置', 409);
   const token = suppliedToken || old?.token || '';
   if (fields.enabled && !token) throw new BackupError('启用 GitHub 备份前请先保存访问令牌');
+  const sameRepository = old?.owner === fields.owner && old.repository === fields.repository;
+  const branch = fields.branch || (sameRepository && isValidBranch(old?.branch ?? '') ? old!.branch : '');
+  let resolvedFields = { ...fields, branch };
+  const shouldCheckConnection = fields.enabled || Boolean(suppliedToken) || !sameRepository;
   if (fields.enabled) {
     if (!['local', 'vercel'].includes(storageMode())) throw new BackupError('当前部署平台不支持 GitHub 自动投递', 409);
     await backupEncryptionKey();
-    await testGitHubBackupConnection({ ...fields, token });
+  }
+  if (token && shouldCheckConnection) {
+    const checked = await testGitHubBackupConnection({ ...resolvedFields, token });
+    resolvedFields = { ...resolvedFields, branch: checked.branch };
   }
   const encrypted = suppliedToken ? await encryptBackupSecret(suppliedToken) : (old?.tokenEnc ?? '');
   await authSql()`INSERT INTO app_backup_github(id,owner,repository,branch,directory,token_enc,enabled,updated_at)
-    VALUES(1,${fields.owner},${fields.repository},${fields.branch},${fields.directory},${encrypted},${fields.enabled},${Date.now()})
+    VALUES(1,${resolvedFields.owner},${resolvedFields.repository},${resolvedFields.branch || 'main'},${resolvedFields.directory},${encrypted},${resolvedFields.enabled},${Date.now()})
     ON CONFLICT(id) DO UPDATE SET owner=EXCLUDED.owner,repository=EXCLUDED.repository,branch=EXCLUDED.branch,
       directory=EXCLUDED.directory,token_enc=EXCLUDED.token_enc,enabled=EXCLUDED.enabled,updated_at=EXCLUDED.updated_at`;
   return getGitHubBackupConfig();
@@ -187,17 +197,92 @@ export async function testGitHubBackupConnection(config?: GitHubBackupConfig | n
     private?: boolean;
     archived?: boolean;
     permissions?: { push?: boolean };
+    default_branch?: string;
   };
   if (repo.private !== true) throw new BackupError('备份仓库必须设为 Private，避免学校数据公开', 409);
   if (repo.archived) throw new BackupError('GitHub 仓库已归档，不能写入备份', 409);
   if (repo.permissions?.push !== true) throw new BackupError('访问令牌没有此仓库的写入权限', 403);
 
-  const branchUrl = `${repositoryUrl}/branches/${encodeURIComponent(target.branch)}`;
+  const branch = target.branch || repo.default_branch || 'main';
+  if (!isValidBranch(branch)) throw new BackupError('GitHub 默认分支名称无效', 409);
+  const resolved = { ...target, branch };
+  const branchUrl = `${repositoryUrl}/branches/${encodeURIComponent(branch)}`;
   const branchResponse = await fetcher(branchUrl, { headers, signal: AbortSignal.timeout(10_000) }).catch(() => {
     throw new BackupError('无法检查 GitHub 分支，请检查网络后重试', 502);
   });
-  if (!branchResponse.ok) throw new BackupError('指定分支不存在或令牌无权读取，请先创建该分支', 409);
-  return { ok: true, private: true, branch: target.branch };
+  if (branchResponse.ok) return { ok: true, private: true, branch };
+  if (branchResponse.status !== 404 && branchResponse.status !== 409)
+    throw new BackupError('无法检查 GitHub 默认分支，请检查网络和令牌权限', 502);
+  const branchesResponse = await fetcher(`${repositoryUrl}/branches?per_page=1`, {
+    headers,
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => {
+    throw new BackupError('无法检查 GitHub 仓库分支，请检查网络后重试', 502);
+  });
+  if (branchesResponse.status === 409) {
+    await initializeEmptyGitHubRepository(resolved, fetcher);
+    return { ok: true, private: true, branch };
+  }
+  if (!branchesResponse.ok) throw new BackupError('无法检查 GitHub 仓库分支，请检查网络和令牌权限', 502);
+  const branches = (await branchesResponse.json()) as unknown;
+  if (!Array.isArray(branches)) throw new BackupError('GitHub 仓库分支响应格式无效', 502);
+  if (branches.length) throw new BackupError('GitHub 默认分支不存在，请检查仓库默认分支设置', 409);
+  await initializeEmptyGitHubRepository(resolved, fetcher);
+  return { ok: true, private: true, branch };
+}
+
+async function initializeEmptyGitHubRepository(config: GitHubBackupConfig, fetcher: typeof fetch) {
+  const apiBase = `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/git`;
+  try {
+    await githubRequest(config, `${apiBase}/ref/heads/${branchRefPath(config.branch)}`, {}, fetcher);
+    return;
+  } catch (error) {
+    if (!(error instanceof BackupError) || error.status !== 404) throw error;
+  }
+  const readme = await githubRequest<{ sha: string }>(
+    config,
+    `${apiBase}/blobs`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        content: '# Novora backups\n\nThis private repository is managed by Novora.\n',
+        encoding: 'utf-8',
+      }),
+    },
+    fetcher,
+  );
+  const tree = await githubRequest<{ sha: string }>(
+    config,
+    `${apiBase}/trees`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: readme.sha }] }),
+    },
+    fetcher,
+  );
+  const commit = await githubRequest<{ sha: string }>(
+    config,
+    `${apiBase}/commits`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ message: 'Initialize Novora backup repository', tree: tree.sha }),
+    },
+    fetcher,
+  );
+  try {
+    await githubRequest(
+      config,
+      `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/git/refs`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ref: `refs/heads/${config.branch}`, sha: commit.sha }),
+      },
+      fetcher,
+    );
+  } catch (error) {
+    if (!(error instanceof BackupError) || (error.status !== 409 && error.status !== 422)) throw error;
+    await githubRequest(config, `${apiBase}/ref/heads/${branchRefPath(config.branch)}`, {}, fetcher);
+  }
 }
 
 async function githubRequest<T>(
