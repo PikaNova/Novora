@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Activity, AlertTriangle, CheckCircle2, Clock3, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { DateTimeField } from '../touch-datetime-picker';
 import InlineSelect from '../InlineSelect';
@@ -429,19 +430,26 @@ export default function AuditDashboard() {
           </button>
         </div>
       )}
-      {selected && (
-        <div className="runtime-modal-backdrop" onClick={() => setSelected(null)}>
+      {selected &&
+        createPortal(
+          <div
+            className="runtime-modal-backdrop"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setSelected(null);
+            }}
+          >
           <section
             className="runtime-modal audit-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="audit-detail-title"
-            onClick={(event) => event.stopPropagation()}
           >
             <header className="runtime-modal__header">
               <div>
-                <h2 id="audit-detail-title">操作详情</h2>
-                <p>{auditActionLabel(selected.action)}</p>
+                <span className="audit-modal__eyebrow">审计记录</span>
+                <h2 id="audit-detail-title">{auditActionLabel(selected.action)}</h2>
+                <p>{selected.username || '系统'} · {formatDate(selected.createdAt)}</p>
               </div>
               <button
                 type="button"
@@ -454,6 +462,13 @@ export default function AuditDashboard() {
               </button>
             </header>
             <div className="runtime-modal__body">
+              <div className="audit-modal__statusbar">
+                <span className={`audit-result ${resultClass(selected.result)}`}>
+                  <i />
+                  {resultLabel(selected.result)}
+                </span>
+                <span>{formatDate(selected.createdAt)}</span>
+              </div>
               <dl className="audit-detail-list">
                 <div>
                   <dt>时间</dt>
@@ -514,8 +529,9 @@ export default function AuditDashboard() {
               </dl>
             </div>
           </section>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </section>
   );
 }

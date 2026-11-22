@@ -8,6 +8,7 @@ import InlineSelect from '../src/components/InlineSelect.js';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === 'react-dom') return { url: 'data:text/javascript,export const createPortal = (children) => children', shortCircuit: true };
     if (specifier.endsWith('/touch-datetime-picker.js'))
       return nextResolve(specifier.replace(/\.js$/, '/index.js'), context);
     return nextResolve(specifier, context);
@@ -17,13 +18,17 @@ const { default: AuditDashboard } = await import('../src/components/settings/Aud
 
 test('audit dashboard filters results and displays change details', async (t) => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: { addEventListener() {}, removeEventListener() {} },
   });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { body: {} } });
   t.after(() => {
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
     else Reflect.deleteProperty(globalThis, 'window');
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
   });
   const requests: URL[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {

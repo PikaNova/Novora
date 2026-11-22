@@ -1,7 +1,36 @@
-.audit-filters {
-  margin-top: 12px;
+.set-content > .audit-dashboard {
+  width: 100%;
+  max-width: none;
 }
-.audit-filter-actions { display: flex; align-items: end; gap: 8px; }
+.audit-dashboard {
+  --audit-line: rgba(127, 127, 127, 0.16);
+  --audit-accent: #6fa8dc;
+  width: 100%;
+}
+.audit-dashboard > .runtime-header,
+.audit-dashboard > .audit-summary,
+.audit-dashboard > .audit-filters,
+.audit-dashboard > .audit-list-heading,
+.audit-dashboard > .audit-table-wrap,
+.audit-dashboard > .audit-dashboard__footer,
+.audit-dashboard > .set-note {
+  width: 100%;
+}
+.audit-filters {
+  margin-top: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 14px;
+  row-gap: 14px;
+  padding: 18px 0;
+  border-color: var(--audit-line);
+}
+.audit-filter-actions {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  min-height: 38px;
+}
+.audit-filter-actions .set-btn { min-height: 38px; }
 .audit-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -47,7 +76,9 @@
 .audit-summary__item.is-attention .audit-summary__icon { color: #e5ae58; background: rgba(220, 158, 51, 0.12); }
 .audit-summary__item.is-unknown .audit-summary__icon { color: #a8adb3; }
 .audit-list-heading {
-  margin-top: 20px;
+  margin-top: 24px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--audit-line);
 }
 .audit-list-heading > div { min-width: 0; }
 .audit-list-heading__live {
@@ -97,6 +128,25 @@
   display: grid;
   gap: 0;
 }
+.audit-modal__eyebrow {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--audit-accent, #6fa8dc);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.audit-modal__statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  color: var(--text-muted, #999);
+  font-size: 12px;
+  border-bottom: 1px solid var(--audit-line, rgba(127, 127, 127, 0.16));
+}
 .audit-detail-list > div {
   display: grid;
   grid-template-columns: minmax(90px, 140px) minmax(0, 1fr);
@@ -142,4 +192,16 @@
     grid-template-columns: 1fr;
     gap: 4px;
   }
+}
+@media (max-width: 1000px) {
+  .audit-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 820px) {
+  .audit-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .audit-filters { grid-template-columns: minmax(0, 1fr); }
+  .audit-filter-actions { align-items: stretch; }
+  .audit-filter-actions .set-btn { flex: 1; }
+  .audit-modal__statusbar { align-items: flex-start; flex-direction: column; }
 }
