@@ -31,7 +31,7 @@ import NoticePortal from '../components/NoticePortal';
 import TimeRangePickerModal from '../components/TimeRangePickerModal';
 import { notify } from '../services/notify';
 import { formatApiError } from '../services/apiError';
-import { runExamRecordAction, type ExamRecordListEntry } from '../services/examRecords';
+import { type ExamRecordListEntry } from '../services/examRecords';
 import { genWeeklyOverrideId, getShanghaiDateKey, isoWeekdayOfDateKey } from '../utils/weeklySchedule';
 import type { WeeklyOccurrenceActionInput } from '../components/ExamRecordsPanel';
 import { examWindowFromItems } from '../utils/examWindow';
@@ -1120,12 +1120,13 @@ export default function AdminPage() {
     setPublishBusy(true);
     try {
       const next = majors.map((major) =>
-        major.id === targetMajor.id ? { ...major, startAt: majorWindow.start, endAt: majorWindow.end } : major,
+        major.id === targetMajor.id
+          ? { ...major, startAt: majorWindow.start, endAt: majorWindow.end, publishedAt: nowMs() }
+          : major,
       );
-      // 先把考试窗口写进快照（服务端据此推导 start_at/end_at），再发布，避免竞态。
-      commit(next, targetMajor.id, false, '更新考试窗口');
-      await pushToServer(next, targetMajor.id, '更新考试窗口');
-      await runExamRecordAction({ id: targetMajor.id, action: 'publish' });
+      // 新建考试的窗口、发布状态和记录投影一次写入，避免保存后再发第二个请求撞全局写槽。
+      const pushed = commit(next, targetMajor.id, true, '保存并发布', targetMajor.id);
+      if (pushed) await pushed;
       notify('success', `「${targetMajor.name}」已发布，教室大屏将在下一次同步时收到安排。`, '考试已发布');
       const todayEnd = new Date(`${getShanghaiDateKey(nowMs())}T23:59:59+08:00`).getTime();
       setMajorModal(null);

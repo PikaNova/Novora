@@ -416,6 +416,8 @@ export interface SaveExamsInput {
   initialization?: ExamSettings['initialization'];
   weeklyConflictPolicy?: WeeklyConflictPolicy | null;
   majorExamCreationLockEnabled?: boolean;
+  /** 新建大型考试时，将窗口保存与发布状态合并到同一次快照写入。 */
+  publishMajorId?: string;
 }
 
 export type SaveExamsResult =
@@ -579,6 +581,7 @@ async function saveExamsToServerNow(input: SaveExamsInput): Promise<SaveExamsRes
       ...submitBody,
       baseUpdatedAt,
     };
+    if (input.publishMajorId) requestBody.publishMajorId = input.publishMajorId;
     // 有可比基线时同时给出域级修订号：服务端据此只校验「本次要写的域」，
     // 改不同域的两台设备不再互相 409。老服务端会忽略该字段，退回整行版本比较。
     const baseRevisions = base?.revisions;

@@ -335,6 +335,42 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
     )
   )
     return;
+  if (
+    invalidField(
+      'publishMajorId',
+      (value) => typeof value === 'string' && value.trim().length <= 128,
+      'must be a string',
+    )
+  )
+    return;
+  const publishMajorId = typeof requestBody.publishMajorId === 'string' ? requestBody.publishMajorId.trim() : '';
+  const publishAt = publishMajorId ? Date.now() : 0;
+  if (publishMajorId) {
+    const submittedMajors = Array.isArray(requestBody.majors) ? requestBody.majors : [];
+    if (!submittedMajors.some((major) => String((major as Record<string, unknown>)?.id ?? '') === publishMajorId)) {
+      res.status(400).json({ ok: false, error: 'publishMajorId must reference a submitted major exam' });
+      return;
+    }
+    if (actor && !hasPermission(actor, 'major.edit')) {
+      res.status(403).json({ ok: false, code: 'PERMISSION_DENIED', error: '当前账号没有发布大型考试的权限' });
+      return;
+    }
+  }
+  const attachPublishTimestamp = (body: Record<string, unknown>): Record<string, unknown> => {
+    if (!publishMajorId || !Array.isArray(body.majors)) return body;
+    return {
+      ...body,
+      majors: body.majors.map((raw) => {
+        const major =
+          raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : raw;
+        return major &&
+          typeof major === 'object' &&
+          String((major as Record<string, unknown>).id ?? '') === publishMajorId
+          ? { ...(major as Record<string, unknown>), publishedAt: publishAt }
+          : major;
+      }),
+    };
+  };
   // 快速考试走本地优先保存管道，没有显式动作；这里留下旧 majors 以便保存后补记生命周期转换。
   let priorMajors: unknown = null;
   let currentPayload: ReturnType<typeof examPayload> | null = null;
@@ -410,11 +446,14 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
       // 运行期字段（暂停/延长/发布/结束/归档…）是服务端后台动作写的，客户端整份保存不能覆盖：
       // 否则一次普通编辑就会把它们抹掉，教室端（读权威快照）永远看不到这些更改。
       // 放在权限校验之后：权限判定看的是客户端意图，不该被这次存储层修正影响。
-      req.body = Array.isArray(sanitized.majors)
-        ? { ...sanitized, majors: preserveServerLifecycleFields(currentPayload!.majors, sanitized.majors) }
-        : sanitized;
+      req.body = attachPublishTimestamp(
+        Array.isArray(sanitized.majors)
+          ? { ...sanitized, majors: preserveServerLifecycleFields(currentPayload!.majors, sanitized.majors) }
+          : sanitized,
+      );
     }
   }
+  if (publishMajorId && !actor) req.body = attachPublishTimestamp((req.body ?? {}) as Record<string, unknown>);
   const {
     items,
     title,
@@ -661,6 +700,12 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
         SELECT ${actor?.id ?? null}::bigint, ${actor?.username ?? ''}::text, d.fallback_action, 'exam_data', '1',
           jsonb_build_object('updatedAt', d.updated_at, 'revision', COALESCE((d.revisions->>d.domain)::bigint, 0)), 'success', ${updatedAt}::bigint
         FROM valid_domains d WHERE NOT EXISTS (SELECT 1 FROM object_events e WHERE e.domain = d.domain)
+      ), publish_audit AS (
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${actor?.id ?? null}::bigint, ${actor?.username ?? ''}::text, 'exam.record.publish', 'exam_record', ${publishMajorId},
+          jsonb_build_object('updatedAt', updated.updated_at, 'combinedWithSnapshot', true), 'success', ${updatedAt}::bigint
+        FROM updated
+        WHERE ${Boolean(publishMajorId)}
       ) SELECT updated_at, revisions, prior_revisions, prior_majors, prior_weekly_plans, prior_grades, prior_classes FROM updated
     `,
       projectCurrentExamRecords(transaction),
