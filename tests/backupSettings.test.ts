@@ -425,7 +425,7 @@ test('backup settings displays records across modes and only allows downloads wh
         act(() => renderer.unmount());
       }
     });
-    await t.test('backup setting errors use the persistent global notification', async () => {
+    await t.test('backup setting errors use the timed global notification', async () => {
       mode = 'local';
       schedulerReady = true;
       failNextConfig = true;
@@ -449,7 +449,9 @@ test('backup settings displays records across modes and only allows downloads wh
         await act(async () => {
           await save.props.onClick();
         });
-        assert.ok(notices.some((notice) => notice.message === '自动备份设置保存失败' && notice.durationMs === 0));
+        assert.ok(
+          notices.some((notice) => notice.message === '自动备份设置保存失败' && notice.durationMs === undefined),
+        );
       } finally {
         if (renderer) act(() => renderer.unmount());
         if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);

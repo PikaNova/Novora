@@ -174,3 +174,45 @@ test('queued notices can be updated or dismissed before they are displayed', asy
     host.cleanup();
   }
 });
+
+test('batch close removes visible notices and queued notices together', async () => {
+  const host = setup();
+  try {
+    await host.render();
+    act(() => {
+      for (let i = 1; i <= 5; i++) notify('success', `notice ${i}`, undefined, { id: `batch-${i}` });
+    });
+    const closeAll = host.renderer().root.findByProps({ children: '全部关闭' });
+    act(() => closeAll.props.onClick());
+    assert.equal(host.renderer().root.findAllByType('article').length, 0);
+    assert.equal(host.renderer().root.findAllByProps({ className: 'notice-host__actions' }).length, 0);
+    assert.equal(host.timers.size, 0);
+  } finally {
+    host.cleanup();
+  }
+});
+
+test('batch close covers all feedback tones and the sync status notice', async () => {
+  const host = setup();
+  try {
+    await host.render();
+    act(() => {
+      notify('error', 'error');
+      notify('warning', 'warning');
+      notify('success', 'success');
+      notify('warning', 'syncing', undefined, { id: 'sync', variant: 'queue', durationMs: 86400000 });
+      notify('error', 'queued error');
+    });
+    const cards = host.renderer().root.findAllByType('article');
+    assert.equal(cards.length, 4);
+    assert.equal(host.renderer().root.findAllByProps({ className: 'notice-toast__progress' }).length, 3);
+    assert.equal(host.renderer().root.findAllByProps({ className: 'notice-toast__queue-bar' }).length, 1);
+    act(() => host.renderer().root.findByProps({ children: '全部关闭' }).props.onClick());
+    assert.equal(host.renderer().root.findAllByType('article').length, 0);
+    assert.equal(host.timers.size, 0);
+    act(() => notify('success', 'later notice'));
+    assert.equal(host.renderer().root.findByType('article').findByType('p').children.join(''), 'later notice');
+  } finally {
+    host.cleanup();
+  }
+});

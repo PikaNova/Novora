@@ -202,7 +202,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
       await action();
       if (reload) await refresh();
     } catch (e) {
-      notify('error', e instanceof Error ? e.message : '操作失败', '备份操作失败', { durationMs: 0 });
+      notify('error', e instanceof Error ? e.message : '操作失败', '备份操作失败');
     } finally {
       setBusy(false);
       setBusyMessage('');

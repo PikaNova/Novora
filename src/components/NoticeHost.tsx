@@ -45,6 +45,15 @@ export default function NoticeHost() {
     timersRef.current.delete(id);
   };
 
+  const clearAll = () => {
+    timersRef.current.forEach((timer) => window.clearTimeout(timer.timeoutId));
+    timersRef.current.clear();
+    queuedRef.current = [];
+    hoveredRef.current.clear();
+    focusedRef.current.clear();
+    setVisible([]);
+  };
+
   const removeVisible = (id: string, updatedAt?: number) => {
     const current = itemsRef.current.find((item) => item.id === id);
     if (!current || (updatedAt !== undefined && current.updatedAt !== updatedAt)) return;
@@ -192,8 +201,15 @@ export default function NoticeHost() {
           </article>
         );
       })}
-      {queuedRef.current.length > 0 && (
-        <span className="notice-host__queued">还有 {queuedRef.current.length} 条提醒等待显示</span>
+      {items.length + queuedRef.current.length > 1 && (
+        <div className="notice-host__actions">
+          {queuedRef.current.length > 0 && (
+            <span className="notice-host__queued">还有 {queuedRef.current.length} 条提醒等待显示</span>
+          )}
+          <button type="button" onClick={clearAll}>
+            全部关闭
+          </button>
+        </div>
       )}
     </div>
   );

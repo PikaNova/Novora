@@ -49,10 +49,31 @@
   background: #69d68e;
 }
 
-.notice-host__queued {
+.notice-host__actions {
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: #171b20;
   color: #c6cdd4;
   font-size: 12px;
+  pointer-events: auto;
+}
+
+.notice-host__actions button {
+  padding: 3px 5px;
+  border: 0;
+  background: transparent;
+  color: #f6f8fa;
+  cursor: pointer;
+  font: inherit;
+}
+
+.notice-host__actions button:hover,
+.notice-host__actions button:focus-visible {
+  text-decoration: underline;
 }
 
 .notice-toast > svg {
@@ -285,6 +306,6 @@
 
   .notice-toast__progress {
     animation: none;
-    transform: scaleX(0);
+    transform: none;
   }
 }
