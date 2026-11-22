@@ -72,6 +72,10 @@ let lastExamApiError: ApiError | null = null;
 let lastAuthApiError: ApiError | null = null;
 let generatedRecoveryKey: string | null = null;
 
+const SAVE_RATE_LIMITED_MAX_ATTEMPTS = 4;
+const SAVE_RATE_LIMITED_FALLBACK_WAIT_MS = 900;
+const SAVE_RATE_LIMITED_MAX_WAIT_MS = 5_000;
+
 export function getLastExamApiError(): ApiError | null {
   return lastExamApiError;
 }
@@ -676,16 +680,30 @@ async function saveExamsToServerNow(input: SaveExamsInput): Promise<SaveExamsRes
   }
 }
 
+function saveRateLimitedWaitMs(retryAfterMs: number | undefined): number {
+  const suggested = retryAfterMs && retryAfterMs > 0 ? retryAfterMs : SAVE_RATE_LIMITED_FALLBACK_WAIT_MS;
+  return Math.min(SAVE_RATE_LIMITED_MAX_WAIT_MS, suggested);
+}
+
+function waitForSaveRetry(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** 经全局 syncQueue 排队（高优先级）：与设备写入共享同一最小请求间隔，避免并发打爆 Neon 免费额度。 */
 export async function saveExamsToServer(input: SaveExamsInput): Promise<SaveExamsResult> {
   // 有写入就作废快照复用窗口：否则紧接着的读取可能拿回写之前的快照。
   invalidateExamSnapshotReuse();
-  return runQueued(() => saveExamsToServerNow(input), {
-    priority: 'high',
-    key: input.clientQueueKey,
-    label: input.clientSyncLabel ?? '保存考试安排',
-    supersededValue: input.clientQueueKey ? null : undefined,
-  });
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await runQueued(() => saveExamsToServerNow(input), {
+      priority: 'high',
+      key: input.clientQueueKey,
+      label: input.clientSyncLabel ?? '保存考试安排',
+      supersededValue: input.clientQueueKey ? null : undefined,
+    });
+    const error = result && typeof result === 'object' && result.kind === 'error' ? result.error : null;
+    if (error?.code !== 'RATE_LIMITED' || attempt >= SAVE_RATE_LIMITED_MAX_ATTEMPTS) return result;
+    await waitForSaveRetry(saveRateLimitedWaitMs(error.retryAfterMs));
+  }
 }
 
 /** V3：失败时写入 localStorage 草稿，下次打开管理页可提示恢复。同样经全局队列排队（普通优先级）。 */
