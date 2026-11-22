@@ -74,7 +74,7 @@ test('GitHub connection initializes an empty repository with one root commit and
       });
     if (url.endsWith('/branches/trunk')) return new Response(null, { status: 404 });
     if (url.endsWith('/branches?per_page=1')) return Response.json([]);
-    if (url.endsWith('/git/ref/heads/trunk')) return new Response(null, { status: 404 });
+    if (url.endsWith('/git/ref/heads/trunk')) return new Response(null, { status: 409 });
     if (url.endsWith('/git/blobs')) return Response.json({ sha: 'readme-blob' });
     if (url.endsWith('/git/trees')) return Response.json({ sha: 'root-tree' });
     if (url.endsWith('/git/commits')) return Response.json({ sha: 'root-commit' });

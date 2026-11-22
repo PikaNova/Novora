@@ -237,7 +237,8 @@ async function initializeEmptyGitHubRepository(config: GitHubBackupConfig, fetch
     await githubRequest(config, `${apiBase}/ref/heads/${branchRefPath(config.branch)}`, {}, fetcher);
     return;
   } catch (error) {
-    if (!(error instanceof BackupError) || error.status !== 404) throw error;
+    // GitHub returns 409 ("Git Repository is empty") before the first commit.
+    if (!(error instanceof BackupError) || (error.status !== 404 && error.status !== 409)) throw error;
   }
   const readme = await githubRequest<{ sha: string }>(
     config,
