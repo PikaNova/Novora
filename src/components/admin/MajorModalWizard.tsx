@@ -1,5 +1,5 @@
 // 大型考试新建/重命名向导弹窗（含 AI 导入引导）。状态与提交逻辑由 AdminPage 持有。
-import type { HTMLAttributes } from 'react';
+import type { HTMLAttributes, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import AdminModalPortal from '../AdminModalPortal';
 import AdminWizardSteps, { AdminWorkflowClose } from '../AdminWizardSteps';
@@ -49,6 +49,10 @@ export type MajorModalWizardProps = {
   onClose?: () => void;
   /** 当前草稿的记录 id：第 3 步用它做发布前检查（设备在线情况，仅提示）。 */
   recordId?: string;
+  /** 新建流程在考试编辑页内连续展开；重命名等设置仍使用弹窗形态。 */
+  pageMode?: boolean;
+  /** 页面模式第 2 步承载的完整大型考试编辑器。 */
+  editorContent?: ReactNode;
 };
 
 export function MajorModalWizard({
@@ -76,6 +80,8 @@ export function MajorModalWizard({
   onFinish,
   onClose,
   recordId,
+  pageMode = false,
+  editorContent,
 }: MajorModalWizardProps) {
   const closeModal = onClose ?? (() => setMajorModal(null));
   // 发布前检查（T-286-01）：只提示设备在线情况，不阻断发布。
@@ -104,108 +110,114 @@ export function MajorModalWizard({
   const missingTime = enabledItems.length - timedItems.length;
   const canPublish = enabledItems.length > 0 && missingTime === 0 && windowStart != null && windowEnd != null;
 
-  return (
-    <AdminModalPortal className="admin-modal-overlay" {...backdropProps(closeModal)}>
-      <div className="admin-modal admin-modal--wide admin-modal--workflow" onClick={(e) => e.stopPropagation()}>
-        <h2 className="admin-modal__title admin-workflow-head">
-          {majorModal.next === 'import'
-            ? '先填写考试标题'
-            : majorModal.mode === 'add'
-              ? '新建大型考试'
-              : '大型考试设置'}
-        </h2>
-        <AdminWorkflowClose
-          onClick={() => {
-            closeModal();
-            setMajorError('');
-          }}
+  const shell = (
+    <div
+      className={`admin-modal admin-modal--wide admin-modal--workflow${pageMode ? ' admin-major-flow-page' : ''}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <h2 className="admin-modal__title admin-workflow-head">
+        {majorModal.next === 'import' ? '先填写考试标题' : majorModal.mode === 'add' ? '新建大型考试' : '大型考试设置'}
+      </h2>
+      <AdminWorkflowClose
+        onClick={() => {
+          closeModal();
+          setMajorError('');
+        }}
+      />
+      <div className="admin-workflow-layout">
+        <AdminWizardSteps
+          active={majorModalStep}
+          steps={
+            isAddFlow
+              ? [
+                  { label: '考试名称', hint: '填写清晰的考试标题' },
+                  { label: '适用范围', hint: '确认下发年级' },
+                  { label: '科目与时间', hint: '安排各科场次' },
+                  { label: '确认', hint: '检查后保存或发布' },
+                ]
+              : [
+                  { label: '考试名称', hint: '填写清晰的考试标题' },
+                  { label: '适用范围', hint: '确认下发年级' },
+                ]
+          }
+          summary={
+            <>
+              <span>大型考试</span>
+              <strong>{majorModal.name || '尚未命名'}</strong>
+              <span>
+                {majorModal.targetGradeIds.length
+                  ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
+                  : '全校统一'}
+              </span>
+            </>
+          }
         />
-        <div className="admin-workflow-layout">
-          <AdminWizardSteps
-            active={majorModalStep}
-            steps={
-              isAddFlow
-                ? [
-                    { label: '考试名称', hint: '填写清晰的考试标题' },
-                    { label: '适用范围', hint: '确认下发年级' },
-                    { label: '科目与时间', hint: '安排各科场次' },
-                    { label: '确认', hint: '检查后保存或发布' },
-                  ]
-                : [
-                    { label: '考试名称', hint: '填写清晰的考试标题' },
-                    { label: '适用范围', hint: '确认下发年级' },
-                  ]
-            }
-            summary={
-              <>
-                <span>大型考试</span>
-                <strong>{majorModal.name || '尚未命名'}</strong>
-                <span>
-                  {majorModal.targetGradeIds.length
-                    ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
-                    : '全校统一'}
-                </span>
-              </>
-            }
-          />
-          <div className="admin-workflow-content" key={majorModalStep}>
-            {majorModalStep === 0 && (
-              <div className="admin-workflow-pane">
-                {majorModal.next === 'import' && (
-                  <p className="admin-modal__body">
-                    当前年级还没有大型考试。先填写标题，创建后将生成对应的 AI 识图提示词。
-                  </p>
-                )}
-                <label className="admin-label">
-                  考试名称
-                  <input
-                    className="admin-input"
-                    autoFocus
-                    value={majorModal.name}
-                    onChange={(e) => setMajorModal((p) => p && { ...p, name: e.target.value })}
-                    placeholder="如：2026年高考 / 高三一模"
-                  />
-                </label>
-              </div>
-            )}
-            {majorModalStep === 1 && (
-              <div className="admin-workflow-pane">
-                <label className="admin-label">
-                  <span className="with-help-tip">
-                    适用范围
-                    <HelpTip title="适用范围">默认归属当前年级；全校统一考试会出现在所有年级绑定设备上。</HelpTip>
-                  </span>
-                  <InlineSelect
-                    className="admin-input"
-                    value={majorModal.targetGradeIds.length ? majorModal.targetGradeIds[0] : 'all'}
-                    onChange={(value) =>
-                      setMajorModal((p) => p && { ...p, targetGradeIds: value === 'all' ? [] : [value] })
-                    }
-                    options={[
-                      ...(hasAllScope ? [{ value: 'all', label: '全校统一' }] : []),
-                      ...visibleGrades.map((grade) => ({ value: grade.id, label: grade.name })),
-                    ]}
-                  />
-                </label>
-                <div className="admin-workflow-review">
-                  <span>
-                    考试名称<strong>{majorModal.name}</strong>
-                  </span>
-                  <span>
-                    显示范围
-                    <strong>
-                      {majorModal.targetGradeIds.length
-                        ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
-                        : '全校统一'}
-                    </strong>
-                  </span>
-                </div>
-                <p className="admin-major-card__hint">
-                  后台切换考试只改变编辑对象，不会覆盖大屏；客户端按绑定年级自动匹配。
+        <div className="admin-workflow-content" key={majorModalStep}>
+          {majorModalStep === 0 && (
+            <div className="admin-workflow-pane">
+              {majorModal.next === 'import' && (
+                <p className="admin-modal__body">
+                  当前年级还没有大型考试。先填写标题，创建后将生成对应的 AI 识图提示词。
                 </p>
+              )}
+              <label className="admin-label">
+                考试名称
+                <input
+                  className="admin-input"
+                  autoFocus
+                  value={majorModal.name}
+                  onChange={(e) => setMajorModal((p) => p && { ...p, name: e.target.value })}
+                  placeholder="如：2026年高考 / 高三一模"
+                />
+              </label>
+            </div>
+          )}
+          {majorModalStep === 1 && (
+            <div className="admin-workflow-pane">
+              <label className="admin-label">
+                <span className="with-help-tip">
+                  适用范围
+                  <HelpTip title="适用范围">默认归属当前年级；全校统一考试会出现在所有年级绑定设备上。</HelpTip>
+                </span>
+                <InlineSelect
+                  className="admin-input"
+                  value={majorModal.targetGradeIds.length ? majorModal.targetGradeIds[0] : 'all'}
+                  onChange={(value) =>
+                    setMajorModal((p) => p && { ...p, targetGradeIds: value === 'all' ? [] : [value] })
+                  }
+                  options={[
+                    ...(hasAllScope ? [{ value: 'all', label: '全校统一' }] : []),
+                    ...visibleGrades.map((grade) => ({ value: grade.id, label: grade.name })),
+                  ]}
+                />
+              </label>
+              <div className="admin-workflow-review">
+                <span>
+                  考试名称<strong>{majorModal.name}</strong>
+                </span>
+                <span>
+                  显示范围
+                  <strong>
+                    {majorModal.targetGradeIds.length
+                      ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
+                      : '全校统一'}
+                  </strong>
+                </span>
               </div>
-            )}
-            {majorModalStep === 2 && (
+              <p className="admin-major-card__hint">
+                后台切换考试只改变编辑对象，不会覆盖大屏；客户端按绑定年级自动匹配。
+              </p>
+            </div>
+          )}
+          {majorModalStep === 2 &&
+            (pageMode && editorContent ? (
+              <div className="admin-workflow-editor-page">
+                <p className="admin-workflow-editor-page__intro">
+                  草稿已创建。请在下面完成科目与时间，批量添加、AI / JSON 导入和删除确认会在需要时打开弹窗。
+                </p>
+                {editorContent}
+              </div>
+            ) : (
               <div className="admin-workflow-pane">
                 <div className="major-wizard-actions">
                   <button className="admin-btn" type="button" disabled={!canManageItems} onClick={onOpenEditor}>
@@ -286,51 +298,52 @@ export function MajorModalWizard({
                   <p className="admin-error">还有 {missingTime} 个启用科目没有完整时间，补齐后才能发布。</p>
                 )}
               </div>
-            )}
-            {majorModalStep === 3 && (
-              <div className="admin-workflow-pane">
-                <ul className="major-wizard-checklist">
-                  <li className={majorModal.name.trim() ? 'is-ok' : 'is-bad'}>
-                    考试名称：{majorModal.name.trim() || '未填写'}
+            ))}
+          {majorModalStep === 3 && (
+            <div className="admin-workflow-pane">
+              <ul className="major-wizard-checklist">
+                <li className={majorModal.name.trim() ? 'is-ok' : 'is-bad'}>
+                  考试名称：{majorModal.name.trim() || '未填写'}
+                </li>
+                <li className={majorModal.targetGradeIds.length || hasAllScope ? 'is-ok' : 'is-bad'}>
+                  适用范围：
+                  {majorModal.targetGradeIds.length
+                    ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
+                    : '全校统一'}
+                </li>
+                <li className={enabledItems.length > 0 ? 'is-ok' : 'is-bad'}>
+                  启用科目：{enabledItems.length} 科{enabledItems.length === 0 ? '（至少 1 科）' : ''}
+                </li>
+                <li className={missingTime === 0 && enabledItems.length > 0 ? 'is-ok' : 'is-bad'}>
+                  科目时间：
+                  {enabledItems.length === 0
+                    ? '无启用科目'
+                    : missingTime === 0
+                      ? '完整'
+                      : `${missingTime} 科缺少起止时间`}
+                </li>
+                <li className={windowStart != null && windowEnd != null ? 'is-ok' : 'is-bad'}>
+                  考试窗口：
+                  {windowStart != null && windowEnd != null
+                    ? `${formatDateTimeInZone(windowStart)} → ${formatDateTimeInZone(windowEnd)}`
+                    : '无法计算（缺科目时间）'}
+                </li>
+                {precheckWarnings.map((warning) => (
+                  <li key={warning} className="is-warn">
+                    设备在线：{warning}（可以直接发布，设备上线后会收到）
                   </li>
-                  <li className={majorModal.targetGradeIds.length || hasAllScope ? 'is-ok' : 'is-bad'}>
-                    适用范围：
-                    {majorModal.targetGradeIds.length
-                      ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
-                      : '全校统一'}
-                  </li>
-                  <li className={enabledItems.length > 0 ? 'is-ok' : 'is-bad'}>
-                    启用科目：{enabledItems.length} 科{enabledItems.length === 0 ? '（至少 1 科）' : ''}
-                  </li>
-                  <li className={missingTime === 0 && enabledItems.length > 0 ? 'is-ok' : 'is-bad'}>
-                    科目时间：
-                    {enabledItems.length === 0
-                      ? '无启用科目'
-                      : missingTime === 0
-                        ? '完整'
-                        : `${missingTime} 科缺少起止时间`}
-                  </li>
-                  <li className={windowStart != null && windowEnd != null ? 'is-ok' : 'is-bad'}>
-                    考试窗口：
-                    {windowStart != null && windowEnd != null
-                      ? `${formatDateTimeInZone(windowStart)} → ${formatDateTimeInZone(windowEnd)}`
-                      : '无法计算（缺科目时间）'}
-                  </li>
-                  {precheckWarnings.map((warning) => (
-                    <li key={warning} className="is-warn">
-                      设备在线：{warning}（可以直接发布，设备上线后会收到）
-                    </li>
-                  ))}
-                </ul>
-                <p className="admin-modal__body">
-                  保存为草稿会留在「考试安排」的草稿区；保存并发布会立刻下发到对应范围的教室大屏。
-                </p>
-              </div>
-            )}
-          </div>
+                ))}
+              </ul>
+              <p className="admin-modal__body">
+                当前考试会保存在「考试安排」的草稿区；点击「保存并发布」后，会立刻下发到对应范围的教室大屏。
+              </p>
+            </div>
+          )}
         </div>
-        {majorError && <div className="admin-error">{majorError}</div>}
-        <div className="admin-modal__actions">
+      </div>
+      {majorError && <div className="admin-error">{majorError}</div>}
+      <div className="admin-modal__actions">
+        {!(pageMode && majorModalStep === 2 && editorContent) && (
           <button
             className="admin-btn"
             onClick={() => {
@@ -344,58 +357,62 @@ export function MajorModalWizard({
           >
             {majorModalStep ? '上一步' : '取消'}
           </button>
-          {majorModalStep === 0 ? (
-            <button
-              className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-              onClick={() => {
-                if (!majorModal.name.trim()) {
-                  setMajorError('请输入大型考试名称');
-                  return;
-                }
-                setMajorError('');
-                setMajorModalStep(1);
-              }}
-            >
-              下一步
-            </button>
-          ) : majorModalStep === 1 && isAddFlow ? (
-            <button
-              className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-              onClick={onCreateAndContinue}
-            >
-              创建并继续
-            </button>
-          ) : majorModalStep === 1 ? (
-            <button
-              className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-              onClick={() => commitMajorModal(() => setImportOpen(true))}
-            >
-              {majorModal.next === 'import' ? '创建并继续导入' : '确认保存'}
-            </button>
-          ) : majorModalStep === 2 ? (
-            <button
-              className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-              onClick={() => setMajorModalStep(3)}
-            >
-              下一步
-            </button>
-          ) : (
-            <>
-              {/* 新约定：创建即发布，所以这里没有「存为草稿」。
+        )}
+        {majorModalStep === 0 ? (
+          <button
+            className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
+            onClick={() => {
+              if (!majorModal.name.trim()) {
+                setMajorError('请输入大型考试名称');
+                return;
+              }
+              setMajorError('');
+              setMajorModalStep(1);
+            }}
+          >
+            下一步
+          </button>
+        ) : majorModalStep === 1 && isAddFlow ? (
+          <button className="admin-btn admin-btn--primary admin-workflow-actions-spacer" onClick={onCreateAndContinue}>
+            创建并继续
+          </button>
+        ) : majorModalStep === 1 ? (
+          <button
+            className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
+            onClick={() => commitMajorModal(() => setImportOpen(true))}
+          >
+            {majorModal.next === 'import' ? '创建并继续导入' : '确认保存'}
+          </button>
+        ) : majorModalStep === 2 ? (
+          <button
+            className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
+            onClick={() => setMajorModalStep(3)}
+          >
+            下一步
+          </button>
+        ) : (
+          <>
+            {/* 新约定：创建即发布，所以这里没有「存为草稿」。
                   科目时间没补齐时按钮禁用（canPublish），补齐后一次确认直接发布。 */}
-              <button
-                className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-                type="button"
-                disabled={!canPublish || publishBusy}
-                title={canPublish ? undefined : '补齐科目与时间后才能发布'}
-                onClick={() => onFinish(true)}
-              >
-                {publishBusy ? '正在发布…' : '保存并发布'}
-              </button>
-            </>
-          )}
-        </div>
+            <button
+              className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
+              type="button"
+              disabled={!canPublish || publishBusy}
+              title={canPublish ? undefined : '补齐科目与时间后才能发布'}
+              onClick={() => onFinish(true)}
+            >
+              {publishBusy ? '正在发布…' : '保存并发布'}
+            </button>
+          </>
+        )}
       </div>
+    </div>
+  );
+  return pageMode ? (
+    shell
+  ) : (
+    <AdminModalPortal className="admin-modal-overlay" {...backdropProps(closeModal)}>
+      {shell}
     </AdminModalPortal>
   );
 }

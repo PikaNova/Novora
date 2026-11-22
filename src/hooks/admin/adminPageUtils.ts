@@ -50,31 +50,9 @@ export function phase(item: ExamItem): 'waiting' | 'ongoing' | 'ended' {
 }
 
 /**
- * 新建向导第 3 步那条右下角提示是否显示。
- *
- * 它是回到向导「确认」步骤的唯一入口：提示一旦被关掉，用户就只能去考试安排里重新找这场
- * 草稿，所以它必须常驻，只在向导弹窗自己打开时让位。草稿被删掉时（用户在考试安排里删了
- * 它）一并撤下——否则提示条上的「下一步」会把当时正在编辑的另一场考试当成它来发布。
- */
-export function shouldShowWizardDraftHint(input: {
-  draftCreated: boolean;
-  /** 第 1 步建出来的草稿 id；还没记下来时传空串。 */
-  draftId: string;
-  draftExists: boolean;
-  modalOpen: boolean;
-  tabIsExam: boolean;
-}): boolean {
-  if (!input.draftCreated || input.modalOpen || !input.tabIsExam) return false;
-  // 刚建完草稿的那一帧还没记下 id，先显示；记下之后草稿不在了就撤下。
-  return !input.draftId || input.draftExists;
-}
-
-/**
  * 向导「刚打开」时要不要把步骤打回第一步。
  *
- * 两种打开方式要分开看：用户新开向导要回到第一步；而草稿提示条「下一步」这条**恢复**路径
- * 会自己把步骤设成确认步，必须保留——否则它每次都被压回「考试名称」，
- * 用户填完科目就再也回不到确认与发布。
+ * 新开流程回到第一步；刷新后恢复未完成流程时保留调用方设置的当前步骤。
  */
 export function shouldResetWizardStepOnOpen(input: {
   opened: boolean;
@@ -88,7 +66,7 @@ export function shouldResetWizardStepOnOpen(input: {
 
 const WIZARD_DRAFT_STORAGE_KEY = 'novora_wizard_draft_v1';
 
-/** 向导第 3 步的挂起状态：只要这几个字段就够在刷新后恢复流程。 */
+/** 新建流程的挂起状态：只要这几个字段就够在刷新后恢复流程。 */
 export type PendingWizardDraft = {
   id: string;
   name: string;

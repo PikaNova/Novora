@@ -1,5 +1,6 @@
 import React from 'react';
 import Mascot from '../Mascot';
+import MajorTimelinePreview from './MajorTimelinePreview';
 import InlineSelect from '../InlineSelect';
 import SubjectIcon from '../SubjectIcon';
 import { AlertTriangle, CalendarDays, CircleHelp } from 'lucide-react';
@@ -530,6 +531,7 @@ export default function MajorTabPanel(props: MajorTabPanelProps) {
             </button>
           </div>
         )}
+        <MajorTimelinePreview items={items} />
         {items.length === 0 ? (
           <div className="admin-empty">
             <Mascot className="mascot-empty" size={64} alt="" />

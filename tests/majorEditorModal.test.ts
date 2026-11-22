@@ -45,7 +45,7 @@ function pressEscape(): void {
   for (const handler of [...keydownHandlers]) handler({ key: 'Escape' });
 }
 
-function mountModal(options: { nestedModalOpen?: boolean } = {}) {
+function mountModal(options: { nestedModalOpen?: boolean; pageMode?: boolean } = {}) {
   const closeCalls: number[] = [];
   let renderer: TestRenderer.ReactTestRenderer | undefined;
   act(() => {
@@ -54,6 +54,7 @@ function mountModal(options: { nestedModalOpen?: boolean } = {}) {
         title: '编辑考试 · 444',
         hint: '改完直接关闭即可',
         nestedModalOpen: options.nestedModalOpen === true,
+        pageMode: options.pageMode === true,
         onClose: () => closeCalls.push(Date.now()),
         children: React.createElement('span', { className: 'panel-stub' }, '分考试面板'),
       }),
@@ -160,6 +161,28 @@ test('编辑器弹窗：点遮罩关闭，点弹窗内部不关闭', () => {
       overlay.props.onClick(backdrop);
     });
     assert.equal(closeCount(), 1, '点遮罩应该关');
+  } finally {
+    unmount(renderer);
+  }
+});
+
+test('考试编辑页：使用页面壳，不渲染遮罩并保留返回动作', () => {
+  const { renderer, closeCount } = mountModal({ pageMode: true });
+  try {
+    const page = renderer.root.findAll((instance) =>
+      String(instance.props.className ?? '').includes('admin-editor-page'),
+    )[0];
+    assert.ok(page, '页面模式要使用完整编辑页壳');
+    assert.equal(
+      renderer.root.findAll((instance) => String(instance.props.className ?? '').includes('admin-modal-overlay'))
+        .length,
+      0,
+      '页面模式不应挂遮罩层',
+    );
+    const closeButton = renderer.root.findAllByType('button')[0];
+    assert.equal(closeButton.props['aria-label'], '返回考试中心');
+    act(() => closeButton.props.onClick());
+    assert.equal(closeCount(), 1);
   } finally {
     unmount(renderer);
   }

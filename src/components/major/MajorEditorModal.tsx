@@ -18,6 +18,7 @@ export default function MajorEditorModal({
   nestedModalOpen,
   onClose,
   children,
+  pageMode = false,
 }: {
   title: string;
   hint?: string;
@@ -28,6 +29,8 @@ export default function MajorEditorModal({
   nestedModalOpen: boolean;
   onClose: () => void;
   children: ReactNode;
+  /** Render the shared editor panel as the /admin/exam/editor page. */
+  pageMode?: boolean;
 }) {
   const backdropProps = useBackdropDismiss();
 
@@ -42,18 +45,23 @@ export default function MajorEditorModal({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [nestedModalOpen, onClose]);
 
-  return (
-    <AdminModalPortal className="admin-modal-overlay admin-modal-overlay--editor" {...backdropProps(onClose)}>
-      <div className="admin-modal admin-modal--editor" onClick={(event) => event.stopPropagation()}>
-        <div className="admin-editor-modal__head">
-          <div className="admin-editor-modal__title">
-            <strong>{title}</strong>
-            {hint && <small>{hint}</small>}
-          </div>
-          <AdminWorkflowClose onClick={onClose} label="关闭编辑器" />
+  const content = (
+    <div className={`admin-modal admin-modal--editor${pageMode ? ' admin-editor-page' : ''}`}>
+      <div className="admin-editor-modal__head">
+        <div className="admin-editor-modal__title">
+          <strong>{title}</strong>
+          {hint && <small>{hint}</small>}
         </div>
-        <div className="admin-editor-modal__body">{children}</div>
+        <AdminWorkflowClose onClick={onClose} label={pageMode ? '返回考试中心' : '关闭编辑器'} />
       </div>
+      <div className="admin-editor-modal__body">{children}</div>
+    </div>
+  );
+  return pageMode ? (
+    content
+  ) : (
+    <AdminModalPortal className="admin-modal-overlay admin-modal-overlay--editor" {...backdropProps(onClose)}>
+      <div onClick={(event) => event.stopPropagation()}>{content}</div>
     </AdminModalPortal>
   );
 }

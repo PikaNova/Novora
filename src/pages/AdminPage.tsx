@@ -50,7 +50,6 @@ import {
   fmtAnnTime,
   phase,
   readPendingWizardDraft,
-  shouldShowWizardDraftHint,
   syncMajorStateRef,
   writePendingWizardDraft,
 } from '../hooks/admin/adminPageUtils';
@@ -172,18 +171,11 @@ export default function AdminPage() {
   const [recoveryConfigured, setRecoveryConfigured] = useState<boolean | null>(null);
   const [adminNow, setAdminNow] = useState(() => nowMs());
   const [publishBusy, setPublishBusy] = useState(false);
-  /**
-   * 「分考试编辑器」的弹窗开关。编辑器面板本体（MajorTabPanel）与整页兜底
-   * （深链 /admin/exam/editor）都不变，弹窗只是它的第二个容器：
-   * 从考试中心或向导进来时叠在当前视图上，关掉即回到原处。
-   */
-  const [editorModalOpen, setEditorModalOpen] = useState(false);
-  // 向导第 1 步会把草稿写进库、收起弹窗并直接进编辑器；用这个标记避免重复建草稿，
-  // 同时记住这次的填写内容（wizardSnapshotRef），好在右下角提示里点「下一步」回到确认步骤。
+  // 新建流程创建草稿后继续留在考试编辑页，直到确认保存或发布。
   const [wizardDraftCreated, setWizardDraftCreated] = useState(false);
   // 向导创建后的唯一编辑目标。不能从 selectedGradeId/列表首项反推，否则跨年级创建时会串场。
   const [wizardTargetMajorId, setWizardTargetMajorId] = useState('');
-  /** 第 1 步建出来的那条草稿 id；用户之后在编辑器里切换考试时，提示条仍指向它。 */
+  /** 第 1 步建出来的那条草稿 id，用于刷新后恢复连续流程。 */
   const wizardDraftIdRef = useRef('');
   const wizardSnapshotRef = useRef<NonNullable<MajorModal> | null>(null);
   useEffect(() => {
@@ -619,9 +611,7 @@ export default function AdminPage() {
   };
 
   /**
-   * 刷新后恢复「向导还没走完」的状态。向导的快照与标记只在内存里，Service Worker 更新
-   * 或手动刷新都会丢；丢了以后提示条不再出现、`resumeMajorWizard` 也因快照为空静默返回，
-   * 用户编辑完科目就回不到确认步骤（新流程下草稿已无发布入口）。
+   * 刷新后恢复尚未完成的新建流程，避免已有草稿失去确认与发布入口。
    */
   useEffect(() => {
     const pending = readPendingWizardDraft();
@@ -630,13 +620,13 @@ export default function AdminPage() {
     setWizardTargetMajorId(pending.id);
     wizardSnapshotRef.current = { mode: 'add', name: pending.name, targetGradeIds: pending.targetGradeIds };
     setWizardDraftCreated(true);
-  }, []);
+    keepWizardStepOnNextOpen();
+    setMajorModal({ mode: 'add', name: pending.name, targetGradeIds: pending.targetGradeIds });
+    setMajorModalStep(2);
+    navigate(adminSectionUrl({ tab: 'exam', view: 'editor', search: location.search }), { replace: true });
+  }, [keepWizardStepOnNextOpen, location.search, navigate, setMajorModal, setMajorModalStep]);
 
-  /**
-   * 向导第 3 步建的草稿：先记住它的 id（并落到 localStorage，供刷新后恢复），用户之后在
-   * 编辑器里切换考试时提示条也不会指错；一旦这条草稿被删掉（用户在考试安排里删了它），
-   * 立刻结束向导流程——否则提示条上的「下一步」会把当时正在编辑的另一场考试当成它来发布。
-   */
+  /** 向导创建的草稿：记住 id 并写入 localStorage，供刷新后恢复连续流程。 */
   useEffect(() => {
     // 标记为 false 时不在这里清 ref/storage：挂起状态要活到向导真正结束（发布、取消、草稿被删），
     // 而这些路径都会显式清理；在这里清会误伤「刷新后刚恢复」的那一帧。
@@ -686,13 +676,21 @@ export default function AdminPage() {
     const refreshSnapshot = async (event: Event) => {
       const version = Number((event as CustomEvent<{ version?: unknown }>).detail?.version);
       if (!Number.isFinite(version) || version <= appliedAdminSnapshotVersion.current) return;
-      if (pendingRef.current || getPendingExamSync() || editingRef.current || editorModalOpen || majorModal) return;
+      if (pendingRef.current || getPendingExamSync() || editingRef.current || route.examView === 'editor' || majorModal)
+        return;
       if (adminSnapshotRefreshRef.current) return;
       adminSnapshotRefreshRef.current = true;
       try {
         const remote = await fetchExamsFromServer(undefined, { fresh: true });
         if (cancelled || !remote || remote.updatedAt <= appliedAdminSnapshotVersion.current) return;
-        if (pendingRef.current || getPendingExamSync() || editingRef.current || editorModalOpen || majorModal) return;
+        if (
+          pendingRef.current ||
+          getPendingExamSync() ||
+          editingRef.current ||
+          route.examView === 'editor' ||
+          majorModal
+        )
+          return;
         const updates: Record<string, unknown> = {
           items: remote.items,
           title: remote.title,
@@ -746,7 +744,7 @@ export default function AdminPage() {
   }, [
     ready,
     adminTab,
-    editorModalOpen,
+    route.examView,
     majorModal,
     setMajors,
     setActiveMajorId,
@@ -824,6 +822,7 @@ export default function AdminPage() {
       setQuickMajorOpen(true);
       return;
     }
+    selectExamView('editor');
     setMajorModal({ mode: 'add', name: '', targetGradeIds: selectedGradeId ? [selectedGradeId] : [] });
     setWizardTargetMajorId('');
     setWizardDraftCreated(false);
@@ -849,6 +848,7 @@ export default function AdminPage() {
     writePendingWizardDraft(null);
     const createdId = commitMajorModal(() => {});
     if (!createdId) return;
+    setMajorModal(snapshot);
     setWizardTargetMajorId(createdId);
     wizardDraftIdRef.current = createdId;
     writePendingWizardDraft({
@@ -857,42 +857,7 @@ export default function AdminPage() {
       targetGradeIds: snapshot.targetGradeIds,
     });
     setWizardDraftCreated(true);
-    // 第 3 步（科目与时间）不在向导里编辑：草稿已经落库，收起向导、用编辑器弹窗填科目，
-    // 右下角留一条常驻提示；填完点提示里的「下一步」回到向导的「确认」步骤，再保存或发布。
-    // 弹窗关掉后人还停在原视图（不再换页），提示条就在原地不动。
-    setMajorModal(null);
-    setMajorModalStep(3);
-    setEditorModalOpen(true);
-  };
-  /**
-   * 提示条里的「下一步」：把向导恢复到确认步骤。
-   * 快照通常还在内存里；真丢了（例如恢复流程只找回了草稿 id）就用那条草稿本身的
-   * 名称与适用范围重建一份——确认步骤只需要这两项加科目清单，其余来自实时数据。
-   */
-  const resumeMajorWizard = () => {
-    const snapshot =
-      wizardSnapshotRef.current ??
-      (() => {
-        const draft = majors.find((item) => item.id === wizardDraftIdRef.current);
-        if (!draft) return null;
-        return { mode: 'add' as const, name: draft.name, targetGradeIds: draft.targetGradeIds ?? [] };
-      })();
-    if (!snapshot) return;
-    setWizardTargetMajorId(wizardDraftIdRef.current);
-    wizardSnapshotRef.current = snapshot;
-    setMajorError('');
-    setMajorModalStep(3);
-    // 告诉 hook：这次打开是「恢复」而不是「新开向导」，别把步骤打回第一步。
-    keepWizardStepOnNextOpen();
-    setMajorModal(snapshot);
-  };
-  /**
-   * 编辑器弹窗底部那枚「去确认并发布」：先关掉弹窗再恢复向导，
-   * 否则向导会开在弹窗之上、看起来像两层套娃。
-   */
-  const goToWizardConfirmFromEditor = () => {
-    setEditorModalOpen(false);
-    resumeMajorWizard();
+    setMajorModalStep(2);
   };
   /**
    * 复制/记录动作走的是记录接口，完成后记录列表会先更新，而后台编辑器使用的 majors 快照
@@ -1005,14 +970,11 @@ export default function AdminPage() {
     );
   };
 
-  /**
-   * 向导第 2 步的「打开编辑器 / 去编辑器逐项调整」：不再收起向导、也不再换页，
-   * 改成把编辑器弹窗叠在向导之上——关掉弹窗就回到刚才那一步，草稿与填写进度都还在。
-   * （以前这里会把向导整个关掉再跳页，回来后只能靠右下角提示条找回去。）
-   */
+  /** 向导第 2 步进入同一份考试编辑页面。 */
   const openMajorEditor = () => {
     setMajorError('');
-    setEditorModalOpen(true);
+    selectExamView('editor');
+    setMajorModalStep(2);
   };
   /**
    * 关闭创建向导（A 方案）。第 1 步「创建并继续」会把草稿真正落库，所以直接关掉就会在草稿区
@@ -1039,6 +1001,7 @@ export default function AdminPage() {
       writePendingWizardDraft(null);
       setMajorModalStep(0);
       setMajorError('');
+      selectExamView('schedule');
     };
     if (!isBlankDraft) {
       reset();
@@ -1088,9 +1051,7 @@ export default function AdminPage() {
     }
     if (target.gradeId && !changeSelectedGrade(target.gradeId)) return;
     setEditingMajorId(target.majorId);
-    // 已经在编辑器整页（深链打开）时就地切换那一场；其余场景叠弹窗，关掉即回到原视图，
-    // 筛选与滚动位置都不会丢——以前这里会换页，回来要重新找。
-    if (examViewActive !== 'editor') setEditorModalOpen(true);
+    selectExamView('editor');
   };
   // 「当前考试」态势页只带得过来考试 id 与名称，复用同一套定位逻辑，避免两处各写一份。
   const editExamFromCurrent = (majorId: string, examName: string) => openExamRecordEditor(majorId, examName);
@@ -1170,26 +1131,9 @@ export default function AdminPage() {
   const weeklyCreationLock = getAppSettings().exam.majorExamCreationLockEnabled
     ? getMajorExamLock(orderedScopedMajors.flatMap((major) => major.items))
     : { locked: false, name: '', endAt: null };
-  // 提示条上的考试名取向导建出来的那条草稿；草稿被删掉后提示条一并撤下。
-  const wizardDraftId = wizardDraftIdRef.current;
-  const wizardDraft = wizardDraftId ? majors.find((item) => item.id === wizardDraftId) : undefined;
-  const wizardDraftName = wizardDraft?.name || wizardSnapshotRef.current?.name || activeMajor?.name || '新考试';
-  const showWizardDraftHint = shouldShowWizardDraftHint({
-    draftCreated: wizardDraftCreated,
-    draftId: wizardDraftId,
-    draftExists: Boolean(wizardDraft),
-    // 左侧“设置”打开的是重命名弹窗，不应隐藏创建流程的回程入口。
-    // 只有创建向导本身打开时才让提示条让位，避免用户无法继续到确认步骤。
-    modalOpen: majorModal?.mode === 'add',
-    tabIsExam: adminTab === 'exam',
-  });
   /**
-   * 分考试编辑器面板。同一份元素用在两处：整页兜底（深链 /admin/exam/editor）与编辑器弹窗
-   * （从考试中心或向导打开）。两者互斥，不会同时挂载。
-   */
-  /**
-   * 编辑器弹窗内部还会再开一批子弹窗（批量添加 / AI 导入 / 时间选择器 / 打印预览 / 删除确认）。
-   * 它们开着时，编辑器弹窗自己的 Esc 与遮罩点击要让位，避免一次关掉两层。
+   * 编辑器内部还会再开一批子弹窗（批量添加 / AI 导入 / 时间选择器 / 打印预览 / 删除确认）。
+   * 它们开着时，页面壳自己的 Esc 处理要让位，避免一次关掉两层。
    */
   const editorNestedModalOpen = Boolean(
     majorBatchAddOpen ||
@@ -1260,9 +1204,38 @@ export default function AdminPage() {
       setDeleteTarget={setDeleteTarget}
     />
   );
-  // 向导创建草稿后，编辑器可能在年级切换状态提交前先渲染一帧；标题直接取向导目标，
-  // 避免这一帧把用户误导成正在编辑原年级的考试。保存归属仍由 editingMajorId 锁定。
-  const editorTitleMajor = wizardDraftCreated && wizardTargetMajor ? wizardTargetMajor : activeMajor;
+  const editorPageMajor = wizardDraftCreated && wizardTargetMajor ? wizardTargetMajor : activeMajor;
+  const pageWizard = majorModal?.mode === 'add' && adminTab === 'exam' && examViewActive === 'editor';
+  const majorWizardElement = majorModal && (
+    <MajorModalWizard
+      majorModal={majorModal}
+      setMajorModal={setMajorModal}
+      majorModalStep={majorModalStep}
+      setMajorModalStep={setMajorModalStep}
+      majorError={majorError}
+      setMajorError={setMajorError}
+      visibleGrades={visibleGrades}
+      hasAllScope={hasAllScope}
+      backdropProps={backdropProps}
+      commitMajorModal={commitMajorModal}
+      setImportOpen={setImportOpen}
+      items={wizardItems}
+      windowStart={majorWindow.start}
+      windowEnd={majorWindow.end}
+      canManageItems={can('major.edit')}
+      onToggleItem={setExamEnabled}
+      onRemoveItem={remove}
+      onOpenBatchAdd={() => setMajorBatchAddOpen(true)}
+      onOpenEditor={openMajorEditor}
+      onCreateAndContinue={createDraftAndContinue}
+      publishBusy={publishBusy}
+      onFinish={(publish) => void finishMajorWizard(publish)}
+      onClose={closeMajorWizard}
+      recordId={wizardActiveMajor?.id}
+      pageMode={pageWizard}
+      editorContent={pageWizard && wizardDraftCreated ? majorTabPanelElement : undefined}
+    />
+  );
 
   return (
     <div className="admin-page">
@@ -1443,6 +1416,20 @@ export default function AdminPage() {
                   subjectTrackModeEnabled={subjectTrackModeEnabled}
                   onWeeklyOccurrenceAction={can('weekly.edit') ? applyWeeklyOccurrenceAction : undefined}
                 />
+              ) : adminTab === 'exam' && examViewActive === 'editor' ? (
+                pageWizard ? (
+                  majorWizardElement
+                ) : (
+                  <MajorEditorModal
+                    title={`编辑考试 · ${editorPageMajor?.name || '未命名考试'}`}
+                    hint="修改会自动保存并同步到云"
+                    nestedModalOpen={editorNestedModalOpen}
+                    onClose={() => selectExamView('schedule')}
+                    pageMode
+                  >
+                    {majorTabPanelElement}
+                  </MajorEditorModal>
+                )
               ) : adminTab === 'classes' ? (
                 <ClassManagementPanel
                   grades={visibleGrades}
@@ -1486,35 +1473,6 @@ export default function AdminPage() {
         </div>
       </div>
       <AdminMobileNav adminTab={adminTab} can={can} onSelectAdminTab={selectAdminTab} onOpenMyAccount={openMyAccount} />
-      {/*
-        新建向导第 3 步：科目与时间在编辑器里填，弹窗先收起。这条右下角提示是回到向导
-        「确认」步骤的唯一入口，所以它必须常驻——以前带「知道了」可以关掉，关掉之后
-        用户就再也回不到下一步，只能去考试安排里重新找这场草稿。
-        编辑器之外的考试中心板块也保留，用户顺手去查别的考试时不会丢掉回程路。
-      */}
-      {/*
-        提醒层：永远在弹窗之上（--z-reminder），并且必须走 NoticePortal 挂到 body——
-        挂在页面树里会被页面自己的层叠上下文压在弹窗下面，z-index 再高也点不到。
-      */}
-      {showWizardDraftHint && (
-        <NoticePortal>
-          <div className="admin-draft-hint" role="status" aria-live="polite">
-            <div className="admin-draft-hint__body">
-              <strong>「{wizardDraftName}」的科目还没填完</strong>
-              <span>
-                {examViewActive === 'editor'
-                  ? '在编辑器里添加或修改科目与时间，编辑完成后点「下一步」继续确认并发布。'
-                  : '回到「编辑考试」继续填科目与时间，或直接点「下一步」回到向导的确认步骤。'}
-              </span>
-            </div>
-            <div className="admin-draft-hint__actions">
-              <button className="admin-btn admin-btn--primary" type="button" onClick={goToWizardConfirmFromEditor}>
-                下一步
-              </button>
-            </div>
-          </div>
-        </NoticePortal>
-      )}
       {gradeAdminSetupPromptOpen && (
         <GradeAdminSetupPromptModal
           visibleGrades={visibleGrades}
@@ -1522,49 +1480,7 @@ export default function AdminPage() {
           setAdminTab={setAdminTab}
         />
       )}
-      {/*
-        编辑器弹窗：考试中心的行、日程轴的行、当前考试面板、向导第 2 步都打开这一份面板。
-        关掉即回到原视图（筛选与滚动位置不动）；深链 /admin/exam/editor 仍然是整页兜底，
-        所以这里用 examViewActive 互斥，避免同一份面板同时挂载两次。
-      */}
-      {editorModalOpen && examViewActive !== 'editor' && (
-        <MajorEditorModal
-          title={`编辑考试 · ${editorTitleMajor?.name || '未命名考试'}`}
-          hint="科目与时间改完直接关闭即可，修改会自动保存并同步到云"
-          nestedModalOpen={editorNestedModalOpen}
-          onClose={() => setEditorModalOpen(false)}
-        >
-          {majorTabPanelElement}
-        </MajorEditorModal>
-      )}
-      {majorModal && (
-        <MajorModalWizard
-          majorModal={majorModal}
-          setMajorModal={setMajorModal}
-          majorModalStep={majorModalStep}
-          setMajorModalStep={setMajorModalStep}
-          majorError={majorError}
-          setMajorError={setMajorError}
-          visibleGrades={visibleGrades}
-          hasAllScope={hasAllScope}
-          backdropProps={backdropProps}
-          commitMajorModal={commitMajorModal}
-          setImportOpen={setImportOpen}
-          items={wizardItems}
-          windowStart={majorWindow.start}
-          windowEnd={majorWindow.end}
-          canManageItems={can('major.edit')}
-          onToggleItem={setExamEnabled}
-          onRemoveItem={remove}
-          onOpenBatchAdd={() => setMajorBatchAddOpen(true)}
-          onOpenEditor={openMajorEditor}
-          onCreateAndContinue={createDraftAndContinue}
-          publishBusy={publishBusy}
-          onFinish={(publish) => void finishMajorWizard(publish)}
-          onClose={closeMajorWizard}
-          recordId={wizardActiveMajor?.id}
-        />
-      )}
+      {majorModal && !pageWizard && majorWizardElement}
       {quickMajorOpen && (
         <QuickMajorPublishModal
           grades={visibleGrades}

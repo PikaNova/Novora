@@ -89,14 +89,13 @@ test('叠层阶梯：每一层都不低于它下面那层，且打印预览在�
   );
 });
 
-test('提醒层：toast / 草稿提示 / 更新提示 / 未完成提示用同一档，且高于整条阶梯', () => {
+test('提醒层：toast / 更新提示 / 未完成提示用同一档，且高于整条阶梯', () => {
   const reminder = Number(/--z-reminder:\s*(\d+)/.exec(readFile(...styleUrl('admin-design.css')))?.[1]);
   assert.ok(reminder > 0, 'admin-design.css 必须定义 --z-reminder');
   assert.ok(reminder > zIndexOf(transitions, '.help-tip__panel'), '提醒层必须高于帮助提示，也就是高于整条弹窗阶梯');
 
   const users: Array<[string, string]> = [
     ['notice.css', '.notice-host'],
-    ['exam-records.css', '.admin-draft-hint'],
     ['pwa-update.css', '.pwa-update-notice'],
     ['admin.css', '.admin-incomplete-prompt'],
   ];
@@ -107,11 +106,18 @@ test('提醒层：toast / 草稿提示 / 更新提示 / 未完成提示用同一
   }
 });
 
-test('提醒层：必须走 portal 挂到 body（挂在页面树里会被弹窗的层叠上下文压住）', () => {
+test('考试新建流程：向导和科目编辑器由考试编辑页连续承载', () => {
   const portal = readFile(...srcUrl('components/NoticePortal.tsx'));
   assert.match(portal, /createPortal\(children, document\.body\)/, 'NoticePortal 必须 portal 到 document.body');
 
   const adminPage = readFile(...srcUrl('pages/AdminPage.tsx'));
-  assert.match(adminPage, /<NoticePortal>[\s\S]{0,400}admin-draft-hint/, '草稿提示条要包在 NoticePortal 里');
+  assert.match(adminPage, /pageMode=\{pageWizard\}/, '新建向导应在页面模式下渲染');
+  assert.match(
+    adminPage,
+    /editorContent=\{pageWizard && wizardDraftCreated \? majorTabPanelElement : undefined\}/,
+    '草稿创建后应在向导第 2 步直接承载 MajorTabPanel',
+  );
+  assert.match(adminPage, /examViewActive === 'editor'[\s\S]{0,250}pageWizard/, '新建流程应落在考试编辑入口');
+  assert.doesNotMatch(adminPage, /admin-draft-hint/, '流程不再依赖草稿提示条返回确认');
   assert.match(adminPage, /<NoticePortal>[\s\S]{0,300}AdminIncompletePrompt/, '未完成提示要包在 NoticePortal 里');
 });
