@@ -41,9 +41,9 @@ export function canAccessAdminTab(tab: AdminTab, can: (permission: string) => bo
 
 /**
  * 考试中心内部视图：前三个是同一份列表的三个口径，
- * `weekly` / `editor` 复用现有面板（可深链，但不进左栏导航）。
+ * `weekly` 复用现有周测面板；大型考试编辑通过当前页面上的侧边面板完成。
  */
-export const EXAM_CENTER_VIEWS: readonly ExamCenterView[] = ['current', 'schedule', 'history', 'weekly', 'editor'];
+export const EXAM_CENTER_VIEWS: readonly ExamCenterView[] = ['current', 'schedule', 'history', 'weekly'];
 
 /** 考试中心不带视图段时的落点。 */
 export const DEFAULT_EXAM_VIEW: ExamCenterView = 'current';
@@ -58,7 +58,7 @@ export const ADMIN_SECTIONS: readonly AdminTab[] = ADMIN_NAV.map((item) => item.
  */
 export const LEGACY_TAB_VIEWS: Record<string, { tab: AdminTab; view?: ExamCenterView }> = {
   records: { tab: 'exam', view: 'current' },
-  major: { tab: 'exam', view: 'editor' },
+  major: { tab: 'exam', view: 'schedule' },
   weekly: { tab: 'exam', view: 'weekly' },
 };
 
@@ -151,7 +151,12 @@ export function resolveAdminRoute(input: {
   const explicit = section ? isAdminTab(section) : Boolean(alias ?? legacySection);
   if (section && isAdminTab(section)) {
     tab = section;
-    examView = section === 'exam' && isExamCenterView(view) ? (view as ExamCenterView) : null;
+    examView =
+      section === 'exam' && view === 'editor'
+        ? 'schedule'
+        : section === 'exam' && isExamCenterView(view)
+          ? (view as ExamCenterView)
+          : null;
   } else if (alias) {
     tab = alias.tab;
     examView = alias.view ?? null;

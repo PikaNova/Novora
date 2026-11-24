@@ -32,7 +32,7 @@ import TimeRangePickerModal from '../components/TimeRangePickerModal';
 import { notify } from '../services/notify';
 import { formatApiError } from '../services/apiError';
 import { type ExamRecordListEntry } from '../services/examRecords';
-import { genWeeklyOverrideId, getShanghaiDateKey, isoWeekdayOfDateKey } from '../utils/weeklySchedule';
+import { genWeeklyOverrideId, isoWeekdayOfDateKey } from '../utils/weeklySchedule';
 import type { WeeklyOccurrenceActionInput } from '../components/ExamRecordsPanel';
 import { examWindowFromItems } from '../utils/examWindow';
 import { resolveExamEditTarget } from '../utils/examRecordEditTarget';
@@ -171,7 +171,9 @@ export default function AdminPage() {
   const [recoveryConfigured, setRecoveryConfigured] = useState<boolean | null>(null);
   const [adminNow, setAdminNow] = useState(() => nowMs());
   const [publishBusy, setPublishBusy] = useState(false);
-  // 新建流程创建草稿后继续留在考试编辑页，直到确认保存或发布。
+  const [editorPanelOpen, setEditorPanelOpen] = useState(false);
+  const returnToEditorAfterSettingsRef = useRef(false);
+  // 新建流程创建草稿后继续留在右侧编辑面板，直到确认保存或发布。
   const [wizardDraftCreated, setWizardDraftCreated] = useState(false);
   // 向导创建后的唯一编辑目标。不能从 selectedGradeId/列表首项反推，否则跨年级创建时会串场。
   const [wizardTargetMajorId, setWizardTargetMajorId] = useState('');
@@ -459,6 +461,14 @@ export default function AdminPage() {
   });
   const { addGrade, addClass, addClasses, removeClass, removeClasses, removeGrade, updateClassesTrack } = school;
 
+  const openMajorModalPanel = (modal: MajorModal) => {
+    setMajorModal(modal);
+    if (modal) {
+      returnToEditorAfterSettingsRef.current = false;
+      setEditorPanelOpen(true);
+    }
+  };
+
   const majorImportExport = useMajorImportExport({
     adminUser,
     hasScopedMajor,
@@ -470,7 +480,7 @@ export default function AdminPage() {
     commit,
     setMoreOpen,
     setMajorError,
-    setMajorModal,
+    setMajorModal: openMajorModalPanel,
   });
   const {
     importOpen,
@@ -623,8 +633,8 @@ export default function AdminPage() {
     keepWizardStepOnNextOpen();
     setMajorModal({ mode: 'add', name: pending.name, targetGradeIds: pending.targetGradeIds });
     setMajorModalStep(2);
-    navigate(adminSectionUrl({ tab: 'exam', view: 'editor', search: location.search }), { replace: true });
-  }, [keepWizardStepOnNextOpen, location.search, navigate, setMajorModal, setMajorModalStep]);
+    setEditorPanelOpen(true);
+  }, [keepWizardStepOnNextOpen, setMajorModal, setMajorModalStep]);
 
   /** 向导创建的草稿：记住 id 并写入 localStorage，供刷新后恢复连续流程。 */
   useEffect(() => {
@@ -676,7 +686,7 @@ export default function AdminPage() {
     const refreshSnapshot = async (event: Event) => {
       const version = Number((event as CustomEvent<{ version?: unknown }>).detail?.version);
       if (!Number.isFinite(version) || version <= appliedAdminSnapshotVersion.current) return;
-      if (pendingRef.current || getPendingExamSync() || editingRef.current || route.examView === 'editor' || majorModal)
+      if (pendingRef.current || getPendingExamSync() || editingRef.current || editorPanelOpen || majorModal)
         return;
       if (adminSnapshotRefreshRef.current) return;
       adminSnapshotRefreshRef.current = true;
@@ -687,7 +697,7 @@ export default function AdminPage() {
           pendingRef.current ||
           getPendingExamSync() ||
           editingRef.current ||
-          route.examView === 'editor' ||
+          editorPanelOpen ||
           majorModal
         )
           return;
@@ -746,6 +756,7 @@ export default function AdminPage() {
     adminTab,
     route.examView,
     majorModal,
+    editorPanelOpen,
     setMajors,
     setActiveMajorId,
     setEditingMajorId,
@@ -799,7 +810,7 @@ export default function AdminPage() {
       record.source === 'quick' &&
       record.createdBy != null &&
       record.createdBy === adminUser?.id);
-  // 考试中心的内部板块：前三个是同一份列表的三个口径，weekly/editor 复用现有面板。
+  // 编辑状态是当前页面上的侧边面板，不写进考试中心路由。
   const selectExamView = (view: ExamCenterView) => {
     setDeniedModule('');
     navigate(adminSectionUrl({ tab: 'exam', view, search: location.search }));
@@ -812,7 +823,7 @@ export default function AdminPage() {
       : availableExamViews[0];
   const examListView: 'current' | 'schedule' | 'history' =
     examViewActive === 'schedule' || examViewActive === 'history' ? examViewActive : 'current';
-  // 「创建考试」按类型分流到已有的创建流程：大型考试进编辑器并直接开新建向导。
+  // 「创建考试」按类型分流；大型考试直接在当前页面打开分步编辑面板。
   const openExamCreate = (kind: 'major' | 'quick' | 'weekly') => {
     if (kind === 'weekly') {
       selectExamView('weekly');
@@ -822,7 +833,8 @@ export default function AdminPage() {
       setQuickMajorOpen(true);
       return;
     }
-    selectExamView('editor');
+    returnToEditorAfterSettingsRef.current = false;
+    setEditorPanelOpen(true);
     setMajorModal({ mode: 'add', name: '', targetGradeIds: selectedGradeId ? [selectedGradeId] : [] });
     setWizardTargetMajorId('');
     setWizardDraftCreated(false);
@@ -970,10 +982,10 @@ export default function AdminPage() {
     );
   };
 
-  /** 向导第 2 步进入同一份考试编辑页面。 */
+  /** 向导第 2 步在同一编辑面板内进入科目与时间。 */
   const openMajorEditor = () => {
     setMajorError('');
-    selectExamView('editor');
+    setEditorPanelOpen(true);
     setMajorModalStep(2);
   };
   /**
@@ -988,6 +1000,10 @@ export default function AdminPage() {
     if (majorModal?.mode !== 'add') {
       setMajorModal(null);
       setMajorError('');
+      if (returnToEditorAfterSettingsRef.current) {
+        returnToEditorAfterSettingsRef.current = false;
+        setEditorPanelOpen(true);
+      }
       return;
     }
     const draft = wizardActiveMajor;
@@ -1001,7 +1017,7 @@ export default function AdminPage() {
       writePendingWizardDraft(null);
       setMajorModalStep(0);
       setMajorError('');
-      selectExamView('schedule');
+      setEditorPanelOpen(false);
     };
     if (!isBlankDraft) {
       reset();
@@ -1051,7 +1067,7 @@ export default function AdminPage() {
     }
     if (target.gradeId && !changeSelectedGrade(target.gradeId)) return;
     setEditingMajorId(target.majorId);
-    selectExamView('editor');
+    setEditorPanelOpen(true);
   };
   // 「当前考试」态势页只带得过来考试 id 与名称，复用同一套定位逻辑，避免两处各写一份。
   const editExamFromCurrent = (majorId: string, examName: string) => openExamRecordEditor(majorId, examName);
@@ -1067,7 +1083,7 @@ export default function AdminPage() {
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
       setMajorModalStep(0);
-      selectExamView('schedule');
+      setEditorPanelOpen(false);
       return;
     }
     if (majorWindow.start == null || majorWindow.end == null) {
@@ -1089,7 +1105,6 @@ export default function AdminPage() {
       const pushed = commit(next, targetMajor.id, true, '保存并发布', targetMajor.id);
       if (pushed) await pushed;
       notify('success', `「${targetMajor.name}」已发布，教室大屏将在下一次同步时收到安排。`, '考试已发布');
-      const todayEnd = new Date(`${getShanghaiDateKey(nowMs())}T23:59:59+08:00`).getTime();
       setMajorModal(null);
       setWizardDraftCreated(false);
       setWizardTargetMajorId('');
@@ -1097,7 +1112,7 @@ export default function AdminPage() {
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
       setMajorModalStep(0);
-      selectExamView(majorWindow.start < todayEnd ? 'current' : 'schedule');
+      setEditorPanelOpen(false);
     } catch (error) {
       setMajorError(formatApiError(error, '发布失败'));
     } finally {
@@ -1155,7 +1170,13 @@ export default function AdminPage() {
       items={items}
       can={can}
       isOwnQuickTemporaryMajor={isOwnQuickTemporaryMajor}
-      setMajorModal={setMajorModal}
+      setMajorModal={(value) => {
+        setMajorModal(value);
+        if (value) {
+          returnToEditorAfterSettingsRef.current = true;
+          setEditorPanelOpen(true);
+        }
+      }}
       setMajorError={setMajorError}
       hasScopedMajor={hasScopedMajor}
       canDeleteActiveMajor={canDeleteActiveMajor}
@@ -1205,7 +1226,6 @@ export default function AdminPage() {
     />
   );
   const editorPageMajor = wizardDraftCreated && wizardTargetMajor ? wizardTargetMajor : activeMajor;
-  const pageWizard = majorModal?.mode === 'add' && adminTab === 'exam' && examViewActive === 'editor';
   const majorWizardElement = majorModal && (
     <MajorModalWizard
       majorModal={majorModal}
@@ -1232,8 +1252,11 @@ export default function AdminPage() {
       onFinish={(publish) => void finishMajorWizard(publish)}
       onClose={closeMajorWizard}
       recordId={wizardActiveMajor?.id}
-      pageMode={pageWizard}
-      editorContent={pageWizard && wizardDraftCreated ? majorTabPanelElement : undefined}
+      editorContent={majorModal.mode === 'add' && wizardDraftCreated ? majorTabPanelElement : undefined}
+      onCommitComplete={() => {
+        returnToEditorAfterSettingsRef.current = false;
+        setEditorPanelOpen(true);
+      }}
     />
   );
 
@@ -1263,11 +1286,11 @@ export default function AdminPage() {
             can('alerts.edit') ||
             can('initialization.run'))
         }
-        canExportMajor={adminTab === 'exam' && examViewActive === 'editor' && can('major.export')}
+        canExportMajor={adminTab === 'exam' && editorPanelOpen && can('major.export')}
         showInitialization={
           can('initialization.run') && (!initialization.completedAt || grades.length === 0 || classes.length === 0)
         }
-        showMajorChip={hasScopedMajor && adminTab === 'exam' && examViewActive === 'editor'}
+        showMajorChip={hasScopedMajor && adminTab === 'exam' && editorPanelOpen}
         currentDeviceBinding={currentDeviceBinding}
         adminTab={adminTab}
         activeMajorName={activeMajor.name}
@@ -1301,7 +1324,7 @@ export default function AdminPage() {
         <div className="admin-content">
           {/* 桌面端三个板块已经在左栏里（AdminTabBar 的缩进子项）；这里只在移动端兜底。 */}
           {adminTab === 'exam' && <ExamCenterNav view={examViewActive} can={can} onSelect={selectExamView} />}
-          {adminTab === 'exam' && (examViewActive === 'weekly' || examViewActive === 'editor') && (
+          {adminTab === 'exam' && examViewActive === 'weekly' && (
             <AdminContextBar
               showClassPicker={examViewActive === 'weekly'}
               showScheduleMode={false}
@@ -1388,7 +1411,7 @@ export default function AdminPage() {
                   onEditExam={editExamFromCurrent}
                   onGoSchedule={() => selectExamView('schedule')}
                 />
-              ) : adminTab === 'exam' && examViewActive !== 'editor' ? (
+              ) : adminTab === 'exam' ? (
                 <ExamRecordsPanel
                   grades={visibleGrades}
                   classes={visibleClasses}
@@ -1416,20 +1439,6 @@ export default function AdminPage() {
                   subjectTrackModeEnabled={subjectTrackModeEnabled}
                   onWeeklyOccurrenceAction={can('weekly.edit') ? applyWeeklyOccurrenceAction : undefined}
                 />
-              ) : adminTab === 'exam' && examViewActive === 'editor' ? (
-                pageWizard ? (
-                  majorWizardElement
-                ) : (
-                  <MajorEditorModal
-                    title={`编辑考试 · ${editorPageMajor?.name || '未命名考试'}`}
-                    hint="修改会自动保存并同步到云"
-                    nestedModalOpen={editorNestedModalOpen}
-                    onClose={() => selectExamView('schedule')}
-                    pageMode
-                  >
-                    {majorTabPanelElement}
-                  </MajorEditorModal>
-                )
               ) : adminTab === 'classes' ? (
                 <ClassManagementPanel
                   grades={visibleGrades}
@@ -1480,7 +1489,17 @@ export default function AdminPage() {
           setAdminTab={setAdminTab}
         />
       )}
-      {majorModal && !pageWizard && majorWizardElement}
+      {majorWizardElement}
+      {editorPanelOpen && !majorModal && (
+        <MajorEditorModal
+          title={`编辑考试 · ${editorPageMajor?.name || '未命名考试'}`}
+          hint="修改会自动保存并同步到云"
+          nestedModalOpen={editorNestedModalOpen}
+          onClose={() => setEditorPanelOpen(false)}
+        >
+          {majorTabPanelElement}
+        </MajorEditorModal>
+      )}
       {quickMajorOpen && (
         <QuickMajorPublishModal
           grades={visibleGrades}

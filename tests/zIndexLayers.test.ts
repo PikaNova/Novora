@@ -106,18 +106,25 @@ test('提醒层：toast / 更新提示 / 未完成提示用同一档，且高于
   }
 });
 
-test('考试新建流程：向导和科目编辑器由考试编辑页连续承载', () => {
+test('考试编辑：保持考试中心路由并由右侧面板承载分步流程', () => {
   const portal = readFile(...srcUrl('components/NoticePortal.tsx'));
   assert.match(portal, /createPortal\(children, document\.body\)/, 'NoticePortal 必须 portal 到 document.body');
 
   const adminPage = readFile(...srcUrl('pages/AdminPage.tsx'));
-  assert.match(adminPage, /pageMode=\{pageWizard\}/, '新建向导应在页面模式下渲染');
+  const editorModal = readFile(...srcUrl('components/major/MajorEditorModal.tsx'));
   assert.match(
     adminPage,
-    /editorContent=\{pageWizard && wizardDraftCreated \? majorTabPanelElement : undefined\}/,
-    '草稿创建后应在向导第 2 步直接承载 MajorTabPanel',
+    /const \[editorPanelOpen, setEditorPanelOpen\] = useState\(false\)/,
+    '编辑面板用本地 UI 状态控制',
   );
-  assert.match(adminPage, /examViewActive === 'editor'[\s\S]{0,250}pageWizard/, '新建流程应落在考试编辑入口');
+  assert.doesNotMatch(adminPage, /examViewActive === 'editor'/, '编辑面板不能依赖废弃的 editor 路由');
+  assert.match(
+    adminPage,
+    /editorContent=\{majorModal\.mode === 'add' && wizardDraftCreated \? majorTabPanelElement : undefined\}/,
+    '新建草稿后应在向导第 2 步直接承载 MajorTabPanel',
+  );
+  assert.match(editorModal, /className="admin-modal-overlay admin-side-panel-overlay"/, '面板应使用背景遮罩');
+  assert.match(editorModal, /className="admin-modal admin-modal--editor admin-side-panel"/, '编辑器应使用右侧面板壳');
   assert.doesNotMatch(adminPage, /admin-draft-hint/, '流程不再依赖草稿提示条返回确认');
   assert.match(adminPage, /<NoticePortal>[\s\S]{0,300}AdminIncompletePrompt/, '未完成提示要包在 NoticePortal 里');
 });

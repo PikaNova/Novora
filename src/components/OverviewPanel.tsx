@@ -484,7 +484,7 @@ export default function OverviewPanel({
           <span>数据大屏</span>
           <small>全校/年级考试总览</small>
         </a>
-        <a className="ovd-quick__card" href={adminSectionUrl({ tab: 'exam', view: 'editor' })}>
+        <a className="ovd-quick__card" href={adminSectionUrl({ tab: 'exam', view: 'schedule' })}>
           <GraduationCap size={18} />
           <span>大型考试</span>
           <small>安排与下发分考试</small>
@@ -780,7 +780,7 @@ export default function OverviewPanel({
                   进入设备管理
                 </a>
               ) : detailOpen === 'majors' ? (
-                <a className="admin-btn" href={adminSectionUrl({ tab: 'exam', view: 'editor' })}>
+                <a className="admin-btn" href={adminSectionUrl({ tab: 'exam', view: 'schedule' })}>
                   进入大型考试
                 </a>
               ) : null}

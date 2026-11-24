@@ -515,7 +515,7 @@ function ExamRecordDetailBody({
                     onEdit(record);
                     return;
                   }
-                  navigate(adminSectionUrl({ tab: 'exam', view: 'editor' }));
+                  navigate(adminSectionUrl({ tab: 'exam', view: 'schedule' }));
                 }}
               >
                 编辑考试

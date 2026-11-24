@@ -49,10 +49,10 @@ export type MajorModalWizardProps = {
   onClose?: () => void;
   /** 当前草稿的记录 id：第 3 步用它做发布前检查（设备在线情况，仅提示）。 */
   recordId?: string;
-  /** 新建流程在考试编辑页内连续展开；重命名等设置仍使用弹窗形态。 */
-  pageMode?: boolean;
-  /** 页面模式第 2 步承载的完整大型考试编辑器。 */
+  /** 第 2 步承载的完整大型考试编辑器。 */
   editorContent?: ReactNode;
+  /** 从编辑器打开考试设置后，保存完成时回到编辑器面板。 */
+  onCommitComplete?: () => void;
 };
 
 export function MajorModalWizard({
@@ -80,8 +80,8 @@ export function MajorModalWizard({
   onFinish,
   onClose,
   recordId,
-  pageMode = false,
   editorContent,
+  onCommitComplete,
 }: MajorModalWizardProps) {
   const closeModal = onClose ?? (() => setMajorModal(null));
   // 发布前检查（T-286-01）：只提示设备在线情况，不阻断发布。
@@ -112,7 +112,7 @@ export function MajorModalWizard({
 
   const shell = (
     <div
-      className={`admin-modal admin-modal--wide admin-modal--workflow${pageMode ? ' admin-major-flow-page' : ''}`}
+      className="admin-modal admin-modal--workflow admin-side-panel admin-major-flow-panel"
       onClick={(e) => e.stopPropagation()}
     >
       <h2 className="admin-modal__title admin-workflow-head">
@@ -210,9 +210,9 @@ export function MajorModalWizard({
             </div>
           )}
           {majorModalStep === 2 &&
-            (pageMode && editorContent ? (
-              <div className="admin-workflow-editor-page">
-                <p className="admin-workflow-editor-page__intro">
+            (editorContent ? (
+              <div className="admin-workflow-editor-panel">
+                <p className="admin-workflow-editor-panel__intro">
                   草稿已创建。请在下面完成科目与时间，批量添加、AI / JSON 导入和删除确认会在需要时打开弹窗。
                 </p>
                 {editorContent}
@@ -343,21 +343,19 @@ export function MajorModalWizard({
       </div>
       {majorError && <div className="admin-error">{majorError}</div>}
       <div className="admin-modal__actions">
-        {!(pageMode && majorModalStep === 2 && editorContent) && (
-          <button
-            className="admin-btn"
-            onClick={() => {
-              if (majorModalStep) setMajorModalStep(0);
-              else {
-                closeModal();
-                setMajorError('');
-              }
-            }}
-            disabled={publishBusy}
-          >
-            {majorModalStep ? '上一步' : '取消'}
-          </button>
-        )}
+        <button
+          className="admin-btn"
+          onClick={() => {
+            if (majorModalStep) setMajorModalStep((step) => step - 1);
+            else {
+              closeModal();
+              setMajorError('');
+            }
+          }}
+          disabled={publishBusy}
+        >
+          {majorModalStep ? '上一步' : '取消'}
+        </button>
         {majorModalStep === 0 ? (
           <button
             className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
@@ -379,7 +377,10 @@ export function MajorModalWizard({
         ) : majorModalStep === 1 ? (
           <button
             className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-            onClick={() => commitMajorModal(() => setImportOpen(true))}
+            onClick={() => {
+              const committed = commitMajorModal(() => setImportOpen(true));
+              if (committed && majorModal.mode === 'rename') onCommitComplete?.();
+            }}
           >
             {majorModal.next === 'import' ? '创建并继续导入' : '确认保存'}
           </button>
@@ -408,10 +409,14 @@ export function MajorModalWizard({
       </div>
     </div>
   );
-  return pageMode ? (
-    shell
-  ) : (
-    <AdminModalPortal className="admin-modal-overlay" {...backdropProps(closeModal)}>
+  return (
+    <AdminModalPortal
+      className="admin-modal-overlay admin-side-panel-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={majorModal.mode === 'add' ? '新建大型考试' : '大型考试设置'}
+      {...backdropProps(closeModal)}
+    >
       {shell}
     </AdminModalPortal>
   );

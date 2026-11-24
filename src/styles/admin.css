@@ -1255,77 +1255,74 @@
   margin: 0;
   padding: 12px 22px 17px;
 }
-.admin-major-flow-page {
-  width: 100%;
-  max-width: none;
-  height: auto;
-  min-height: min(680px, calc(100dvh - 220px));
-  max-height: none;
-  border-radius: 8px;
-  overflow: visible;
-  background: rgba(18, 23, 29, 0.72);
+.admin-side-panel-overlay {
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+  background: rgba(5, 9, 13, 0.56);
+  -webkit-backdrop-filter: blur(7px) saturate(0.82);
+  backdrop-filter: blur(7px) saturate(0.82);
 }
-.admin-major-flow-page .admin-workflow-layout {
-  flex: initial;
-  min-height: 500px;
+.admin-side-panel {
+  width: min(1080px, calc(100vw - 48px));
+  max-width: min(1080px, calc(100vw - 48px));
+  height: 100dvh;
+  min-height: 0;
+  max-height: 100dvh !important;
+  margin-left: auto;
+  border-radius: 12px 0 0 12px;
+  animation: app-side-drawer-in 210ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
 }
-.admin-major-flow-page .admin-workflow-content {
-  overflow: visible;
+.admin-major-flow-panel {
+  padding: 0;
 }
-.admin-major-flow-page > .admin-modal__actions {
+.admin-major-flow-panel .admin-workflow-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.admin-major-flow-panel .admin-workflow-content {
+  min-height: 0;
+}
+.admin-major-flow-panel > .admin-modal__actions {
   border-top: 1px solid rgba(255, 255, 255, 0.09);
+  background: #171c22;
 }
-.admin-workflow-editor-page {
+.admin-workflow-editor-panel {
   display: grid;
-  grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+  grid-template-columns: minmax(210px, 250px) minmax(0, 1fr);
   align-items: start;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
-.admin-workflow-editor-page__intro {
+.admin-workflow-editor-panel__intro {
   grid-column: 1 / -1;
   margin: 0;
   color: rgba(232, 242, 248, 0.68);
   font-size: 0.84rem;
 }
-.admin-workflow-editor-page > .admin-sidebar {
-  max-height: 620px;
+.admin-workflow-editor-panel > .admin-sidebar {
+  max-height: min(680px, calc(100dvh - 300px));
   overflow-y: auto;
 }
-.admin-workflow-editor-page > .admin-main {
+.admin-workflow-editor-panel > .admin-main {
   min-width: 0;
 }
-.admin-editor-page {
-  width: 100%;
-  max-width: none;
-  min-height: 600px;
-  height: auto;
-  max-height: none;
-  padding: 0;
-  overflow: visible;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
+.admin-modal--editor.admin-side-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 16px 18px 14px;
 }
-.admin-editor-page .admin-editor-modal__head {
-  align-items: center;
-  min-height: 54px;
-  padding: 0 0 12px;
+.admin-modal--editor.admin-side-panel .admin-editor-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
 }
-.admin-editor-page .admin-workflow-close {
-  position: static;
+.admin-modal--editor.admin-side-panel .admin-editor-modal__head {
   flex: none;
-  margin-left: auto;
 }
-.admin-editor-page .admin-editor-modal__title strong {
-  white-space: normal;
-}
-.admin-editor-page .admin-editor-modal__body {
-  min-height: 520px;
-}
-.admin-editor-page .admin-sidebar {
-  max-height: 70vh;
-  overflow-y: auto;
+.admin-side-panel .admin-workflow-content {
+  min-height: 0;
 }
 .admin-workflow-pane {
   display: grid;
@@ -1395,37 +1392,33 @@
   min-height: 42px;
 }
 @media (max-width: 760px) {
-  .admin-modal--workflow.admin-major-flow-page {
-    width: 100%;
-    height: auto;
-    max-height: none;
-    min-height: 0;
-    border-radius: 0;
+  .admin-side-panel-overlay {
+    align-items: stretch;
     padding: 0;
-    overflow: visible;
   }
-  .admin-major-flow-page .admin-workflow-layout {
-    min-height: 0;
+  .admin-side-panel {
+    width: 100%;
+    max-width: 100%;
+    min-height: 100dvh;
+    border-radius: 0;
   }
-  .admin-major-flow-page .admin-workflow-content {
-    padding: 16px 12px;
-  }
-  .admin-workflow-editor-page {
+  .admin-workflow-editor-panel {
     grid-template-columns: minmax(0, 1fr);
   }
-  .admin-major-flow-page > .admin-modal__actions {
+  .admin-workflow-editor-panel > .admin-sidebar {
+    max-height: 36dvh;
+  }
+  .admin-major-flow-panel > .admin-modal__actions {
     position: sticky;
     bottom: 0;
     z-index: 2;
-    background: #14191f;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
-  .admin-editor-page {
-    min-height: 0;
+  .admin-major-flow-panel .admin-workflow-content {
+    padding: 16px 12px;
   }
-  .admin-editor-page .admin-editor-modal__body,
-  .admin-editor-page .admin-sidebar {
-    min-height: 0;
-    max-height: none;
+  .admin-modal--editor.admin-side-panel {
+    padding: 14px 12px max(12px, env(safe-area-inset-bottom));
   }
   .admin-modal-overlay {
     align-items: stretch;
