@@ -233,6 +233,7 @@ export async function testGitHubBackupConnection(config?: GitHubBackupConfig | n
 
 async function initializeEmptyGitHubRepository(config: GitHubBackupConfig, fetcher: typeof fetch) {
   const apiBase = `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/git`;
+  const repositoryBase = `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}`;
   try {
     await githubRequest(config, `${apiBase}/ref/heads/${branchRefPath(config.branch)}`, {}, fetcher);
     return;
@@ -240,49 +241,30 @@ async function initializeEmptyGitHubRepository(config: GitHubBackupConfig, fetch
     // GitHub returns 409 ("Git Repository is empty") before the first commit.
     if (!(error instanceof BackupError) || (error.status !== 404 && error.status !== 409)) throw error;
   }
-  const readme = await githubRequest<{ sha: string }>(
-    config,
-    `${apiBase}/blobs`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        content: '# Novora backups\n\nThis private repository is managed by Novora.\n',
-        encoding: 'utf-8',
-      }),
-    },
-    fetcher,
-  );
-  const tree = await githubRequest<{ sha: string }>(
-    config,
-    `${apiBase}/trees`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: readme.sha }] }),
-    },
-    fetcher,
-  );
-  const commit = await githubRequest<{ sha: string }>(
-    config,
-    `${apiBase}/commits`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ message: 'Initialize Novora backup repository', tree: tree.sha }),
-    },
-    fetcher,
-  );
   try {
     await githubRequest(
       config,
-      `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/git/refs`,
+      `${repositoryBase}/contents/README.md`,
       {
-        method: 'POST',
-        body: JSON.stringify({ ref: `refs/heads/${config.branch}`, sha: commit.sha }),
+        method: 'PUT',
+        body: JSON.stringify({
+          message: 'Initialize Novora backup repository',
+          content: Buffer.from('# Novora backups\n\nThis private repository is managed by Novora.\n').toString(
+            'base64',
+          ),
+          branch: config.branch,
+        }),
       },
       fetcher,
     );
   } catch (error) {
     if (!(error instanceof BackupError) || (error.status !== 409 && error.status !== 422)) throw error;
-    await githubRequest(config, `${apiBase}/ref/heads/${branchRefPath(config.branch)}`, {}, fetcher);
+    try {
+      await githubRequest(config, `${apiBase}/ref/heads/${branchRefPath(config.branch)}`, {}, fetcher);
+      return;
+    } catch {
+      throw new BackupError('无法初始化 GitHub 空仓库，请检查 Token 的 Contents 写入权限后重试', 502);
+    }
   }
 }
 

@@ -75,10 +75,8 @@ test('GitHub connection initializes an empty repository with one root commit and
     if (url.endsWith('/branches/trunk')) return new Response(null, { status: 404 });
     if (url.endsWith('/branches?per_page=1')) return Response.json([]);
     if (url.endsWith('/git/ref/heads/trunk')) return new Response(null, { status: 409 });
-    if (url.endsWith('/git/blobs')) return Response.json({ sha: 'readme-blob' });
-    if (url.endsWith('/git/trees')) return Response.json({ sha: 'root-tree' });
-    if (url.endsWith('/git/commits')) return Response.json({ sha: 'root-commit' });
-    if (url.endsWith('/git/refs') && method === 'POST') return Response.json({ ref: 'refs/heads/trunk' });
+    if (url.endsWith('/contents/README.md') && method === 'PUT')
+      return Response.json({ commit: { sha: 'root-commit' } });
     throw new Error(`Unexpected GitHub request: ${method} ${url}`);
   };
 
@@ -87,12 +85,13 @@ test('GitHub connection initializes an empty repository with one root commit and
     private: true,
     branch: 'trunk',
   });
-  const commit = requests.find((request) => request.url.endsWith('/git/commits'))?.body;
-  assert.deepEqual(commit, { message: 'Initialize Novora backup repository', tree: 'root-tree' });
-  assert.deepEqual(requests.find((request) => request.url.endsWith('/git/refs'))?.body, {
-    ref: 'refs/heads/trunk',
-    sha: 'root-commit',
-  });
+  const initialization = requests.find((request) => request.url.endsWith('/contents/README.md'))?.body;
+  assert.equal(initialization?.message, 'Initialize Novora backup repository');
+  assert.equal(initialization?.branch, 'trunk');
+  assert.equal(
+    initialization?.content,
+    Buffer.from('# Novora backups\n\nThis private repository is managed by Novora.\n').toString('base64'),
+  );
 });
 
 test('GitHub connection does not initialize a repository with another existing branch', async () => {
