@@ -109,6 +109,8 @@ export function MajorModalWizard({
   const timedItems = enabledItems.filter((item) => item.startTime && item.endTime);
   const missingTime = enabledItems.length - timedItems.length;
   const canPublish = enabledItems.length > 0 && missingTime === 0 && windowStart != null && windowEnd != null;
+  // Keep persisted step values for draft recovery while presenting three pages.
+  const visibleStep = majorModalStep === 3 ? 2 : majorModalStep === 2 ? 1 : 0;
 
   const shell = (
     <div
@@ -126,19 +128,15 @@ export function MajorModalWizard({
       />
       <div className="admin-workflow-layout">
         <AdminWizardSteps
-          active={majorModalStep}
+          active={visibleStep}
           steps={
             isAddFlow
               ? [
-                  { label: '考试名称', hint: '填写清晰的考试标题' },
-                  { label: '适用范围', hint: '确认下发年级' },
-                  { label: '科目与时间', hint: '安排各科场次' },
-                  { label: '确认', hint: '检查后保存或发布' },
+                  { label: '基本信息', hint: '名称与适用范围' },
+                  { label: '科目安排', hint: '按日期设置时间' },
+                  { label: '确认发布', hint: '检查后保存或发布' },
                 ]
-              : [
-                  { label: '考试名称', hint: '填写清晰的考试标题' },
-                  { label: '适用范围', hint: '确认下发年级' },
-                ]
+              : [{ label: '基本信息', hint: '名称与适用范围' }]
           }
           summary={
             <>
@@ -170,10 +168,6 @@ export function MajorModalWizard({
                   placeholder="如：2026年高考 / 高三一模"
                 />
               </label>
-            </div>
-          )}
-          {majorModalStep === 1 && (
-            <div className="admin-workflow-pane">
               <label className="admin-label">
                 <span className="with-help-tip">
                   适用范围
@@ -346,7 +340,8 @@ export function MajorModalWizard({
         <button
           className="admin-btn"
           onClick={() => {
-            if (majorModalStep) setMajorModalStep((step) => step - 1);
+            if (majorModalStep === 3) setMajorModalStep(2);
+            else if (majorModalStep === 2) setMajorModalStep(0);
             else {
               closeModal();
               setMajorError('');
@@ -365,24 +360,14 @@ export function MajorModalWizard({
                 return;
               }
               setMajorError('');
-              setMajorModalStep(1);
+              if (isAddFlow) onCreateAndContinue();
+              else {
+                const committed = commitMajorModal(() => setImportOpen(true));
+                if (committed && majorModal.mode === 'rename') onCommitComplete?.();
+              }
             }}
           >
-            下一步
-          </button>
-        ) : majorModalStep === 1 && isAddFlow ? (
-          <button className="admin-btn admin-btn--primary admin-workflow-actions-spacer" onClick={onCreateAndContinue}>
-            创建并继续
-          </button>
-        ) : majorModalStep === 1 ? (
-          <button
-            className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-            onClick={() => {
-              const committed = commitMajorModal(() => setImportOpen(true));
-              if (committed && majorModal.mode === 'rename') onCommitComplete?.();
-            }}
-          >
-            {majorModal.next === 'import' ? '创建并继续导入' : '确认保存'}
+            {isAddFlow ? '创建并继续' : majorModal.next === 'import' ? '创建并继续导入' : '确认保存'}
           </button>
         ) : majorModalStep === 2 ? (
           <button

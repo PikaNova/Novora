@@ -850,7 +850,7 @@ export default function AdminPage() {
   const createDraftAndContinue = () => {
     if (majorModal?.mode !== 'add') return;
     if (wizardDraftCreated) {
-      setMajorModalStep(3);
+      setMajorModalStep(2);
       return;
     }
     const snapshot = { ...majorModal };

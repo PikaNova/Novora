@@ -1275,10 +1275,45 @@
 }
 .admin-major-flow-panel {
   padding: 0;
+  width: min(1680px, calc(100vw - 24px));
+  max-width: min(1680px, calc(100vw - 24px));
 }
 .admin-major-flow-panel .admin-workflow-layout {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.admin-major-flow-panel .admin-wizard-steps {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 22px;
+  border-right: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.admin-major-flow-panel .admin-wizard-steps__list {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+}
+.admin-major-flow-panel .admin-wizard-steps__list > div {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+}
+.admin-major-flow-panel .admin-wizard-steps__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 0 14px;
+  border-top: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
 }
 .admin-major-flow-panel .admin-workflow-content {
   min-height: 0;
@@ -1404,6 +1439,27 @@
   }
   .admin-workflow-editor-panel {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-major-flow-panel {
+    width: 100%;
+    max-width: 100%;
+  }
+  .admin-major-flow-panel .admin-wizard-steps {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 9px 10px;
+  }
+  .admin-major-flow-panel .admin-wizard-steps__list {
+    flex: none;
+    overflow-x: auto;
+  }
+  .admin-major-flow-panel .admin-wizard-steps__list > div {
+    flex: 0 0 auto;
+    min-width: 130px;
+  }
+  .admin-major-flow-panel .admin-wizard-steps__summary {
+    display: none;
   }
   .admin-workflow-editor-panel > .admin-sidebar {
     max-height: 36dvh;
