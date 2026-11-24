@@ -31,8 +31,8 @@
 }
 .major-timeline__groups {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
 }
 .major-timeline__day {
   display: grid;
