@@ -150,11 +150,14 @@ export function MajorModalWizard({
             </>
           }
         />
-        <div className="admin-workflow-content" key={majorModalStep}>
+        <div
+          className={`admin-workflow-content${majorModalStep === 2 && editorContent ? ' admin-workflow-content--editor' : ''}`}
+          key={majorModalStep}
+        >
           {majorModalStep === 0 && (
-            <div className="admin-workflow-pane">
+            <div className="admin-workflow-pane admin-workflow-pane--two-column">
               {majorModal.next === 'import' && (
-                <p className="admin-modal__body">
+                <p className="admin-modal__body admin-workflow-pane__intro">
                   当前年级还没有大型考试。先填写标题，创建后将生成对应的 AI 识图提示词。
                 </p>
               )}
@@ -185,7 +188,8 @@ export function MajorModalWizard({
                   ]}
                 />
               </label>
-              <div className="admin-workflow-review">
+              <div className="admin-workflow-review admin-workflow-overview">
+                <strong className="admin-workflow-overview__title">考试概览</strong>
                 <span>
                   考试名称<strong>{majorModal.name}</strong>
                 </span>
@@ -198,14 +202,14 @@ export function MajorModalWizard({
                   </strong>
                 </span>
               </div>
-              <p className="admin-major-card__hint">
+              <p className="admin-major-card__hint admin-workflow-pane__hint">
                 后台切换考试只改变编辑对象，不会覆盖大屏；客户端按绑定年级自动匹配。
               </p>
             </div>
           )}
           {majorModalStep === 2 &&
             (editorContent ? (
-              <div className="admin-workflow-editor-panel">
+              <div className="admin-workflow-editor-panel admin-workflow-editor-panel--workspace">
                 <p className="admin-workflow-editor-panel__intro">
                   草稿已创建。请在下面完成科目与时间，批量添加、AI / JSON 导入和删除确认会在需要时打开弹窗。
                 </p>

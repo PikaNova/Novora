@@ -1223,6 +1223,7 @@ export default function AdminPage() {
       setSelectedItemIds={setSelectedItemIds}
       setExamEnabled={setExamEnabled}
       setDeleteTarget={setDeleteTarget}
+      workspaceLayout={Boolean(editorPanelOpen || wizardDraftCreated)}
     />
   );
   const editorPageMajor = wizardDraftCreated && wizardTargetMajor ? wizardTargetMajor : activeMajor;

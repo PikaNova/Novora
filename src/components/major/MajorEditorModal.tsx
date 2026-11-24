@@ -49,7 +49,7 @@ export default function MajorEditorModal({
         </div>
         <AdminWorkflowClose onClick={onClose} label="关闭考试编辑器" />
       </div>
-      <div className="admin-editor-modal__body">{children}</div>
+      <div className="admin-editor-modal__body admin-editor-modal__body--workspace">{children}</div>
     </section>
   );
   return (

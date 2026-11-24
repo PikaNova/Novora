@@ -75,6 +75,8 @@ export interface MajorTabPanelProps {
   setSelectedItemIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setExamEnabled: (id: string, enabled: boolean) => void;
   setDeleteTarget: (item: ExamItem | null) => void;
+  /** 编辑工作区将时间轴拆到第三列；考试中心普通页面仍在主栏展示。 */
+  workspaceLayout?: boolean;
 }
 
 export default function MajorTabPanel(props: MajorTabPanelProps) {
@@ -133,6 +135,7 @@ export default function MajorTabPanel(props: MajorTabPanelProps) {
     setSelectedItemIds,
     setExamEnabled,
     setDeleteTarget,
+    workspaceLayout = false,
   } = props;
   const editingOriginal = editing?.id ? items.find((item) => item.id === editing.id) : undefined;
   const editingOriginalEnd = editingOriginal ? new Date(editingOriginal.endTime).getTime() : NaN;
@@ -531,7 +534,7 @@ export default function MajorTabPanel(props: MajorTabPanelProps) {
             </button>
           </div>
         )}
-        <MajorTimelinePreview items={items} />
+        {!workspaceLayout && <MajorTimelinePreview items={items} />}
         {items.length === 0 ? (
           <div className="admin-empty">
             <Mascot className="mascot-empty" size={64} alt="" />
@@ -642,6 +645,11 @@ export default function MajorTabPanel(props: MajorTabPanelProps) {
           </ul>
         )}
       </main>
+      {workspaceLayout && (
+        <aside className="major-editor-workspace__timeline">
+          <MajorTimelinePreview items={items} />
+        </aside>
+      )}
     </>
   );
 }

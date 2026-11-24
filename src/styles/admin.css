@@ -1426,6 +1426,112 @@
   align-self: end;
   min-height: 42px;
 }
+
+/* 大型考试编辑器：壳层接近全屏，只有中间的分考试列表承担主要滚动。 */
+.admin-modal--editor.admin-side-panel {
+  width: min(1820px, calc(100vw - 18px));
+  max-width: min(1820px, calc(100vw - 18px));
+}
+.admin-editor-modal__body--workspace {
+  grid-template-columns: 240px minmax(0, 1fr) 340px;
+  gap: 18px;
+  overflow: hidden;
+}
+.admin-editor-modal__body--workspace > .admin-sidebar,
+.admin-editor-modal__body--workspace > .admin-main,
+.admin-editor-modal__body--workspace > .major-editor-workspace__timeline {
+  min-width: 0;
+  min-height: 0;
+}
+.admin-editor-modal__body--workspace > .admin-sidebar {
+  overflow-y: auto;
+}
+.admin-editor-modal__body--workspace > .admin-main {
+  overflow-y: auto;
+  padding: 14px 4px 20px 0;
+}
+.admin-editor-modal__body--workspace > .major-editor-workspace__timeline {
+  overflow-y: auto;
+  padding: 14px 0 20px;
+}
+.admin-editor-modal__body--workspace .major-timeline {
+  margin: 0;
+}
+.admin-workflow-content--editor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.admin-workflow-editor-panel--workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: 240px minmax(0, 1fr) 340px;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0 18px;
+  overflow: hidden;
+}
+.admin-workflow-editor-panel--workspace .admin-workflow-editor-panel__intro {
+  padding: 16px 24px 12px;
+}
+.admin-workflow-editor-panel--workspace > .admin-sidebar {
+  grid-column: 1;
+  grid-row: 2;
+  max-height: none;
+  overflow-y: auto;
+}
+.admin-workflow-editor-panel--workspace > .admin-main {
+  grid-column: 2;
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 4px 20px 0;
+}
+.admin-workflow-editor-panel--workspace > .major-editor-workspace__timeline {
+  grid-column: 3;
+  grid-row: 2;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 24px 20px 0;
+}
+.admin-workflow-editor-panel--workspace .major-timeline {
+  margin: 0;
+}
+.admin-workflow-overview {
+  grid-column: 1 / -1;
+}
+.admin-workflow-overview__title {
+  display: block;
+  margin-bottom: 2px;
+  color: #eaf5fb;
+  font-size: 13px;
+}
+.admin-workflow-pane__hint {
+  grid-column: 1 / -1;
+}
+.admin-workflow-pane__intro {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1200px) {
+  .admin-editor-modal__body--workspace,
+  .admin-workflow-editor-panel--workspace {
+    grid-template-columns: 210px minmax(0, 1fr) 290px;
+  }
+}
+@media (max-width: 960px) {
+  .admin-editor-modal__body--workspace,
+  .admin-workflow-editor-panel--workspace {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+  .admin-editor-modal__body--workspace > .major-editor-workspace__timeline,
+  .admin-workflow-editor-panel--workspace > .major-editor-workspace__timeline {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    max-height: 34dvh;
+    padding: 12px 0 18px;
+  }
+}
 @media (max-width: 760px) {
   .admin-side-panel-overlay {
     align-items: stretch;
@@ -1439,6 +1545,31 @@
   }
   .admin-workflow-editor-panel {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-editor-modal__body--workspace,
+  .admin-workflow-editor-panel--workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    overflow-y: auto;
+  }
+  .admin-editor-modal__body--workspace > .admin-sidebar,
+  .admin-workflow-editor-panel--workspace > .admin-sidebar,
+  .admin-editor-modal__body--workspace > .admin-main,
+  .admin-workflow-editor-panel--workspace > .admin-main,
+  .admin-editor-modal__body--workspace > .major-editor-workspace__timeline,
+  .admin-workflow-editor-panel--workspace > .major-editor-workspace__timeline {
+    grid-column: 1;
+    grid-row: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 12px 0;
+  }
+  .admin-workflow-content--editor {
+    overflow-y: auto;
+  }
+  .admin-workflow-editor-panel--workspace .admin-workflow-editor-panel__intro {
+    padding: 14px 12px 8px;
   }
   .admin-major-flow-panel {
     width: 100%;
