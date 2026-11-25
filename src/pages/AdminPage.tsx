@@ -53,7 +53,7 @@ import {
   syncMajorStateRef,
   writePendingWizardDraft,
 } from '../hooks/admin/adminPageUtils';
-import { findMajorConflicts, findMajorConflictItemKeys } from '../utils/examConflicts';
+import { findMajorConflictScan } from '../utils/examConflicts';
 import { getMajorExamLock } from '../utils/majorExamLock';
 import type { SyncState } from '../hooks/admin/adminPageUtils';
 import type { ExamSavePayload } from '../shared/examContracts';
@@ -396,8 +396,10 @@ export default function AdminPage() {
     endQuickMajor,
     promoteQuickMajor,
   } = major;
-  const majorConflictLabels = findMajorConflicts(scopedMajors);
-  const majorConflictItemKeys = findMajorConflictItemKeys(scopedMajors);
+  const { labels: majorConflictLabels, itemKeys: majorConflictItemKeys } = findMajorConflictScan(
+    scopedMajors,
+    visibleClasses,
+  );
   // 打通间接引用：其余 Hook 通过这些 ref 反向调用大型考试领域的最新实现
   commitRef.current = commit;
   buildPayloadRef.current = buildPayload;

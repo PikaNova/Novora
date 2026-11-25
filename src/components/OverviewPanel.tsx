@@ -32,6 +32,7 @@ import type { LoginFailureAlert } from '../shared/authContracts';
 import { adminSectionUrl } from '../hooks/admin/adminRoutes';
 import type { SyncState } from '../hooks/admin/adminPageUtils';
 import { getQuickMajorDisplayStatus } from '../utils/majorDisplayStatus';
+import { parseZonedTime } from '../utils/zonedTime';
 import { DEVICE_ONLINE_WINDOW_MS, isDeviceExamPaused, isDeviceInExam } from '../shared/deviceContracts';
 import Skeleton from './Skeleton';
 
@@ -243,12 +244,13 @@ export default function OverviewPanel({
   };
   const scopedMajors = liveMajors.filter(majorVisibleToScope);
   const activeMajors = scopedMajors.filter((major) =>
-    major.items.some((item) => item.enabled && new Date(item.endTime).getTime() >= now),
+    major.items.some((item) => item.enabled && parseZonedTime(item.endTime) >= now),
   );
   const scopedPlans = liveWeeklyPlans.filter((plan) => scope.classIds.has(plan.classId));
   const onlineDevices = devices.filter((item) => !item.revoked && now - item.lastSeenAt <= ONLINE_MS);
   const runningDevices = onlineDevices.filter((item) => isDeviceInExam(item.status));
-  const majorConflicts = findMajorConflicts(activeMajors);
+  const conflictClasses = liveClasses.filter((item) => scope.classIds.has(item.id));
+  const majorConflicts = findMajorConflicts(activeMajors, conflictClasses);
   const syncHealthLabel =
     !online || syncState === 'offline'
       ? '等待联网'
