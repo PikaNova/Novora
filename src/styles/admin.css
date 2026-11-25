@@ -1548,9 +1548,8 @@
   }
   .admin-editor-modal__body--workspace,
   .admin-workflow-editor-panel--workspace {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
   }
   .admin-editor-modal__body--workspace > .admin-sidebar,
@@ -1559,8 +1558,7 @@
   .admin-workflow-editor-panel--workspace > .admin-main,
   .admin-editor-modal__body--workspace > .major-editor-workspace__timeline,
   .admin-workflow-editor-panel--workspace > .major-editor-workspace__timeline {
-    grid-column: 1;
-    grid-row: auto;
+    flex: 0 0 auto;
     max-height: none;
     overflow: visible;
     padding: 12px 0;
