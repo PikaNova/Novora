@@ -2035,6 +2035,181 @@ select.set-input {
   margin-bottom: 18px;
 }
 
+.set-backup__compact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(300px, 0.92fr);
+  gap: 12px;
+  margin: 16px 0 12px;
+}
+
+.set-backup__compact-summary,
+.set-backup__compact-actions {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.set-backup__compact-summary .set-backup__section-heading,
+.set-backup__compact-actions .set-backup__section-heading {
+  margin: 0;
+}
+
+.set-backup__compact-delivery {
+  margin: 10px 0 0;
+  color: #a9e4c2;
+  font-size: 12px;
+}
+
+.set-backup__compact-busy {
+  margin: 10px 0 0;
+}
+
+.set-backup__settings-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 18px;
+}
+
+.set-backup__setting-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.set-backup__setting-card > svg {
+  color: #8ec8f5;
+}
+
+.set-backup__setting-card > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.set-backup__setting-card strong,
+.set-backup__setting-card span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.set-backup__setting-card strong {
+  color: #d8e1ea;
+  font-size: 12px;
+}
+
+.set-backup__setting-card span {
+  color: #8b95a1;
+  font-size: 11px;
+}
+
+.set-backup__setting-card .set-btn {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.set-backup-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+}
+
+.set-backup-modal {
+  width: min(440px, 100%);
+  max-height: min(88vh, 720px);
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: #1a1a1a;
+  box-shadow: 0 16px 60px rgba(0, 0, 0, 0.6);
+}
+
+.set-backup-modal--wide {
+  width: min(640px, 100%);
+}
+
+.set-backup-modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px 14px;
+}
+
+.set-backup-modal__head h3 {
+  margin: 0;
+  color: #e9edf2;
+  font-size: 16px;
+}
+
+.set-backup-modal__head p {
+  margin: 5px 0 0;
+  color: #8b95a1;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.set-backup-modal__close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  color: #c4ccd4;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.set-backup__modal-close:hover,
+.set-backup-modal__close:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.set-backup-modal__body {
+  display: grid;
+  gap: 12px;
+  padding: 0 22px 18px;
+}
+
+.set-backup-modal__body .set-row {
+  margin: 0;
+}
+
+.set-backup-modal__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+
+.set-backup-modal__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 9px;
+  padding: 12px 22px 18px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .set-backup__hero {
   display: flex;
   align-items: flex-start;
@@ -2615,6 +2790,27 @@ select.set-input {
 }
 
 @media (max-width: 620px) {
+  .set-backup__compact-grid,
+  .set-backup__settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .set-backup__setting-card {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .set-backup-modal-overlay {
+    align-items: flex-end;
+    padding: 10px;
+  }
+
+  .set-backup-modal,
+  .set-backup-modal--wide {
+    width: 100%;
+    max-height: min(88dvh, 720px);
+    border-radius: 12px;
+  }
+
   .set-backup .set-row > .set-label {
     width: 100%;
   }

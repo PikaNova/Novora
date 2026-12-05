@@ -25,6 +25,7 @@ import {
   Shield,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 
 type BackupRun = {
@@ -174,6 +175,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   const [emailRecipient, setEmailRecipient] = useState('');
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
+  const [settingsModal, setSettingsModal] = useState<'automatic' | 'key' | 'github' | 'email' | null>(null);
   const recoveryKeyInput = useRef<HTMLInputElement>(null);
   const refresh = async (offset = 0) => {
     const next = await request(`/api/backups?offset=${offset}`);
@@ -195,14 +197,24 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   useEffect(() => {
     refresh().catch((e) => notify('error', e instanceof Error ? e.message : '读取备份设置失败', '备份设置读取失败'));
   }, []);
+  useEffect(() => {
+    if (!settingsModal) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) setSettingsModal(null);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [settingsModal, busy]);
   const act = async (action: () => Promise<void>, reload = true, message = '正在处理，请稍候…') => {
     setBusy(true);
     setBusyMessage(message);
     try {
       await action();
       if (reload) await refresh();
+      return true;
     } catch (e) {
       notify('error', e instanceof Error ? e.message : '操作失败', '备份操作失败');
+      return false;
     } finally {
       setBusy(false);
       setBusyMessage('');
@@ -522,6 +534,8 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
     : status?.mode === 'vercel'
       ? '仅手动投递；未配置 Cron'
       : '仅手动投递；worker 未就绪';
+  const latestSuccess = status?.runs.find((run) => run.status === 'success');
+  const automaticLabel = automatic ? `${frequency === 'weekly' ? '每周' : '每天'} · 保留 ${retention} 份` : '未开启';
   return (
     <section className="set-card set-backup">
       <div className="set-card__head">
@@ -562,8 +576,121 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           </span>
         </div>
       </div>
+      {webBackupEnabled && (
+        <div className="set-backup__compact-grid">
+          <div className="set-backup__compact-summary">
+            <div className="set-backup__section-heading">
+              <div>
+                <h3>最近一次备份</h3>
+                <p>
+                  {latestSuccess
+                    ? `${formatDate(Number(latestSuccess.created_at))} · ${formatSize(Number(latestSuccess.size_bytes))}`
+                    : '还没有成功备份'}
+                </p>
+              </div>
+              <span className={`set-backup__status is-${latestSuccess ? 'good' : 'muted'}`}>
+                {latestSuccess ? <CheckCircle2 size={13} /> : null}
+                {latestSuccess ? '备份成功' : '暂无记录'}
+              </span>
+            </div>
+            {latestSuccess && (
+              <p className="set-backup__compact-delivery">
+                {latestSuccess.github_status === 'success'
+                  ? 'GitHub 已投递'
+                  : latestSuccess.github_status === 'failed'
+                    ? 'GitHub 投递失败'
+                    : ''}
+                {latestSuccess.email_status === 'success'
+                  ? ' · 邮件已发送'
+                  : latestSuccess.email_status === 'failed'
+                    ? ' · 邮件发送失败'
+                    : ''}
+              </p>
+            )}
+          </div>
+          <div className="set-backup__compact-actions">
+            <div className="set-backup__section-heading">
+              <div>
+                <h3>快速操作</h3>
+                <p>创建、恢复或刷新备份记录</p>
+              </div>
+            </div>
+            <div className="set-inline-actions">
+              <button
+                className="set-btn set-btn--primary"
+                disabled={busy || !status || status.busy}
+                onClick={() => void create()}
+              >
+                <Play size={15} />
+                {status?.mode === 'vercel' ? '生成并下载' : '立即备份'}
+              </button>
+              <button className="set-btn" disabled={busy} onClick={() => void act(async () => {})}>
+                <RefreshCw size={15} />
+                刷新
+              </button>
+              <button
+                className="set-btn"
+                disabled={busy || !status || status.mode === 'windows' || status.mode === 'unconfigured'}
+                onClick={chooseFile}
+              >
+                <Upload size={15} />
+                恢复文件
+              </button>
+            </div>
+            {busy && (
+              <p className="set-note set-backup__compact-busy" role="status" aria-live="polite">
+                {busyMessage}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {webBackupEnabled && (
+        <div className="set-backup__settings-grid" aria-label="备份设置">
+          <div className="set-backup__setting-card">
+            <Clock3 size={17} />
+            <div>
+              <strong>自动备份</strong>
+              <span>{automaticLabel}</span>
+            </div>
+            <button className="set-btn" disabled={busy} onClick={() => setSettingsModal('automatic')}>
+              设置
+            </button>
+          </div>
+          <div className="set-backup__setting-card">
+            <KeyRound size={17} />
+            <div>
+              <strong>加密密钥</strong>
+              <span>{status?.backupKey?.ready ? '已就绪' : '尚未初始化'}</span>
+            </div>
+            <button className="set-btn" disabled={busy} onClick={() => setSettingsModal('key')}>
+              设置
+            </button>
+          </div>
+          <div className="set-backup__setting-card">
+            <Github size={17} />
+            <div>
+              <strong>GitHub 仓库</strong>
+              <span>{githubState.label}</span>
+            </div>
+            <button className="set-btn" disabled={busy} onClick={() => setSettingsModal('github')}>
+              设置
+            </button>
+          </div>
+          <div className="set-backup__setting-card">
+            <Mail size={17} />
+            <div>
+              <strong>邮件附件</strong>
+              <span>{emailState.label}</span>
+            </div>
+            <button className="set-btn" disabled={busy} onClick={() => setSettingsModal('email')}>
+              设置
+            </button>
+          </div>
+        </div>
+      )}
       {(status?.mode === 'local' || status?.mode === 'vercel') && (
-        <div className="set-backup__target set-backup__schedule">
+        <div hidden className="set-backup__target set-backup__schedule">
           <div className="set-backup__target-head">
             <div className="set-backup__target-title">
               <span className="set-backup__target-icon">
@@ -647,7 +774,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         </div>
       )}
       {webBackupEnabled && (
-        <div className="set-backup__overview" aria-label="备份工作方式">
+        <div hidden className="set-backup__overview" aria-label="备份工作方式">
           <div className="set-backup__overview-item">
             <span className="set-backup__overview-icon">
               <HardDrive size={15} />
@@ -678,7 +805,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         </div>
       )}
       {(status?.mode === 'local' || status?.mode === 'vercel') && (
-        <div className="set-backup__target set-backup__actions">
+        <div hidden className="set-backup__target set-backup__actions">
           <div className="set-backup__section-heading">
             <div>
               <h3>创建备份</h3>
@@ -702,7 +829,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         </div>
       )}
       {webBackupEnabled && (
-        <div className="set-backup__section-heading">
+        <div hidden className="set-backup__section-heading">
           <div>
             <h3>异地备份</h3>
             <p>先准备加密密钥，再按需启用 GitHub 或邮件投递。</p>
@@ -710,7 +837,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         </div>
       )}
       {(status?.mode === 'local' || status?.mode === 'vercel') && (
-        <details className="set-backup__target" open={!status.backupKey?.ready}>
+        <details hidden className="set-backup__target" open={!status.backupKey?.ready}>
           <summary className="set-backup__target-head">
             <span className="set-backup__target-title">
               <span className="set-backup__target-icon">
@@ -766,7 +893,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
         </details>
       )}
       {webBackupEnabled && (
-        <details className="set-backup__target" open={!!status?.backupKey?.ready && !githubConfigured}>
+        <details hidden className="set-backup__target" open={!!status?.backupKey?.ready && !githubConfigured}>
           <summary className="set-backup__target-head">
             <span className="set-backup__target-title">
               <span className="set-backup__target-icon">
@@ -908,6 +1035,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
       )}
       {(status?.mode === 'local' || status?.mode === 'vercel') && (
         <details
+          hidden
           className="set-backup__target"
           open={!!status?.backupKey?.ready && githubConfigured && !emailConfigured}
         >
@@ -979,6 +1107,332 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
             </button>
           </div>
         </details>
+      )}
+      {settingsModal && (
+        <div
+          className="set-backup-modal-overlay"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !busy) setSettingsModal(null);
+          }}
+        >
+          {settingsModal === 'automatic' && (
+            <div
+              className="set-backup-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="backup-automatic-modal-title"
+            >
+              <div className="set-backup-modal__head">
+                <div>
+                  <h3 id="backup-automatic-modal-title">自动备份设置</h3>
+                  <p>设置后台自动创建备份的频率与保留数量。</p>
+                </div>
+                <button
+                  className="set-backup-modal__close"
+                  aria-label="关闭自动备份设置"
+                  onClick={() => setSettingsModal(null)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="set-backup-modal__body">
+                <div className="set-row">
+                  <span className="set-label">自动备份</span>
+                  <Switch
+                    id="backup-modal-automatic"
+                    ariaLabel="自动备份"
+                    checked={automatic}
+                    disabled={busy || (!status?.schedulerReady && !automatic)}
+                    onChange={setAutomatic}
+                  />
+                  <span className="set-note">
+                    {status?.schedulerReady
+                      ? '按计划保存到备份目录'
+                      : status?.mode === 'vercel'
+                        ? '需配置 CRON_SECRET 与 Vercel Cron'
+                        : '需配置持久存储和任务运行器'}
+                  </span>
+                </div>
+                <div className="set-row">
+                  <span className="set-label">备份频率</span>
+                  <InlineSelect
+                    className="set-input"
+                    value={frequency}
+                    disabled={busy}
+                    ariaLabel="自动备份频率"
+                    onChange={(value) => setFrequency(value === 'weekly' ? 'weekly' : 'daily')}
+                    options={FREQUENCY_OPTIONS}
+                  />
+                </div>
+                {status?.mode === 'local' && (
+                  <div className="set-row">
+                    <span className="set-label">保留份数</span>
+                    <InlineSelect
+                      className="set-input"
+                      value={String(retention)}
+                      disabled={busy}
+                      ariaLabel="自动备份保留份数"
+                      onChange={(value) => setRetention(Number(value))}
+                      options={RETENTION_OPTIONS}
+                    />
+                  </div>
+                )}
+                <p className="set-note set-backup-modal__status">
+                  <Clock3 size={14} /> {scheduleLabel}
+                </p>
+              </div>
+              <div className="set-backup-modal__actions">
+                <button className="set-btn" disabled={busy} onClick={() => setSettingsModal(null)}>
+                  取消
+                </button>
+                <button
+                  className="set-btn set-btn--primary"
+                  disabled={busy || (automatic && !status?.schedulerReady)}
+                  onClick={() => void saveConfig().then((saved) => saved && setSettingsModal(null))}
+                >
+                  保存设置
+                </button>
+              </div>
+            </div>
+          )}
+          {settingsModal === 'key' && (
+            <div className="set-backup-modal" role="dialog" aria-modal="true" aria-labelledby="backup-key-modal-title">
+              <div className="set-backup-modal__head">
+                <div>
+                  <h3 id="backup-key-modal-title">备份加密密钥</h3>
+                  <p>用于 GitHub 和邮件备份，恢复时需要对应密钥。</p>
+                </div>
+                <button
+                  className="set-backup-modal__close"
+                  aria-label="关闭备份加密密钥设置"
+                  onClick={() => setSettingsModal(null)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="set-backup-modal__body">
+                <p className="set-note">
+                  当前状态：<strong>{status?.backupKey?.ready ? '密钥已就绪' : '尚未初始化'}</strong>
+                </p>
+                <p className="set-note">请将恢复密钥保存在服务器和数据库之外的安全位置。</p>
+              </div>
+              <div className="set-backup-modal__actions">
+                {status?.backupKey?.source === 'missing' ? (
+                  <button className="set-btn" disabled={busy} onClick={() => void backupKeyAction('key-generate')}>
+                    生成并下载恢复密钥
+                  </button>
+                ) : status?.backupKey?.source !== 'recovery' ? (
+                  <button className="set-btn" disabled={busy} onClick={() => void backupKeyAction('key-export')}>
+                    下载恢复密钥
+                  </button>
+                ) : null}
+                <button className="set-btn" disabled={busy} onClick={() => recoveryKeyInput.current?.click()}>
+                  导入恢复密钥
+                </button>
+                <button className="set-btn" onClick={() => setSettingsModal(null)}>
+                  关闭
+                </button>
+              </div>
+            </div>
+          )}
+          {settingsModal === 'github' && (
+            <div
+              className="set-backup-modal set-backup-modal--wide"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="backup-github-modal-title"
+            >
+              <div className="set-backup-modal__head">
+                <div>
+                  <h3 id="backup-github-modal-title">GitHub 仓库设置</h3>
+                  <p>加密后提交到私有仓库，可从提交历史恢复。</p>
+                </div>
+                <button
+                  className="set-backup-modal__close"
+                  aria-label="关闭 GitHub 仓库设置"
+                  onClick={() => setSettingsModal(null)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="set-backup-modal__body">
+                <div className="set-row">
+                  <label className="set-label" htmlFor="backup-modal-github-repository">
+                    仓库
+                  </label>
+                  <input
+                    id="backup-modal-github-repository"
+                    className="set-input"
+                    value={githubRepository}
+                    placeholder="owner/repository"
+                    disabled={busy}
+                    onChange={(event) => setGithubRepository(event.target.value)}
+                  />
+                </div>
+                <div className="set-row">
+                  <label className="set-label" htmlFor="backup-modal-github-directory">
+                    目录
+                  </label>
+                  <input
+                    id="backup-modal-github-directory"
+                    className="set-input"
+                    value={githubDirectory}
+                    disabled={busy}
+                    onChange={(event) => setGithubDirectory(event.target.value)}
+                  />
+                </div>
+                <div className="set-row">
+                  <label className="set-label" htmlFor="backup-modal-github-token">
+                    Fine-grained token
+                  </label>
+                  <input
+                    id="backup-modal-github-token"
+                    className="set-input"
+                    type="password"
+                    autoComplete="new-password"
+                    value={githubToken}
+                    placeholder={githubConfigured ? '已保存；输入新令牌可替换' : '仅授予 Contents 读写权限'}
+                    disabled={busy}
+                    onChange={(event) => setGithubToken(event.target.value)}
+                  />
+                </div>
+                <div className="set-row">
+                  <span className="set-label">自动投递到 GitHub</span>
+                  <Switch
+                    id="backup-modal-github-enabled"
+                    ariaLabel="自动投递到 GitHub"
+                    checked={githubEnabled}
+                    disabled={busy || (!status?.github?.encryptionReady && !githubEnabled)}
+                    onChange={setGithubEnabled}
+                  />
+                </div>
+                {!status?.github?.encryptionReady && (
+                  <p className="set-note set-backup__warning">启用前请先生成或导入恢复密钥。</p>
+                )}
+                {githubBackups.length > 0 && (
+                  <div className="set-row">
+                    <span className="set-label">历史备份</span>
+                    <InlineSelect
+                      className="set-input"
+                      value={githubSelectedPath}
+                      options={githubBackups.map((backup) => ({
+                        value: githubBackupKey(backup),
+                        label: `${Number.isNaN(Date.parse(backup.createdAt)) ? backup.name : formatDate(Date.parse(backup.createdAt))} · ${backup.name}`,
+                      }))}
+                      ariaLabel="GitHub 备份历史"
+                      disabled={busy}
+                      onChange={setGithubSelectedPath}
+                    />
+                    <button
+                      className="set-btn"
+                      disabled={busy || !githubSelectedPath}
+                      onClick={() => {
+                        const selected = githubBackups.find((backup) => githubBackupKey(backup) === githubSelectedPath);
+                        if (selected) void importGitHubBackup(selected);
+                      }}
+                    >
+                      校验并预览
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="set-backup-modal__actions">
+                <button
+                  className="set-btn"
+                  disabled={busy || !githubConfigured}
+                  onClick={() => void testGitHubConfig()}
+                >
+                  测试连接
+                </button>
+                <button
+                  className="set-btn"
+                  disabled={busy || !githubConfigured}
+                  onClick={() => void refreshGitHubBackups()}
+                >
+                  刷新历史
+                </button>
+                <button className="set-btn" onClick={() => setSettingsModal(null)}>
+                  取消
+                </button>
+                <button
+                  className="set-btn set-btn--primary"
+                  disabled={busy || (!githubConfigured && !githubToken.trim())}
+                  onClick={() => void saveGitHubConfig().then((saved) => saved && setSettingsModal(null))}
+                >
+                  保存设置
+                </button>
+              </div>
+            </div>
+          )}
+          {settingsModal === 'email' && (
+            <div
+              className="set-backup-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="backup-email-modal-title"
+            >
+              <div className="set-backup-modal__head">
+                <div>
+                  <h3 id="backup-email-modal-title">邮件附件设置</h3>
+                  <p>发送加密附件和校验文件，适合异地留存。</p>
+                </div>
+                <button
+                  className="set-backup-modal__close"
+                  aria-label="关闭邮件附件设置"
+                  onClick={() => setSettingsModal(null)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="set-backup-modal__body">
+                <div className="set-row">
+                  <label className="set-label" htmlFor="backup-modal-email-recipient">
+                    收件邮箱
+                  </label>
+                  <input
+                    id="backup-modal-email-recipient"
+                    className="set-input"
+                    type="email"
+                    autoComplete="email"
+                    value={emailRecipient}
+                    placeholder="backup@example.com"
+                    disabled={busy}
+                    onChange={(event) => setEmailRecipient(event.target.value)}
+                  />
+                </div>
+                <div className="set-row">
+                  <span className="set-label">自动发送备份邮件</span>
+                  <Switch
+                    id="backup-modal-email-enabled"
+                    ariaLabel="自动发送备份邮件"
+                    checked={emailEnabled}
+                    disabled={busy || (!status?.email?.encryptionReady && !emailEnabled)}
+                    onChange={setEmailEnabled}
+                  />
+                </div>
+                {!status?.email?.encryptionReady && (
+                  <p className="set-note set-backup__warning">启用前请先生成或导入恢复密钥。</p>
+                )}
+              </div>
+              <div className="set-backup-modal__actions">
+                <button className="set-btn" disabled={busy || !emailConfigured} onClick={() => void testEmailConfig()}>
+                  发送测试邮件
+                </button>
+                <button className="set-btn" onClick={() => setSettingsModal(null)}>
+                  取消
+                </button>
+                <button
+                  className="set-btn set-btn--primary"
+                  disabled={busy}
+                  onClick={() => void saveEmailConfig().then((saved) => saved && setSettingsModal(null))}
+                >
+                  保存设置
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
       {busy && (
         <p className="set-note" role="status" aria-live="polite">
