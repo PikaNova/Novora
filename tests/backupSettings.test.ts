@@ -511,7 +511,10 @@ test('backup settings displays records across modes and only allows downloads wh
             }),
           );
         });
-        const picker = renderer.root.findByProps({ id: 'backup-file-input' });
+        const restoreEntry = renderer.root.findAllByType('button').find((button) => button.children.includes('恢复备份'))!;
+        await act(async () => restoreEntry.props.onClick());
+        assert.ok(renderer.root.findByProps({ 'aria-labelledby': 'backup-restore-modal-title' }));
+        const picker = renderer.root.findAllByType('input').find((input) => input.props.id === 'backup-file-input')!;
         const file = new File([Buffer.from('backup')], 'school-backup.novora-backup');
         await act(async () => {
           picker.props.onChange({ currentTarget: { value: '', files: [file] }, target: { files: [file] } });
@@ -576,7 +579,10 @@ test('backup settings displays records across modes and only allows downloads wh
         await act(async () => {
           renderer = TestRenderer.create(React.createElement(BackupRestoreSection, { onRestored() {} }));
         });
-        const picker = renderer.root.findByProps({ id: 'backup-file-input' });
+        const restoreEntry = renderer.root.findAllByType('button').find((button) => button.children.includes('恢复备份'))!;
+        await act(async () => restoreEntry.props.onClick());
+        assert.ok(renderer.root.findByProps({ 'aria-labelledby': 'backup-restore-modal-title' }));
+        const picker = renderer.root.findAllByType('input').find((input) => input.props.id === 'backup-file-input')!;
         await act(async () => {
           picker.props.onChange({
             currentTarget: { value: '', files: [encryptedFile, sidecar] },

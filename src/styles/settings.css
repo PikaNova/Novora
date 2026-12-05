@@ -2035,6 +2035,12 @@ select.set-input {
   margin-bottom: 18px;
 }
 
+/* Legacy inline panels stay in the DOM only for shared handlers; never let the
+ * settings layout rules override the native hidden attribute. */
+.set-backup [hidden] {
+  display: none !important;
+}
+
 .set-backup__compact-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(300px, 0.92fr);
@@ -2128,6 +2134,7 @@ select.set-input {
   overflow: hidden;
   background: rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(4px);
+  animation: set-backup-modal-overlay-in 0.16s ease-out both;
 }
 
 .set-backup-modal {
@@ -2138,6 +2145,7 @@ select.set-input {
   border-radius: 14px;
   background: #1a1a1a;
   box-shadow: 0 16px 60px rgba(0, 0, 0, 0.6);
+  animation: set-backup-modal-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .set-backup-modal--wide {
@@ -2208,6 +2216,116 @@ select.set-input {
   gap: 9px;
   padding: 12px 22px 18px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.set-backup-modal .set-row {
+  min-width: 0;
+}
+
+.set-backup-modal .inline-select.set-input,
+.set-backup-modal .inline-select__trigger {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.set-backup__github-history-row {
+  display: grid !important;
+  grid-template-columns: minmax(0, 170px) minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.set-backup-modal .inline-select.set-input.set-backup__github-history {
+  width: auto;
+  min-width: 0;
+}
+
+.set-backup-modal .inline-select__trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.set-backup__restore-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.set-backup__restore-entry > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.set-backup__restore-entry strong {
+  color: #d8e1ea;
+  font-size: 13px;
+}
+
+.set-backup__restore-entry span {
+  color: #8b95a1;
+  font-size: 12px;
+}
+
+.set-backup-restore-modal__choose {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.set-backup-restore-modal__choose .set-note {
+  min-width: 0;
+  margin: 0;
+}
+
+.set-backup-restore-modal__progress {
+  margin: 0;
+}
+
+.set-backup-restore-modal {
+  display: flex;
+  flex-direction: column;
+}
+
+.set-backup-restore-modal__body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+@keyframes set-backup-modal-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes set-backup-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .set-backup-modal-overlay,
+  .set-backup-modal {
+    animation: none;
+  }
 }
 
 .set-backup__hero {
@@ -2809,6 +2927,16 @@ select.set-input {
     width: 100%;
     max-height: min(88dvh, 720px);
     border-radius: 12px;
+  }
+
+  .set-backup__github-history-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .set-backup-restore-modal__choose,
+  .set-backup__restore-entry {
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .set-backup .set-row > .set-label {

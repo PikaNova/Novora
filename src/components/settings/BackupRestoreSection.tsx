@@ -175,7 +175,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   const [emailRecipient, setEmailRecipient] = useState('');
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
-  const [settingsModal, setSettingsModal] = useState<'automatic' | 'key' | 'github' | 'email' | null>(null);
+  const [settingsModal, setSettingsModal] = useState<'automatic' | 'key' | 'github' | 'email' | 'restore' | null>(null);
   const recoveryKeyInput = useRef<HTMLInputElement>(null);
   const refresh = async (offset = 0) => {
     const next = await request(`/api/backups?offset=${offset}`);
@@ -198,7 +198,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
     refresh().catch((e) => notify('error', e instanceof Error ? e.message : '读取备份设置失败', '备份设置读取失败'));
   }, []);
   useEffect(() => {
-    if (!settingsModal) return;
+    if (!settingsModal || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) setSettingsModal(null);
     };
@@ -405,7 +405,12 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
       await request(`/api/backups?id=${encodeURIComponent(run.id)}`, { method: 'DELETE' });
     });
   };
-  const chooseFile = () => document.getElementById('backup-file-input')?.click();
+  const chooseFile = () => {
+    setSettingsModal('restore');
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => document.getElementById('backup-file-input')?.click());
+    }
+  };
   const uploadFile = async (file: File, selectedFiles: File[] = [file]) =>
     act(
       async () => {
@@ -1311,10 +1316,10 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
                   <p className="set-note set-backup__warning">启用前请先生成或导入恢复密钥。</p>
                 )}
                 {githubBackups.length > 0 && (
-                  <div className="set-row">
+                  <div className="set-row set-backup__github-history-row">
                     <span className="set-label">历史备份</span>
                     <InlineSelect
-                      className="set-input"
+                      className="set-input set-backup__github-history"
                       value={githubSelectedPath}
                       options={githubBackups.map((backup) => ({
                         value: githubBackupKey(backup),
@@ -1430,6 +1435,116 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
                   保存设置
                 </button>
               </div>
+            </div>
+          )}
+          {settingsModal === 'restore' && (
+            <div
+              className="set-backup-modal set-backup-modal--wide set-backup-restore-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="backup-restore-modal-title"
+            >
+              <div className="set-backup-modal__head">
+                <div>
+                  <h3 id="backup-restore-modal-title">从备份恢复</h3>
+                  <p>先校验并预览内容，确认后才会替换当前学校数据。</p>
+                </div>
+                <button
+                  className="set-backup-modal__close"
+                  aria-label="关闭恢复备份"
+                  onClick={() => {
+                    if (!busy) setSettingsModal(null);
+                  }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="set-backup-modal__body set-backup-restore-modal__body">
+                <input
+                  id="backup-file-input"
+                  type="file"
+                  accept=".novora-backup,.enc,.sha256,application/json"
+                  multiple
+                  hidden
+                  disabled={busy}
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? []);
+                    event.currentTarget.value = '';
+                    if (files.length) void uploadFile(files[0], files);
+                  }}
+                />
+                <div className="set-backup-restore-modal__choose">
+                  <button
+                    className="set-btn set-btn--primary"
+                    disabled={busy || !status || status.mode === 'windows' || status.mode === 'unconfigured'}
+                    onClick={chooseFile}
+                  >
+                    <Upload size={15} />
+                    选择备份文件
+                  </button>
+                  <span className="set-note">支持 .novora-backup；邮件备份需同时选择 .enc 和对应的 .sha256。</span>
+                </div>
+                {preview && (
+                  <div className="set-backup__preview">
+                    <h3 className="set-card__title">检查备份内容</h3>
+                    <p className="set-note">文件：{preview.filename}</p>
+                    <p className="set-note">
+                      创建于 {formatDate(preview.createdAt)} · {formatSize(preview.bytes)} · SHA-256{' '}
+                      {preview.checksum.slice(0, 16)}…
+                    </p>
+                    <ul className="set-backup__contents">
+                      {preview.tables.map((item) => (
+                        <li key={item.table}>
+                          {CONTENT_LABELS[item.table] ?? '其他应用数据'} <span>{item.rows} 项</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="set-note">备份中的管理员：{preview.administrators.join('、')}</p>
+                    <p className="set-note set-backup__warning">
+                      确认后将覆盖当前学校数据和账号；恢复前会先生成保护备份。
+                    </p>
+                    <div className="set-backup__restore-form">
+                      <label className="set-backup__field">
+                        <span>当前超级管理员密码</span>
+                        <input
+                          aria-label="当前超级管理员密码"
+                          className="set-input"
+                          type="password"
+                          autoComplete="current-password"
+                          placeholder="输入当前密码"
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                        />
+                      </label>
+                      <label className="set-backup__field">
+                        <span>输入 RESTORE 确认</span>
+                        <input
+                          aria-label="输入 RESTORE 确认恢复"
+                          className="set-input"
+                          placeholder="输入 RESTORE"
+                          value={confirm}
+                          onChange={(event) => setConfirm(event.target.value)}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+              {preview && (
+                <div className="set-backup-modal__actions">
+                  <button
+                    className="set-btn set-btn--danger"
+                    disabled={busy || !password || confirm !== 'RESTORE'}
+                    onClick={restore}
+                  >
+                    <RotateCcw size={15} />
+                    确认恢复
+                  </button>
+                  <button className="set-btn" disabled={busy} onClick={() => setPreview(null)}>
+                    重新选择
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1550,95 +1665,19 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
           </button>
         </>
       )}
-      <div className="set-backup__target set-backup__restore">
-        <div className="set-backup__section-heading">
-          <div>
-            <h3>从备份恢复</h3>
-            <p>先校验文件并预览内容，确认后才会替换当前数据。</p>
-          </div>
+      <div className="set-backup__restore-entry">
+        <div>
+          <strong>从备份恢复</strong>
+          <span>校验文件并预览后，再确认替换当前数据。</span>
         </div>
-        <div className="set-row set-backup__file-row">
-          <input
-            id="backup-file-input"
-            type="file"
-            accept=".novora-backup,.enc,.sha256,application/json"
-            multiple
-            hidden
-            disabled={busy}
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? []);
-              e.currentTarget.value = '';
-              if (files.length) void uploadFile(files[0], files);
-            }}
-          />
-          <button
-            className="set-btn"
-            disabled={busy || !status || status.mode === 'windows' || status.mode === 'unconfigured'}
-            onClick={chooseFile}
-          >
-            <Upload size={15} />
-            选择备份文件
-          </button>
-          <span className="set-note">
-            普通备份选择 .novora-backup；邮件备份同时选择 .novora-backup.enc 和对应的
-            .sha256。上传后先校验再展示内容（单文件最大 {formatSize(status?.maxBytes ?? 20 * 1024 * 1024)}）。
-          </span>
-        </div>
-        {preview && (
-          <div className="set-backup__preview">
-            <h3 className="set-card__title">2. 检查备份内容</h3>
-            <p className="set-note">文件：{preview.filename}</p>
-            <p className="set-note">
-              创建于 {formatDate(preview.createdAt)} · {formatSize(preview.bytes)} · SHA-256{' '}
-              {preview.checksum.slice(0, 16)}…
-            </p>
-            <p className="set-note">这份备份包含以下内容</p>
-            <ul className="set-backup__contents">
-              {preview.tables.map((item) => (
-                <li key={item.table}>
-                  {CONTENT_LABELS[item.table] ?? '其他应用数据'} <span>{item.rows} 项</span>
-                </li>
-              ))}
-            </ul>
-            <p className="set-note">备份中的管理员：{preview.administrators.join('、')}</p>
-            <p className="set-note set-backup__warning">
-              3. 确认后将覆盖当前学校数据和账号；恢复前会先生成一份可下载的保护备份。
-            </p>
-            <div className="set-backup__restore-form">
-              <label className="set-backup__field">
-                <span>当前超级管理员密码</span>
-                <input
-                  aria-label="当前超级管理员密码"
-                  className="set-input"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="输入当前密码"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </label>
-              <label className="set-backup__field">
-                <span>确认恢复</span>
-                <input
-                  aria-label="输入 RESTORE 确认恢复"
-                  className="set-input"
-                  placeholder="输入 RESTORE"
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="set-row set-backup__restore-actions">
-              <button className="set-btn" disabled={busy || !password || confirm !== 'RESTORE'} onClick={restore}>
-                <RotateCcw size={15} />
-                确认恢复
-              </button>
-              <button className="set-btn" disabled={busy} onClick={() => setPreview(null)}>
-                取消
-              </button>
-            </div>
-          </div>
-        )}
+        <button
+          className="set-btn"
+          disabled={busy || !status || status.mode === 'windows' || status.mode === 'unconfigured'}
+          onClick={chooseFile}
+        >
+          <RotateCcw size={15} />
+          恢复备份
+        </button>
       </div>
     </section>
   );
