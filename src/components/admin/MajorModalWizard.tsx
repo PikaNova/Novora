@@ -114,7 +114,7 @@ export function MajorModalWizard({
 
   const shell = (
     <div
-      className="admin-modal admin-modal--workflow admin-side-panel admin-major-flow-panel"
+      className={`admin-modal admin-modal--workflow admin-major-flow-panel${majorModalStep === 2 && editorContent ? ' admin-major-flow-panel--editor' : ' admin-major-flow-panel--compact'}`}
       onClick={(e) => e.stopPropagation()}
     >
       <h2 className="admin-modal__title admin-workflow-head">
@@ -400,7 +400,7 @@ export function MajorModalWizard({
   );
   return (
     <AdminModalPortal
-      className="admin-modal-overlay admin-side-panel-overlay"
+      className="admin-modal-overlay"
       role="dialog"
       aria-modal="true"
       aria-label={majorModal.mode === 'add' ? '新建大型考试' : '大型考试设置'}
