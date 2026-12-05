@@ -1173,6 +1173,9 @@
   flex: 1;
   min-height: 0;
 }
+.admin-major-flow-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
 .admin-wizard-steps {
   display: flex;
   min-height: 0;
@@ -1430,18 +1433,18 @@
 .admin-workflow-editor-panel > .admin-main {
   min-width: 0;
 }
-.admin-modal--editor.admin-side-panel {
+.admin-modal--editor.admin-editor-dialog {
   position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   padding: 16px 18px 14px;
 }
-.admin-modal--editor.admin-side-panel .admin-editor-modal__body {
+.admin-modal--editor.admin-editor-dialog .admin-editor-modal__body {
   flex: 1 1 auto;
   min-height: 0;
 }
-.admin-modal--editor.admin-side-panel .admin-editor-modal__head {
+.admin-modal--editor.admin-editor-dialog .admin-editor-modal__head {
   flex: none;
 }
 .admin-side-panel .admin-workflow-content {
@@ -1516,7 +1519,7 @@
 }
 
 /* 大型考试编辑器：壳层接近全屏，只有中间的分考试列表承担主要滚动。 */
-.admin-modal--editor.admin-side-panel {
+.admin-modal--editor.admin-editor-dialog {
   width: min(1820px, calc(100vw - 18px));
   max-width: min(1820px, calc(100vw - 18px));
 }
@@ -1698,12 +1701,15 @@
   .admin-workflow-editor-panel > .admin-sidebar {
     max-height: 36dvh;
   }
-  .admin-modal--editor.admin-side-panel {
+  .admin-modal--editor.admin-editor-dialog {
     padding: 14px 12px max(12px, env(safe-area-inset-bottom));
   }
   .admin-modal-overlay {
     align-items: stretch;
     padding: 0;
+  }
+  .admin-modal-overlay:has(> .admin-editor-dialog) {
+    align-items: center;
   }
   .admin-modal {
     max-height: 100dvh;
@@ -1752,6 +1758,18 @@
     flex: 1;
     min-width: 0;
     min-height: 46px;
+  }
+}
+
+@media (max-width: 700px) {
+  .admin-modal-overlay:has(> .admin-editor-dialog) {
+    align-items: center !important;
+  }
+  .admin-modal--editor.admin-editor-dialog {
+    height: 100dvh;
+    min-height: 100dvh;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
   }
 }
 @media (max-width: 760px) {

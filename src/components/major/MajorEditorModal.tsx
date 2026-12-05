@@ -6,7 +6,7 @@ import { useBackdropDismiss } from '../../hooks/useBackdropDismiss';
 import { hasOpenAppDialog } from '../../services/appDialog';
 
 /**
- * 「分考试编辑器」的右侧编辑面板。
+ * 「分考试编辑器」的居中编辑弹窗。
  *
  * 面板本体（`MajorTabPanel`）复用考试中心里的编辑视图；打开和关闭只改变本地 UI 状态，主路由不变。
  */
@@ -41,7 +41,7 @@ export default function MajorEditorModal({
   }, [nestedModalOpen, onClose]);
 
   const content = (
-    <section className="admin-modal admin-modal--editor admin-side-panel" role="dialog" aria-modal="true">
+    <section className="admin-modal admin-modal--editor admin-editor-dialog" role="dialog" aria-modal="true">
       <div className="admin-editor-modal__head">
         <div className="admin-editor-modal__title">
           <strong>{title}</strong>
@@ -53,11 +53,7 @@ export default function MajorEditorModal({
     </section>
   );
   return (
-    <AdminModalPortal
-      className="admin-modal-overlay admin-side-panel-overlay"
-      aria-label="考试编辑器"
-      {...backdropProps(onClose)}
-    >
+    <AdminModalPortal className="admin-modal-overlay" aria-label="考试编辑器" {...backdropProps(onClose)}>
       {content}
     </AdminModalPortal>
   );

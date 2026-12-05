@@ -125,7 +125,7 @@ export function MajorModalWizard({
           setMajorError('');
         }}
       />
-      <div className="admin-workflow-layout">
+      <div className="admin-workflow-layout admin-major-flow-layout">
         <div
           className={`admin-workflow-content${majorModalStep === 2 && editorContent ? ' admin-workflow-content--editor' : ''}`}
           key={majorModalStep}
