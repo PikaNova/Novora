@@ -1282,7 +1282,8 @@
   border-radius: 14px;
 }
 .admin-major-flow-overlay {
-  position: relative;
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100%;
   align-items: center;
@@ -7443,4 +7444,38 @@
   .admin-workspace > .admin-tabbar {
     display: none;
   }
+}
+
+/* 管理后台的主内容和弹窗需要保留可见滚动条，避免长列表只能靠滚轮摸索。 */
+.admin-page .admin-content,
+.admin-page .admin-workspace > .admin-tabbar,
+.admin-modal-overlay .admin-modal,
+.admin-modal-overlay .admin-workflow-content {
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(137, 177, 202, 0.72) transparent !important;
+  -ms-overflow-style: auto !important;
+  scrollbar-gutter: stable;
+}
+.admin-page .admin-content::-webkit-scrollbar,
+.admin-page .admin-workspace > .admin-tabbar::-webkit-scrollbar,
+.admin-modal-overlay .admin-modal::-webkit-scrollbar,
+.admin-modal-overlay .admin-workflow-content::-webkit-scrollbar {
+  width: 10px !important;
+  height: 10px !important;
+  display: block !important;
+}
+.admin-page .admin-content::-webkit-scrollbar-track,
+.admin-page .admin-workspace > .admin-tabbar::-webkit-scrollbar-track,
+.admin-modal-overlay .admin-modal::-webkit-scrollbar-track,
+.admin-modal-overlay .admin-workflow-content::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+.admin-page .admin-content::-webkit-scrollbar-thumb,
+.admin-page .admin-workspace > .admin-tabbar::-webkit-scrollbar-thumb,
+.admin-modal-overlay .admin-modal::-webkit-scrollbar-thumb,
+.admin-modal-overlay .admin-workflow-content::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: rgba(137, 177, 202, 0.72) !important;
+  background-clip: padding-box;
 }
