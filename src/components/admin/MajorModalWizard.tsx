@@ -112,12 +112,11 @@ export function MajorModalWizard({
   // Keep persisted step values for draft recovery while presenting three pages.
   const visibleStep = majorModalStep === 3 ? 2 : majorModalStep === 2 ? 1 : 0;
 
+  const isEditorStep = majorModalStep === 2 && Boolean(editorContent);
+  const flowSize = isEditorStep ? 'admin-major-flow--editor' : 'admin-major-flow--compact';
   const shell = (
-    <div
-      className={`admin-modal admin-modal--workflow admin-major-flow-panel${majorModalStep === 2 && editorContent ? ' admin-major-flow-panel--editor' : ' admin-major-flow-panel--compact'}`}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <h2 className="admin-modal__title admin-workflow-head">
+    <div className="admin-modal admin-modal--workflow admin-major-flow-panel" onClick={(e) => e.stopPropagation()}>
+      <h2 className="admin-modal__title admin-workflow-head" key={`workflow-head-${majorModalStep}`}>
         {majorModal.next === 'import' ? '先填写考试标题' : majorModal.mode === 'add' ? '新建大型考试' : '大型考试设置'}
       </h2>
       <AdminWorkflowClose
@@ -127,29 +126,6 @@ export function MajorModalWizard({
         }}
       />
       <div className="admin-workflow-layout">
-        <AdminWizardSteps
-          active={visibleStep}
-          steps={
-            isAddFlow
-              ? [
-                  { label: '基本信息', hint: '名称与适用范围' },
-                  { label: '科目安排', hint: '按日期设置时间' },
-                  { label: '确认发布', hint: '检查后保存或发布' },
-                ]
-              : [{ label: '基本信息', hint: '名称与适用范围' }]
-          }
-          summary={
-            <>
-              <span>大型考试</span>
-              <strong>{majorModal.name || '尚未命名'}</strong>
-              <span>
-                {majorModal.targetGradeIds.length
-                  ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
-                  : '全校统一'}
-              </span>
-            </>
-          }
-        />
         <div
           className={`admin-workflow-content${majorModalStep === 2 && editorContent ? ' admin-workflow-content--editor' : ''}`}
           key={majorModalStep}
@@ -340,7 +316,7 @@ export function MajorModalWizard({
         </div>
       </div>
       {majorError && <div className="admin-error">{majorError}</div>}
-      <div className="admin-modal__actions">
+      <div className="admin-modal__actions" key={`workflow-actions-${majorModalStep}`}>
         <button
           className="admin-btn"
           onClick={() => {
@@ -381,31 +357,52 @@ export function MajorModalWizard({
             下一步
           </button>
         ) : (
-          <>
-            {/* 新约定：创建即发布，所以这里没有「存为草稿」。
-                  科目时间没补齐时按钮禁用（canPublish），补齐后一次确认直接发布。 */}
-            <button
-              className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
-              type="button"
-              disabled={!canPublish || publishBusy}
-              title={canPublish ? undefined : '补齐科目与时间后才能发布'}
-              onClick={() => onFinish(true)}
-            >
-              {publishBusy ? '正在发布…' : '保存并发布'}
-            </button>
-          </>
+          <button
+            className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
+            type="button"
+            disabled={!canPublish || publishBusy}
+            title={canPublish ? undefined : '补齐科目与时间后才能发布'}
+            onClick={() => onFinish(true)}
+          >
+            {publishBusy ? '正在发布…' : '保存并发布'}
+          </button>
         )}
       </div>
     </div>
   );
   return (
     <AdminModalPortal
-      className="admin-modal-overlay"
+      className={`admin-modal-overlay admin-major-flow-overlay ${flowSize}`}
       role="dialog"
       aria-modal="true"
       aria-label={majorModal.mode === 'add' ? '新建大型考试' : '大型考试设置'}
       {...backdropProps(closeModal)}
     >
+      <div className="admin-major-flow-progress" key={`workflow-progress-${visibleStep}`}>
+        <AdminWizardSteps
+          active={visibleStep}
+          steps={
+            isAddFlow
+              ? [
+                  { label: '基本信息', hint: '名称与适用范围' },
+                  { label: '科目安排', hint: '按日期设置时间' },
+                  { label: '确认发布', hint: '检查后保存或发布' },
+                ]
+              : [{ label: '基本信息', hint: '名称与适用范围' }]
+          }
+          summary={
+            <>
+              <span>大型考试</span>
+              <strong>{majorModal.name || '尚未命名'}</strong>
+              <span>
+                {majorModal.targetGradeIds.length
+                  ? visibleGrades.find((grade) => grade.id === majorModal.targetGradeIds[0])?.name || '指定年级'
+                  : '全校统一'}
+              </span>
+            </>
+          }
+        />
+      </div>
       {shell}
     </AdminModalPortal>
   );
