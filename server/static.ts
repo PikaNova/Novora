@@ -9,9 +9,11 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { resolveStaticRoot } from '../api/_buildInfo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DIST_DIR = path.resolve(__dirname, '../../dist');
+export const STATIC_DIR = resolveStaticRoot(process.env, DIST_DIR);
 
 const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy':
@@ -113,8 +115,8 @@ function injectSeo(html: string, info: SeoInfo, origin: string): string {
 
 function resolveSafePath(pathname: string): string | null {
   const decoded = decodeURIComponent(pathname);
-  const filePath = path.resolve(DIST_DIR, '.' + decoded);
-  if (filePath !== DIST_DIR && !filePath.startsWith(DIST_DIR + path.sep)) {
+  const filePath = path.resolve(STATIC_DIR, '.' + decoded);
+  if (filePath !== STATIC_DIR && !filePath.startsWith(STATIC_DIR + path.sep)) {
     return null;
   }
   return filePath;
@@ -165,7 +167,7 @@ export function serveStatic(req: IncomingMessage, res: ServerResponse, pathname:
     res.setHeader('Cache-Control', cacheControlForStaticRequest(requestPath, Boolean(candidate)));
   }
 
-  const filePath = candidate ?? path.join(DIST_DIR, 'index.html');
+  const filePath = candidate ?? path.join(STATIC_DIR, 'index.html');
   const ext = path.extname(filePath).toLowerCase();
   res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
   if (req.method === 'HEAD') {

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.Json;
+using Novora.Update;
 using Novora.Ui;
 using Novora.Tray;
 
@@ -32,6 +33,7 @@ sealed class TrayApplicationContext : ApplicationContext
     private string? operationText;
     private int statusGeneration;
     private readonly System.Windows.Forms.Timer timer;
+    private readonly UpdateCheckStateStore updateCheckStore = new();
     private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(3) };
     private readonly string root = ResolveTrayRoot();
     private readonly string dataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Novora");
@@ -42,11 +44,16 @@ sealed class TrayApplicationContext : ApplicationContext
     private bool refreshing;
     private bool exiting;
     private bool operating;
+    private bool checkingUpdates;
+    private bool updateNotificationActive;
+    private readonly DateTimeOffset updateCheckNotBefore = DateTimeOffset.UtcNow.AddMinutes(1);
+    private UpdateCheckState updateCheckState;
     private string version = "Novora";
 
     public TrayApplicationContext()
     {
         packageVersion = ReadPackageVersion();
+        updateCheckState = updateCheckStore.Read();
         stateItem = new TrayMenuItem("正在读取状态…", kind: TrayItemKind.Status) { Enabled = false };
         serviceStart = new TrayMenuItem("启动服务", "\uE768", action: () => RunServiceCommand("start", "正在启动服务…"));
         serviceRestart = new TrayMenuItem("重启服务", "\uE777", action: () => RunServiceCommand("restart", "正在重启服务…"));
@@ -59,9 +66,16 @@ sealed class TrayApplicationContext : ApplicationContext
         {
             if (e.Button == MouseButtons.Left) LaunchWinUi("--status-window");
         };
+        icon.BalloonTipClicked += (_, _) =>
+        {
+            if (!updateNotificationActive) return;
+            updateNotificationActive = false;
+            LaunchWinUi("--updates");
+        };
+        icon.BalloonTipClosed += (_, _) => updateNotificationActive = false;
         ReadPort();
         timer = new System.Windows.Forms.Timer { Interval = 15000 };
-        timer.Tick += async (_, _) => await RefreshStatusAsync();
+        timer.Tick += async (_, _) => { await RefreshStatusAsync(); await CheckScheduledUpdateAsync(); };
         timer.Start();
         _ = RefreshStatusAsync();
     }
@@ -101,6 +115,14 @@ sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(Entry("查看日志(&L)", "\uE8A5", () => LaunchWinUi("--logs")));
         menu.Items.Add(Entry("备份与恢复(&R)", "\uE74E", () => LaunchWinUi("--backups")));
         menu.Items.Add(Entry("软件更新(&U)", "\uE896", () => LaunchWinUi("--updates")));
+        menu.Items.Add(Entry("立即检查更新", "\uE721", () => _ = CheckUpdatesAsync(manual: true)));
+        var autoUpdate = new ToolStripMenuItem("自动检查更新") { CheckOnClick = true, Checked = updateCheckState.Enabled, ToolTipText = "仅检查并提醒，不会自动下载或安装。" };
+        autoUpdate.CheckedChanged += (_, _) =>
+        {
+            updateCheckState = updateCheckState with { Enabled = autoUpdate.Checked };
+            updateCheckStore.Write(updateCheckState);
+        };
+        menu.Items.Add(autoUpdate);
         menu.Items.Add(Entry("Windows 设置(&S)", "\uE713", OpenSystemSettings));
         menu.Items.Add(Entry("初始化与修复(&I)", "\uE90F", OpenWindowsSetup));
         menu.Items.Add(new ToolStripSeparator());
@@ -138,6 +160,47 @@ sealed class TrayApplicationContext : ApplicationContext
         catch { }
         try { using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(dataRoot, "config", "runtime.json"))); if (config.RootElement.GetProperty("port").TryGetInt32(out var value) && value is > 0 and <= 65535) port = value; } catch { }
     }
+
+    private Task CheckScheduledUpdateAsync()
+    {
+        if (exiting || checkingUpdates || !updateCheckState.Enabled || DateTimeOffset.UtcNow < updateCheckNotBefore) return Task.CompletedTask;
+        if (updateCheckState.LastAttempt is { } last && DateTimeOffset.UtcNow - last < TimeSpan.FromHours(24)) return Task.CompletedTask;
+        return CheckUpdatesAsync(manual: false);
+    }
+
+    private async Task CheckUpdatesAsync(bool manual)
+    {
+        if (exiting || checkingUpdates) return;
+        checkingUpdates = true;
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        try
+        {
+            var trustPath = Path.Combine(InstallRoot, "updater", "trust.json");
+            if (!File.Exists(trustPath)) return;
+            var trust = JsonSerializer.Deserialize<UpdateTrust>(File.ReadAllText(trustPath), UpdatePackage.Json);
+            if (trust is null) return;
+            var clientVersion = UpdatePackage.ReadClientVersion(ResolveLauncherPath());
+            var serverVersion = UpdateEngine.ReadActive(InstallRoot).Version;
+            updateCheckState = updateCheckState with { LastAttempt = DateTimeOffset.UtcNow };
+            updateCheckStore.Write(updateCheckState);
+            using var client = new UpdateClient();
+            var result = await client.CheckAsync(trust, clientVersion, serverVersion, cancellation.Token);
+            if (!result.Available || result.Release is null || exiting) return;
+            var release = result.Release;
+            var notificationKey = release.Manifest.PayloadType + ":" + release.Manifest.Version;
+            if (notificationKey == updateCheckState.LastNotification) return;
+            updateCheckState = updateCheckState with { LastNotification = notificationKey };
+            updateCheckStore.Write(updateCheckState);
+            var kind = release.Manifest.PayloadType == UpdatePackage.ClientPayload ? "客户端" : "服务端应用";
+            updateNotificationActive = true;
+            icon.ShowBalloonTip(5000, "发现 Novora 更新", $"{kind}可更新到 {release.Manifest.Version}。点击此通知查看详情。", ToolTipIcon.Info);
+        }
+        catch (OperationCanceledException) { }
+        catch (HttpRequestException) { }
+        catch (IOException) { }
+        finally { checkingUpdates = false; }
+    }
+
     private async Task RefreshStatusAsync()
     {
         if (refreshing || exiting || operating) return;

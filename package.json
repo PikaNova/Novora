@@ -24,7 +24,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "serve:build": "tsc -p tsconfig.server.json",
+    "serve:build": "tsc -p tsconfig.server.json && node scripts/write-api-build-info.mjs",
     "start": "node server-build/server/serve.js",
     "serve": "npm run build && npm run serve:build && node server-build/server/serve.js",
     "windows:stage": "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1",

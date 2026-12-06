@@ -3,6 +3,11 @@
 # build.ps1 replaces the value below with the repository package.json version when it stages
 # the payload; an unstamped copy (the repository tree) means "version unknown".
 $script:NovoraProductVersion = 'unreleased'
+$script:NovoraPostgresVersion = ''
+$script:NovoraHealthAttempt = 0
+$script:NovoraHealthRemainingSeconds = 0
+$script:NovoraLastHealthResponse = '尚未收到健康检查响应'
+$script:NovoraHealthWatch = $null
 
 function Get-NovoraProductVersion {
   param([string]$InstallRoot)
@@ -30,6 +35,126 @@ function Write-NovoraUtf8File {
   [IO.File]::WriteAllText($Path, $text + "`r`n", (New-Object Text.UTF8Encoding($false)))
 }
 
+function Update-NovoraInstallJournal {
+  param([Parameter(Mandatory=$true)][string]$DataRoot, [Parameter(Mandatory=$true)][string]$Phase,
+    [string]$AttemptId, [string]$ProductVersion, [AllowNull()][Nullable[bool]]$ServiceWasRunning,
+    [AllowNull()][Nullable[bool]]$DatabaseWasRunning, [AllowNull()][Nullable[bool]]$DatabaseProtected,
+    [AllowNull()][Nullable[bool]]$SnapshotReady, [string]$LastError)
+  $directory = Join-Path $DataRoot 'config'
+  New-Item -ItemType Directory -Force -Path $directory | Out-Null
+  $path = Join-Path $directory 'windows-install-state.json'
+  $previous = $null
+  if (Test-Path -LiteralPath $path -PathType Leaf) {
+    try { $previous = [IO.File]::ReadAllText($path) | ConvertFrom-Json }
+    catch { throw '安装状态记录损坏，未覆盖现有记录。' }
+  }
+  if (-not $AttemptId -and $previous -and $previous.phase -notin @('completed','rolled-back')) { $AttemptId = [string]$previous.attemptId }
+  if (-not $AttemptId) { $AttemptId = [Guid]::NewGuid().ToString('N') }
+  if ($previous -and $previous.attemptId -and $previous.attemptId -ne $AttemptId -and $previous.phase -notin @('completed','rolled-back')) {
+    throw '存在另一轮未完成的安装状态，拒绝覆盖其 journal。'
+  }
+  $value = [ordered]@{
+    schemaVersion = 1
+    attemptId = $AttemptId
+    phase = $Phase
+    updatedAt = (Get-Date).ToString('o')
+    productVersion = if ($ProductVersion) { $ProductVersion } elseif ($previous) { $previous.productVersion } else { $script:NovoraProductVersion }
+    serviceWasRunning = if ($null -ne $ServiceWasRunning) { [bool]$ServiceWasRunning } elseif ($previous) { $previous.serviceWasRunning } else { $null }
+    databaseWasRunning = if ($null -ne $DatabaseWasRunning) { [bool]$DatabaseWasRunning } elseif ($previous) { $previous.databaseWasRunning } else { $null }
+    databaseProtected = if ($null -ne $DatabaseProtected) { [bool]$DatabaseProtected } elseif ($previous) { $previous.databaseProtected } else { $false }
+    snapshotReady = if ($null -ne $SnapshotReady) { [bool]$SnapshotReady } elseif ($previous) { $previous.snapshotReady } else { $false }
+    lastError = if ($PSBoundParameters.ContainsKey('LastError')) { Protect-NovoraMessage $LastError } elseif ($previous) { $previous.lastError } else { '' }
+  }
+  Write-NovoraUtf8File -Path "$path.tmp" -Content ($value | ConvertTo-Json -Depth 4)
+  Move-Item -LiteralPath "$path.tmp" -Destination $path -Force
+  return $value
+}
+
+function Mark-NovoraInstallTimeout {
+  param([Parameter(Mandatory=$true)][string]$DataRoot, [Parameter(Mandatory=$true)][string]$Reason)
+  $attemptId = $null
+  $path = Join-Path $DataRoot 'config\windows-install-state.json'
+  if (Test-Path -LiteralPath $path -PathType Leaf) {
+    try { $attemptId = [string](([IO.File]::ReadAllText($path) | ConvertFrom-Json).attemptId) } catch { }
+  }
+  try { Update-NovoraInstallJournal -DataRoot $DataRoot -Phase 'step-timeout' -AttemptId $attemptId -LastError $Reason | Out-Null; return $true }
+  catch { return $false }
+}
+
+function Stop-NovoraProcessTree {
+  param([Parameter(Mandatory=$true)][int]$ProcessId)
+  if ($ProcessId -le 0) { return $true }
+  $ids = @(Get-NovoraProcessTreeIds $ProcessId)
+  if ($ids.Count -eq 0) { return $true }
+  $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
+  try {
+    $killer = Start-Process -FilePath $taskkill -ArgumentList @('/PID', "$ProcessId", '/T', '/F') -WindowStyle Hidden -PassThru -Wait
+    if ($killer) { $killer.Dispose() }
+  } catch {
+    try {
+      $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+      if ($process) { $process.Kill() }
+    } catch { }
+  }
+  return (Wait-NovoraProcessTreeExit -ProcessIds $ids -TimeoutSeconds 5)
+}
+
+function Stop-NovoraOwnedProcessTrees {
+  param([Parameter(Mandatory=$true)][string]$InstallRoot)
+  $prefix = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\'
+  $ownedPaths = @(
+    [IO.Path]::GetFullPath((Join-Path $InstallRoot 'NovoraServiceHost.exe')),
+    [IO.Path]::GetFullPath((Join-Path $InstallRoot 'runtime\node.exe'))
+  )
+  $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+    $_.ExecutablePath -and
+      [IO.Path]::GetFullPath([string]$_.ExecutablePath).StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+      $ownedPaths -contains [IO.Path]::GetFullPath([string]$_.ExecutablePath)
+  })
+  foreach ($process in $processes) {
+    if (-not (Stop-NovoraProcessTree -ProcessId ([int]$process.ProcessId))) {
+      throw "无法结束当前安装目录中的受管进程 $($process.Name)（PID $($process.ProcessId)）。"
+    }
+  }
+  return $processes.Count
+}
+
+function Get-NovoraProcessTreeIds {
+  param([Parameter(Mandatory=$true)][int]$RootProcessId)
+  if ($RootProcessId -le 0) { return @() }
+  try {
+    $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    $children = @{}
+    foreach ($process in $processes) {
+      $parent = [int]$process.ParentProcessId
+      if (-not $children.ContainsKey($parent)) { $children[$parent] = New-Object 'System.Collections.Generic.List[int]' }
+      $children[$parent].Add([int]$process.ProcessId)
+    }
+    $result = New-Object 'System.Collections.Generic.List[int]'
+    $pending = New-Object 'System.Collections.Generic.Queue[int]'
+    $result.Add($RootProcessId); $pending.Enqueue($RootProcessId)
+    while ($pending.Count -gt 0) {
+      $parent = $pending.Dequeue()
+      if (-not $children.ContainsKey($parent)) { continue }
+      foreach ($child in $children[$parent]) {
+        if (-not $result.Contains($child)) { $result.Add($child); $pending.Enqueue($child) }
+      }
+    }
+    return $result.ToArray()
+  } catch { return @($RootProcessId) }
+}
+
+function Wait-NovoraProcessTreeExit {
+  param([Parameter(Mandatory=$true)][int[]]$ProcessIds, [ValidateRange(1,60)][int]$TimeoutSeconds = 5)
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    $alive = @($ProcessIds | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    if ($alive.Count -eq 0) { return $true }
+    Start-Sleep -Milliseconds 100
+  } while ((Get-Date) -lt $deadline)
+  return $false
+}
+
 function Protect-NovoraMessage([string]$Message) {
   $Message = [regex]::Replace($Message, '(?i)postgres(?:ql)?://[^\s]+', '[数据库连接已隐藏]')
   return [regex]::Replace($Message, '(?i)(?:[A-Z_]*PASSWORD)\s*=\s*[^\s]+', '[凭据已隐藏]')
@@ -37,12 +162,20 @@ function Protect-NovoraMessage([string]$Message) {
 
 function Write-NovoraProgress {
   param([string]$Stage, [string]$Item, [string]$Status = 'running', [int]$Current = 0,
-    $Total = $null, [int]$ElapsedSeconds = 0, [int]$TimeoutSeconds = 0, [string]$Message = '')
+    $Total = $null, [int]$ElapsedSeconds = 0, [int]$TimeoutSeconds = 0, [string]$Message = '',
+    [Int64]$BytesCurrent = 0, [Int64]$BytesTotal = 0, [int]$FilesCurrent = 0, [int]$FilesTotal = 0,
+    [int]$HealthAttempt = 0, [int]$HealthRemainingSeconds = 0, [string]$LastResponse = '')
   $script:NovoraStage = $Stage
   $script:NovoraItem = $Item
+  if ($HealthAttempt -gt 0) { $script:NovoraHealthAttempt = $HealthAttempt }
+  if ($LastResponse) { $script:NovoraLastHealthResponse = Protect-NovoraMessage $LastResponse }
   $Message = Protect-NovoraMessage $Message
   $event = [ordered]@{ stage = $Stage; item = $Item; status = $Status; current = $Current; total = $Total;
-    elapsedSeconds = $ElapsedSeconds; timeoutSeconds = $TimeoutSeconds; message = $Message }
+    bytesCurrent = $BytesCurrent; bytesTotal = $BytesTotal; filesCurrent = $FilesCurrent; filesTotal = $FilesTotal;
+    elapsedSeconds = $ElapsedSeconds; healthAttempt = $script:NovoraHealthAttempt;
+    healthRemainingSeconds = if ($HealthRemainingSeconds -gt 0) { $HealthRemainingSeconds } elseif ($Stage -eq 'health' -and $script:NovoraHealthWatch) { [Math]::Max(0, $script:NovoraHealthRemainingSeconds - [int]$script:NovoraHealthWatch.Elapsed.TotalSeconds) } else { $script:NovoraHealthRemainingSeconds };
+    lastResponse = $script:NovoraLastHealthResponse;
+    timeoutSeconds = $TimeoutSeconds; message = $Message }
   $json = $event | ConvertTo-Json -Compress
   Write-Host "NOVORA_PROGRESS:$json"
   if ($env:NOVORA_PROGRESS_FILE) {
@@ -91,8 +224,11 @@ function Assert-NovoraFullInstall {
     $TargetVersion = Get-NovoraProductVersion
     if (-not $TargetVersion) { throw '此安装包未注入产品版本，无法执行安装版本检查。请使用 build.ps1 生成的完整安装包重试，未覆盖文件。' }
   }
-  if (Test-Path -LiteralPath (Join-Path $InstallRoot 'active-version.json')) {
-    throw '此安装已有独立活动应用版本，当前完整安装器不支持安全切换到根目录版本。未覆盖文件，请使用应用更新/恢复，或按专门完整升级流程处理。'
+  $activePath = Join-Path $InstallRoot 'active-version.json'
+  if (Test-Path -LiteralPath $activePath) {
+    $active = [IO.File]::ReadAllText($activePath) | ConvertFrom-Json
+    if ($active.version -notmatch '^\d+\.\d+\.\d+$' -or $active.directory -notin @('.', ('versions/' + $active.version))) { throw '活动版本指针无效，未覆盖文件。' }
+    if ([Version]$active.version -gt [Version]$TargetVersion) { throw '活动应用版本高于此完整安装包，禁止降级。未覆盖文件。' }
   }
   $packagePath = Join-Path $InstallRoot 'package.json'
   if (Test-Path -LiteralPath $packagePath) {
@@ -103,18 +239,27 @@ function Assert-NovoraFullInstall {
 }
 
 function Enter-NovoraMaintenance {
-  param([string]$InstallRoot)
+  param([string]$InstallRoot, [string]$DataRoot = "$env:ProgramData\Novora", [switch]$AllowInstallRecovery)
   $mutex = New-Object Threading.Mutex($false, 'Global\Novora.DatabaseMaintenance')
   $locked = $false
   try {
     try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw '另一个安装、初始化、备份、恢复或更新操作正在执行，请稍后重试。' }
     Assert-NovoraUpdateReady $InstallRoot
+    if (-not $AllowInstallRecovery) { Assert-NovoraInstallRecoveryReady $DataRoot }
     return $mutex
   } catch {
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
     throw
+  }
+}
+
+function Assert-NovoraInstallRecoveryReady {
+  param([string]$DataRoot = "$env:ProgramData\Novora")
+  $statePath = Join-Path $DataRoot 'config\windows-install-recovery.json'
+  if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+    throw '上次完整安装尚未完成，请先使用匹配的 restore-install-services.ps1 恢复或完成清理，再重试。'
   }
 }
 
@@ -189,6 +334,9 @@ function Invoke-NovoraNative {
   $stderr = Join-Path $directory 'stderr.log'
   $child = $null
   $watch = [Diagnostics.Stopwatch]::StartNew()
+  $progressFile = $null
+  $fileArgumentIndex = [Array]::IndexOf($Arguments, '--file')
+  if ($fileArgumentIndex -ge 0 -and $fileArgumentIndex + 1 -lt $Arguments.Count) { $progressFile = $Arguments[$fileArgumentIndex + 1] }
   try {
     $parameters = @{ FilePath = $FilePath; PassThru = $true; WindowStyle = 'Hidden'; RedirectStandardOutput = $stdout; RedirectStandardError = $stderr; ErrorAction = 'Stop' }
     if ($Arguments.Count -gt 0) { $parameters.ArgumentList = ($Arguments | ForEach-Object { ConvertTo-NovoraNativeArgument $_ }) -join ' ' }
@@ -199,12 +347,12 @@ function Invoke-NovoraNative {
     while (-not $child.WaitForExit(500)) {
       if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
         # Only terminate this invocation, never unrelated PostgreSQL processes.
-        try { $child.Kill() } catch { }
-        $child.WaitForExit(5000) | Out-Null
+        if (-not (Stop-NovoraProcessTree -ProcessId $child.Id)) { throw "命令 $([IO.Path]::GetFileName($FilePath)) 的整棵进程树未退出，维护锁保持占用。" }
         throw "命令 $([IO.Path]::GetFileName($FilePath)) 超过 $TimeoutSeconds 秒，已停止等待；请查看初始化日志和数据库日志。已有数据已保留。"
       }
-      if ($script:NovoraItem) {
-        Write-NovoraProgress -Stage $script:NovoraStage -Item $script:NovoraItem -ElapsedSeconds ([int]$watch.Elapsed.TotalSeconds) -TimeoutSeconds $TimeoutSeconds
+      if ($progressFile) {
+        $bytes = if (Test-Path -LiteralPath $progressFile -PathType Leaf) { (Get-Item -LiteralPath $progressFile).Length } else { 0 }
+        Write-NovoraProgress -Stage $script:NovoraStage -Item $script:NovoraItem -ElapsedSeconds ([int]$watch.Elapsed.TotalSeconds) -TimeoutSeconds $TimeoutSeconds -BytesCurrent $bytes
       }
     }
     $child.Refresh()
@@ -228,8 +376,10 @@ function Request-NovoraService {
 
 function Invoke-NovoraPowerShellScript {
   param([Parameter(Mandatory=$true)][string]$FilePath, [string[]]$ScriptArguments = @(), [ValidateRange(60,7200)][int]$TimeoutSeconds = 1200)
-  $commandLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $FilePath + '"'
-  foreach ($argument in $ScriptArguments) { $commandLine += ' "' + $argument + '"' }
+  # Use the same CommandLineToArgvW quoting as native tools. Manual double quotes
+  # break paths containing quotes, trailing backslashes, or other shell-looking text.
+  $commandLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-NovoraNativeArgument $FilePath)
+  foreach ($argument in $ScriptArguments) { $commandLine += ' ' + (ConvertTo-NovoraNativeArgument $argument) }
   $start = New-Object Diagnostics.ProcessStartInfo
   $start.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
   $start.Arguments = $commandLine
@@ -241,8 +391,7 @@ function Invoke-NovoraPowerShellScript {
   try {
     while (-not $child.WaitForExit(1000)) {
       if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-        try { $child.Kill() } catch { }
-        $child.WaitForExit(5000) | Out-Null
+        if (-not (Stop-NovoraProcessTree -ProcessId $child.Id)) { throw "脚本 $FilePath 的整棵进程树未退出，维护锁保持占用。" }
         throw "脚本超过 $TimeoutSeconds 秒仍未完成，已停止等待：$FilePath"
       }
       if ($script:NovoraItem) {
@@ -265,6 +414,62 @@ function Invoke-NovoraPowerShellScript {
   } finally { $child.Dispose() }
 }
 
+function Invoke-NovoraPreInstallBackup {
+  param([Parameter(Mandatory=$true)][string]$InstallRoot, [Parameter(Mandatory=$true)][string]$DataRoot)
+  $cluster = Join-Path $DataRoot 'postgres-data'
+  if (-not (Test-Path -LiteralPath (Join-Path $cluster 'PG_VERSION') -PathType Leaf)) { return }
+  $backupScript = Join-Path $PSScriptRoot 'backup.ps1'
+  if (-not (Test-Path -LiteralPath $backupScript -PathType Leaf)) { $backupScript = Join-Path $InstallRoot 'backup.ps1' }
+  foreach ($required in @((Join-Path $DataRoot 'config\.env'), (Join-Path $DataRoot 'config\.db-password'), $backupScript)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "已有数据库但缺少安装前保护备份所需文件：$required；未覆盖文件。" }
+  }
+  Write-NovoraProgress -Stage protection -Item '创建完整安装前数据库保护备份'
+  $service = Get-Service -Name NovoraPostgreSQL -ErrorAction Stop
+  if ($service.Status -notin @('Running', 'Stopped')) { throw 'PostgreSQL 正在切换状态，请稍后重试安装。' }
+  $startedByUs = $service.Status -eq 'Stopped'
+  try {
+    if ($startedByUs) {
+      # Compatibility with the old executable is required before temporarily starting it.
+      $targetVersion = $script:NovoraPostgresVersion
+      try { $script:NovoraPostgresVersion = ''; Assert-NovoraPostgresMajor $InstallRoot $DataRoot }
+      finally { $script:NovoraPostgresVersion = $targetVersion }
+      Request-NovoraService NovoraPostgreSQL start
+      Wait-NovoraService NovoraPostgreSQL Running protection '等待 PostgreSQL 创建保护备份' 45
+    }
+    Invoke-NovoraPowerShellScript -FilePath $backupScript -ScriptArguments @(
+      '-InstallRoot', $InstallRoot, '-DataRoot', $DataRoot, '-BackupRoot', (Join-Path $DataRoot 'backups'),
+      '-Keep', '365', '-LockAlreadyHeld', '-Protection') -TimeoutSeconds 2200
+  } finally {
+    if ($startedByUs) {
+      Request-NovoraService NovoraPostgreSQL stop
+      Wait-NovoraService NovoraPostgreSQL Stopped protection '恢复 PostgreSQL 原停止状态' 45
+    }
+  }
+}
+
+function Assert-NovoraPostgresMajor {
+  param([Parameter(Mandatory=$true)][string]$InstallRoot, [Parameter(Mandatory=$true)][string]$DataRoot)
+  $pgVersionPath = Join-Path $DataRoot 'postgres-data\PG_VERSION'
+  if (-not (Test-Path -LiteralPath $pgVersionPath -PathType Leaf)) { return }
+  $dataMajor = ([IO.File]::ReadAllText($pgVersionPath)).Trim()
+  if ($dataMajor -notmatch '^\d+$') { throw "无法识别 PostgreSQL 数据目录主版本：$dataMajor；数据已保留。" }
+  $targetVersion = $script:NovoraPostgresVersion
+  if ($targetVersion -notmatch '^(\d+)\.\d+(?:\.\d+)?$') {
+    $postgres = Join-Path $InstallRoot 'postgres\bin\postgres.exe'
+    if (-not (Test-Path -LiteralPath $postgres -PathType Leaf)) { throw "缺少 PostgreSQL 主程序，无法确认数据目录兼容性；数据已保留。" }
+    $version = Invoke-NovoraNative $postgres @('--version')
+    if ($version.ExitCode -ne 0) { throw '无法读取随包 PostgreSQL 主版本；数据已保留。' }
+    $targetMajor = Get-NovoraPostgresMajorFromVersionOutput $version.Output
+    if (-not $targetMajor) { throw '无法读取随包 PostgreSQL 主版本；数据已保留。' }
+  } else { $targetMajor = $Matches[1] }
+  if ($targetMajor -ne $dataMajor) { throw "PostgreSQL 主版本不兼容：数据目录为 $dataMajor，安装包为 $targetMajor。请先执行数据库迁移或恢复备份；旧数据已保留。" }
+}
+
+function Get-NovoraPostgresMajorFromVersionOutput([string]$Output) {
+  if ($Output -match '(?i)PostgreSQL\)?\s+(\d+)') { return $Matches[1] }
+  return ''
+}
+
 function Wait-NovoraService {
   param([string]$Name, [string]$State, [string]$Stage, [string]$Item, [int]$TimeoutSeconds = 45)
   $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -280,16 +485,23 @@ function Wait-NovoraService {
 function Wait-NovoraHealth {
   param([int]$Port, [int]$TimeoutSeconds = 90)
   $watch = [Diagnostics.Stopwatch]::StartNew()
+  $script:NovoraHealthWatch = $watch
+  $script:NovoraHealthRemainingSeconds = $TimeoutSeconds
+  $attempt = 0
+  $lastResponse = '尚未收到健康检查响应'
   do {
-    Write-NovoraProgress -Stage 'health' -Item '等待 Novora HTTP 健康检查' -ElapsedSeconds ([int]$watch.Elapsed.TotalSeconds) -TimeoutSeconds $TimeoutSeconds
+    $attempt++
+    $remainingOverall = [Math]::Max(0, $TimeoutSeconds - [int]$watch.Elapsed.TotalSeconds)
+    Write-NovoraProgress -Stage 'health' -Item '等待 Novora HTTP 健康检查' -ElapsedSeconds ([int]$watch.Elapsed.TotalSeconds) -TimeoutSeconds $TimeoutSeconds -HealthAttempt $attempt -HealthRemainingSeconds $remainingOverall -LastResponse $lastResponse
     try {
       $remaining = [Math]::Max(1, [Math]::Min(3, [Math]::Ceiling($TimeoutSeconds - $watch.Elapsed.TotalSeconds)))
       $health = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec $remaining
-      if ($health.ok -eq $true) { return }
-    } catch { }
+      if ($health.ok -eq $true) { $lastResponse = 'HTTP 健康检查通过'; Write-NovoraProgress -Stage 'health' -Item 'Novora HTTP 健康检查通过' -Status succeeded -ElapsedSeconds ([int]$watch.Elapsed.TotalSeconds) -TimeoutSeconds $TimeoutSeconds -HealthAttempt $attempt -HealthRemainingSeconds $remainingOverall -LastResponse $lastResponse; return }
+      $lastResponse = '服务已响应，但健康状态未通过'
+    } catch { $lastResponse = '尚无有效响应：' + $_.Exception.GetType().Name }
     Start-Sleep -Milliseconds 500
   } while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds)
-  throw "Novora HTTP 健康检查未能在 $TimeoutSeconds 秒内通过，请查看业务服务日志。"
+  throw "Novora HTTP 健康检查未能在 $TimeoutSeconds 秒内通过（尝试 $attempt 次；最后响应：$lastResponse），请查看业务服务日志。"
 }
 
 
@@ -319,6 +531,29 @@ function Get-NovoraDatabaseSettings {
     throw '数据库角色或密码文件与连接配置不匹配，尚未启动服务。'
   }
   return @{ Port = $uri.Port; Password = $password; Psql = $psql; DataDirectory = (Join-Path $DataRoot 'postgres-data') }
+}
+
+function Assert-NovoraBackupDatabase {
+  param([string]$InstallRoot, [string]$DataRoot, [string]$BackupRoot)
+  $database = Get-NovoraDatabaseSettings $InstallRoot $DataRoot
+  Assert-NovoraServicePath Novora (Join-Path $InstallRoot 'NovoraServiceHost.exe')
+  Assert-NovoraServicePath NovoraPostgreSQL (Join-Path $InstallRoot 'postgres\bin\pg_ctl.exe') $database.DataDirectory
+  $previousPassword = $env:PGPASSWORD
+  $previousTimeout = $env:PGCONNECT_TIMEOUT
+  try {
+    $env:PGPASSWORD = $database.Password
+    $env:PGCONNECT_TIMEOUT = '3'
+    $identity = Invoke-NovoraNative $database.Psql @('-X', '-w', '-h', '127.0.0.1', '-p', "$($database.Port)", '-U', 'novora', '-d', 'novora', '-tAc', "SELECT current_user || '|' || inet_server_port() || '|' || current_setting('data_directory') || '|' || pg_database_size(current_database())") -TimeoutSeconds 15
+    if ($identity.ExitCode -ne 0) { throw '无法连接 Novora 数据库进行备份身份检查，请确认数据库服务正在运行。' }
+    $actual = $identity.Output.Trim() -split '\|', 4
+    if ($actual.Count -ne 4 -or $actual[0] -cne 'novora' -or $actual[1] -ne "$($database.Port)" -or
+        -not [IO.Path]::GetFullPath($actual[2]).TrimEnd('\').Equals([IO.Path]::GetFullPath($database.DataDirectory).TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
+      throw '实际数据库身份或数据目录不匹配，未执行备份或恢复。'
+    }
+    $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($BackupRoot)))
+    if ($drive.AvailableFreeSpace -lt ([long]$actual[3] * 1.2 + 64MB)) { throw '备份盘剩余空间不足，未执行备份或恢复。' }
+  } finally { $env:PGPASSWORD = $previousPassword; $env:PGCONNECT_TIMEOUT = $previousTimeout }
+  return $database
 }
 
 function Start-NovoraInitializedServices {

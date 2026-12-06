@@ -142,7 +142,7 @@ function Get-LanAddresses {
 
 Write-NovoraProgress -Stage preflight -Item '检查服务、参数与权限'
 Assert-Administrator
-$maintenance = Enter-NovoraMaintenance $InstallRoot
+$maintenance = Enter-NovoraMaintenance $InstallRoot $DataRoot
 Assert-NovoraServicePath Novora (Join-Path $InstallRoot 'NovoraServiceHost.exe')
 Assert-NovoraServicePath NovoraPostgreSQL (Join-Path $InstallRoot 'postgres\bin\pg_ctl.exe') (Join-Path $DataRoot 'postgres-data')
 if (-not (Test-Path -LiteralPath $OptionsFile)) { throw "缺少设置参数文件：$OptionsFile" }

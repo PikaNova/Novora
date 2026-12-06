@@ -30,7 +30,7 @@ try {
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>NovoraServiceHostVerify</AssemblyName>
@@ -72,6 +72,34 @@ Directory.CreateDirectory(minimalStateDirectory);
 File.WriteAllText(Path.Combine(minimalStateDirectory, "state.json"), "{\"phase\":\"repair-required\"}");
 var minimalPhase = UpdateStartGate.ReadState(Path.Combine(minimalStateDirectory, "state.json"))?.Phase;
 Check(minimalPhase == "repair-required" && UpdateStartGate.BlocksStart(minimalPhase), "a minimal state.json still blocks the service");
+
+var fullRecoveryRoot = Path.Combine(root, "full-install-recovery", "config");
+Directory.CreateDirectory(fullRecoveryRoot);
+var fullRecoveryPath = Path.Combine(fullRecoveryRoot, "windows-install-recovery.json");
+var fullJournalPath = Path.Combine(fullRecoveryRoot, "windows-install-state.json");
+File.WriteAllText(fullRecoveryPath, "{\"attemptId\":\"probe\"}");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"probe\",\"phase\":\"snapshot-ready\"}");
+Check(UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "full-install recovery marker blocks an automatic service start");
+File.WriteAllText(fullRecoveryPath, "{\"attemptId\":\"probe\",\"serviceWasRunning\":true}");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"probe\",\"phase\":\"rolling-back\"}");
+Check(UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "rollback blocks service start until the old files are restored");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"probe\",\"phase\":\"rollback-files-restored\"}");
+Check(!UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "restored rollback phase permits the recovery service start");
+File.WriteAllText(fullRecoveryPath, "{\"attemptId\":\"probe\",\"serviceWasRunning\":false}");
+Check(UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "service that was stopped before setup stays blocked during recovery");
+File.WriteAllText(fullRecoveryPath, "{\"attemptId\":\"probe\",\"serviceWasRunning\":true}");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"probe\",\"phase\":\"committing\"}");
+Check(UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "commit window blocks service start until cleanup is complete");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"probe\",\"phase\":\"commit-files-ready\"}");
+Check(!UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "completed new tree permits its previously running service");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"probe\",\"phase\":\"completed\"}");
+Check(!UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "terminal cleanup residue permits the already restored service");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"probe\",\"phase\":\"rolled-back\"}");
+Check(!UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "terminal rollback cleanup residue permits the restored service");
+File.WriteAllText(fullJournalPath, "{\"attemptId\":\"different\",\"phase\":\"commit-files-ready\"}");
+Check(UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "mismatched install attempts fail closed");
+File.WriteAllText(fullJournalPath, "not-json");
+Check(UpdateStartGate.BlocksInstallRecovery(fullRecoveryPath, fullJournalPath), "corrupt full-install journal fails closed");
 
 // ---------------------------------------------------------------------------
 // 2. Phase names are asserted against what the update engine really writes.

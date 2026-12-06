@@ -11,7 +11,12 @@ public sealed class UpdateTelemetry(UpdateTrust trust, HttpMessageHandler? handl
     private string SettingsPath => Path.Combine(directoryPath, "settings.json");
     private readonly UpdateClient client = new(handler);
     private TelemetrySettings? EffectiveSettings => UpdateClient.IsUuid(optedInInstallationId ?? "")
-        ? new(true, optedInInstallationId!) : ReadSettings();
+        ? new(true, optedInInstallationId!) : ReadSettings() is { Enabled: true } settings ? settings : null;
+
+    public TelemetrySettings? EnsureDefaultEnabled()
+    {
+        return ReadSettings();
+    }
 
     public TelemetrySettings? ReadSettings()
     {
@@ -19,7 +24,7 @@ public sealed class UpdateTelemetry(UpdateTrust trust, HttpMessageHandler? handl
         {
             if (!File.Exists(SettingsPath)) return null;
             var settings = JsonSerializer.Deserialize<TelemetrySettings>(UpdatePackage.ReadBounded(SettingsPath, 4096), UpdatePackage.Json);
-            return settings is { Enabled: true } && UpdateClient.IsUuid(settings.InstallationId) ? settings : null;
+            return settings is not null && UpdateClient.IsUuid(settings.InstallationId) ? settings : null;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException) { return null; }
     }
@@ -28,14 +33,21 @@ public sealed class UpdateTelemetry(UpdateTrust trust, HttpMessageHandler? handl
     {
         if (!enabled)
         {
-            if (File.Exists(SettingsPath)) File.Delete(SettingsPath);
+            var disabledCurrent = ReadSettings();
+            var settings = disabledCurrent ?? new TelemetrySettings(false, Guid.NewGuid().ToString());
             if (System.IO.Directory.Exists(directoryPath))
                 foreach (var file in System.IO.Directory.EnumerateFiles(directoryPath, "*.json"))
                     if (!string.Equals(file, SettingsPath, StringComparison.OrdinalIgnoreCase)) File.Delete(file);
+            UpdatePackage.WriteAtomic(SettingsPath, settings with { Enabled = false });
             return;
         }
         var current = ReadSettings();
-        if (current is not null) return;
+        if (current is { Enabled: true }) return;
+        if (current is not null)
+        {
+            UpdatePackage.WriteAtomic(SettingsPath, current with { Enabled = true });
+            return;
+        }
         UpdatePackage.WriteAtomic(SettingsPath, new TelemetrySettings(true, Guid.NewGuid().ToString()));
     }
 

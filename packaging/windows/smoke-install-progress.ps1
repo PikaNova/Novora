@@ -78,6 +78,16 @@ try {
   Write-NovoraProgress -Stage database -Item '等待数据库' -ElapsedSeconds 3 -TimeoutSeconds 30 -Message 'postgres://novora:secret@localhost/novora ADMIN_PASSWORD=secret'
   $event = [IO.File]::ReadAllText($env:NOVORA_PROGRESS_FILE) | ConvertFrom-Json
   Assert ($null -eq $event.total -and $event.elapsedSeconds -eq 3 -and $event.timeoutSeconds -eq 30 -and $event.message -notmatch 'secret') 'unknown duration and redacted structured progress'
+  Update-NovoraInstallJournal -DataRoot $root -Phase 'deploying' -ProductVersion '2.8.4' | Out-Null
+  Mark-NovoraInstallTimeout -DataRoot $root -Reason 'simulated bounded runner timeout'
+  $timeoutJournal = [IO.File]::ReadAllText((Join-Path $root 'config\windows-install-state.json')) | ConvertFrom-Json
+  Assert ($timeoutJournal.phase -eq 'step-timeout' -and $timeoutJournal.lastError -eq 'simulated bounded runner timeout') 'runner timeout persists a sanitized journal phase'
+  $argumentScript = Join-Path $root 'child script with spaces.ps1'
+  $argumentOutput = Join-Path $root 'argument output.json'
+  [IO.File]::WriteAllText($argumentScript, 'param([string]$OutputPath, [string]$Value); [IO.File]::WriteAllText($OutputPath, $Value, (New-Object Text.UTF8Encoding($false)))', (New-Object Text.UTF8Encoding($false)))
+  $argumentValue = 'C:\space path\with"quote\trailing\'
+  Invoke-NovoraPowerShellScript -FilePath $argumentScript -ScriptArguments @('-OutputPath', $argumentOutput, '-Value', $argumentValue) -TimeoutSeconds 60
+  Assert ([IO.File]::ReadAllText($argumentOutput) -eq $argumentValue) 'PowerShell child arguments preserve spaces, quotes and trailing backslashes'
   New-Item -ItemType Directory -Force -Path (Join-Path $root 'updater') | Out-Null
   [IO.File]::WriteAllText((Join-Path $root 'updater\state.json'), '{"phase":"repair-required"}')
   $blocked = $false
@@ -95,7 +105,10 @@ try {
   [IO.File]::WriteAllText((Join-Path $root 'active-version.json'), '{"version":"2.8.2","directory":"versions/2.8.2"}')
   $activeRejected = $false
   try { Assert-NovoraFullInstall $root -TargetVersion '2.8.1' } catch { $activeRejected = $true }
-  Assert $activeRejected 'full installer refuses an existing active-version before file replacement'
+  Assert $activeRejected 'full installer refuses downgrade against the active version before replacement'
+  $activeAllowed = $true
+  try { Assert-NovoraFullInstall $root -TargetVersion '2.8.3' } catch { $activeAllowed = $false }
+  Assert $activeAllowed 'full installer accepts upgrade from a valid independent active version'
   [IO.File]::Delete((Join-Path $root 'active-version.json'))
   [IO.File]::WriteAllText((Join-Path $root 'package.json'), '{"version":"2.8.2"}')
   $downgradeRejected = $false
@@ -138,6 +151,9 @@ try {
   # Initialize-BundledPostgres reads the caller's startup-type variable, which production
   # supplies from provision-services.ps1; the fixture only loads the function body.
   $DatabaseStartupType = 'Manual'
+  # Production payloads stamp the bundled PostgreSQL version; avoid probing a binary in
+  # this registration-only fixture while still exercising the real compatibility gate.
+  $script:NovoraPostgresVersion = ([IO.File]::ReadAllText((Join-Path $cluster 'PG_VERSION'))).Trim() + '.0'
   # A build machine may already run NovoraPostgreSQL for a different data directory. The
   # fixture must not read or compare that registration, so it supplies its own match.
   $fixturePgCtl = Join-Path (Split-Path $pg -Parent) 'bin\pg_ctl.exe'

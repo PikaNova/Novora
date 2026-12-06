@@ -97,19 +97,24 @@ internal static class WindowsManagement
     public static async Task<string> RunBackupScriptAsync(string script, string? backupName = null, int keep = 14,
         IProgress<OperationProgress>? progress = null, CancellationToken token = default)
     {
-        var output = Path.Combine(Path.GetTempPath(), $"novora-operation-{Guid.NewGuid():N}.txt");
+        var output = Path.Combine(Path.GetTempPath(), $"novora-operation-{Guid.NewGuid():N}.json");
         var command = $"& {Runtime.Quote(Path.Combine(Runtime.Root, script))} -InstallRoot {Runtime.Quote(Runtime.Root)} -DataRoot {Runtime.Quote(Runtime.Data)}";
         if (backupName is not null) command += $" -BackupFile {Runtime.Quote(Path.Combine(Runtime.Data, "backups", backupName))}";
         if (script == "backup.ps1") command += $" -BackupRoot {Runtime.Quote(Path.Combine(Runtime.Data, "backups"))} -Keep {keep}";
         try
         {
-            try { await Runtime.RunElevatedAsync($"& {{ try {{ {command} }} catch {{ Write-Error $_ -ErrorAction Continue; exit 1 }} }} *> {Runtime.Quote(output)}", token, progress, BackupTimeoutSeconds); }
-            catch (InvalidOperationException)
-            {
-                var detail = File.Exists(output) ? string.Join("\n", Runtime.ReadLogTail(output).TakeLast(20)) : "请查看日志。";
-                throw new InvalidOperationException(detail);
-            }
-            return File.Exists(output) ? string.Join("\n", Runtime.ReadLogTail(output).TakeLast(20)) : "操作已完成。";
+            // JSON is written directly as UTF-8; PowerShell's console/formatting code page is irrelevant.
+            var redirected = "$ErrorActionPreference='Stop'; $ok=$true; try { $message = (& { " + command +
+                " } 6>$null | Out-String).Trim() } catch { $ok=$false; $message=$_.Exception.Message }; " +
+                "$json=@{ok=$ok;message=$message}|ConvertTo-Json -Compress; " +
+                $"[IO.File]::WriteAllText({Runtime.Quote(output)},$json,(New-Object Text.UTF8Encoding($false))); if (-not $ok) {{ exit 1 }}";
+            try { await Runtime.RunElevatedAsync(redirected, token, progress, BackupTimeoutSeconds); }
+            catch (InvalidOperationException) when (File.Exists(output)) { /* Read the structured failure below. */ }
+            if (!File.Exists(output)) throw new InvalidOperationException("未收到操作结果，请查看日志。");
+            using var result = JsonDocument.Parse(await File.ReadAllTextAsync(output, token));
+            var detail = result.RootElement.GetProperty("message").GetString() ?? "";
+            if (!result.RootElement.GetProperty("ok").GetBoolean()) throw new InvalidOperationException(detail);
+            return string.IsNullOrWhiteSpace(detail) ? "操作已完成。" : detail;
         }
         finally { try { File.Delete(output); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     }

@@ -4,6 +4,7 @@ using System.IO.Pipes;
 using System.Security.Principal;
 using System.Windows;
 using System.Windows.Shell;
+using Novora.Update;
 
 namespace Novora.ControlCenter;
 
@@ -62,6 +63,7 @@ public partial class App : Application
             var window = new MainWindow(page);
             MainWindow = window;
             window.Show();
+            WriteUpdateAcknowledgment(e.Args);
             ControlCenterLog.Info($"main window shown: page={page}");
             ConfigureTaskbarTasks();
             _ = ListenAsync(window, lifetime.Token)
@@ -75,6 +77,23 @@ public partial class App : Application
         }
     }
 
+    private static void WriteUpdateAcknowledgment(string[] args)
+    {
+        var targetIndex = Array.IndexOf(args, "--update-target-version");
+        var fileIndex = Array.IndexOf(args, "--update-ack-file");
+        if (targetIndex < 0 && fileIndex < 0) return;
+        if (targetIndex < 0 || fileIndex < 0 || targetIndex + 1 >= args.Length || fileIndex + 1 >= args.Length)
+            throw new ArgumentException("客户端更新回执参数无效。");
+        var targetVersion = args[targetIndex + 1];
+        var runningVersion = UpdatePackage.ReadClientVersion(Environment.ProcessPath!);
+        if (runningVersion != targetVersion) throw new InvalidOperationException("启动的客户端版本与更新目标不匹配。");
+        var path = Path.GetFullPath(args[fileIndex + 1]);
+        var acknowledgmentRoot = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Novora", "updates")) + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(acknowledgmentRoot, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(path).StartsWith("client-ack-", StringComparison.Ordinal))
+            throw new ArgumentException("客户端更新回执路径无效。");
+        UpdatePackage.WriteAtomic(path, new { version = runningVersion });
+    }
+
     private void ConfigureTaskbarTasks()
     {
         // Shell policy may disable jump lists; it must not prevent the control center from opening.
@@ -85,7 +104,7 @@ public partial class App : Application
             var list = new JumpList { ShowRecentCategory = false, ShowFrequentCategory = false };
             foreach (var (title, arguments) in new[]
             {
-                ("运行总览", "--overview"), ("Windows 初始化", "--windows-setup"),
+                ("运行总览", "--overview"), ("Windows 初始化", "--windows-setup"), ("关于 Novora", "--about"),
                 ("Windows 设置", "--system-settings"), ("软件更新", "--updates"),
                 ("服务日志", "--logs"), ("数据备份", "--backups")
             })
@@ -174,6 +193,7 @@ public partial class App : Application
     {
         bool Has(string flag) => args.Contains(flag, StringComparer.OrdinalIgnoreCase);
         if (Has("--windows-setup")) return "setup";
+        if (Has("--about")) return "about";
         if (Has("--system-settings")) return "settings";
         if (Has("--updates")) return "updates";
         if (Has("--logs")) return "logs";

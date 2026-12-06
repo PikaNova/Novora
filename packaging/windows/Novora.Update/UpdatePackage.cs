@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -7,10 +8,12 @@ namespace Novora.Update;
 
 public sealed record ReleaseManifest(int Format, string Version, string MinimumVersion, string MinimumUpdater,
     string Platform, int NodeMajor, string DatabaseMode, string Notes, string PackageUrl, long Size, string Sha256,
-    string[]? Migrations = null, SetupAsset? Setup = null);
+    string[]? Migrations = null, SetupAsset? Setup = null, string PayloadType = "server",
+    ComponentRequirement[]? Requires = null);
 public sealed record SetupAsset(string Url, long Size, string Sha256);
 public sealed record UpdateTrust(string Repository, string PublicKeyPem, string? AuthorBaseUrl = null);
 public sealed record UpdateProgress(string Item, long Current = 0, long? Total = null);
+public sealed record ComponentRequirement(string Component, string MinimumVersion, string? MaximumVersion = null);
 
 public static class UpdatePackage
 {
@@ -18,15 +21,45 @@ public static class UpdatePackage
     public const long MaximumPackageBytes = 1024L * 1024 * 1024;
     public const string AuthorHost = "update.pikachu2026.space";
     public const string LegacyAuthorHost = "telemetry.pikachu2026.space";
+    public const string ServerPayload = "server";
+    public const string WebPayload = "web";
+    public const string ApiPayload = "api";
+    public const string ClientPayload = "client";
 
     private static bool IsAuthorHost(string host) =>
         string.Equals(host, AuthorHost, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(host, LegacyAuthorHost, StringComparison.OrdinalIgnoreCase);
 
     public static bool SupportsApplicationUpdate(ReleaseManifest manifest, string currentVersion) =>
-        manifest.NodeMajor == 24 && manifest.DatabaseMode == "backward-compatible" &&
+        manifest.PayloadType == ServerPayload && manifest.NodeMajor == 24 && manifest.DatabaseMode == "backward-compatible" &&
         ParseVersion(currentVersion) >= ParseVersion(manifest.MinimumVersion) &&
         ParseVersion(UpdaterVersion) >= ParseVersion(manifest.MinimumUpdater);
+    public static bool SupportsClientUpdate(ReleaseManifest manifest, string currentVersion) =>
+        manifest.PayloadType == ClientPayload && ParseVersion(currentVersion) < ParseVersion(manifest.Version) &&
+        ParseVersion(currentVersion) >= ParseVersion(manifest.MinimumVersion) &&
+        ParseVersion(UpdaterVersion) >= ParseVersion(manifest.MinimumUpdater);
+
+    public static bool SupportsWebUpdate(ReleaseManifest manifest, string currentVersion) =>
+        manifest.PayloadType == WebPayload && ParseVersion(currentVersion) < ParseVersion(manifest.Version) &&
+        ParseVersion(currentVersion) >= ParseVersion(manifest.MinimumVersion) &&
+        ParseVersion(UpdaterVersion) >= ParseVersion(manifest.MinimumUpdater);
+
+    public static bool SupportsApiUpdate(ReleaseManifest manifest, string currentVersion) =>
+        manifest.PayloadType == ApiPayload && ParseVersion(currentVersion) < ParseVersion(manifest.Version) &&
+        ParseVersion(currentVersion) >= ParseVersion(manifest.MinimumVersion) &&
+        ParseVersion(UpdaterVersion) >= ParseVersion(manifest.MinimumUpdater) &&
+        manifest.NodeMajor == 24 && manifest.DatabaseMode == "backward-compatible";
+
+    public static string ReadClientVersion(string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException("找不到客户端主程序。", path);
+        var info = FileVersionInfo.GetVersionInfo(path);
+        var value = info.ProductVersion ?? info.FileVersion ?? "";
+        var match = Regex.Match(value, @"\d+\.\d+\.\d+");
+        if (!match.Success) throw new InvalidDataException("客户端文件未包含有效版本信息。");
+        ParseVersion(match.Value);
+        return match.Value;
+    }
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
 
     public static Version ParseVersion(string value)
@@ -63,22 +96,67 @@ public static class UpdatePackage
         ParseVersion(manifest.MinimumUpdater);
         if (manifest.Format != 1 || manifest.Platform != "win-x64")
             throw new InvalidDataException("此发布需要完整安装包。");
+        if (manifest.PayloadType is not (ServerPayload or WebPayload or ApiPayload or ClientPayload))
+            throw new InvalidDataException("更新 payload 类型无效。");
+        if (manifest.PayloadType is WebPayload or ClientPayload && (manifest.DatabaseMode != "none" || manifest.NodeMajor != 0))
+            throw new InvalidDataException("Web 或客户端 payload 不得包含服务端运行时或数据库模式。");
+        if (manifest.PayloadType == ApiPayload && (manifest.NodeMajor != 24 || manifest.DatabaseMode != "backward-compatible"))
+            throw new InvalidDataException("API payload 必须声明 Node 24 和向后兼容数据库模式。");
         if (requireNewer && target <= ParseVersion(currentVersion)) throw new InvalidDataException("该包不是较新的版本，禁止降级或重复安装。");
         if (manifest.Size <= 0 || manifest.Size > MaximumPackageBytes || !Regex.IsMatch(manifest.Sha256 ?? "", "^[A-Fa-f0-9]{64}$"))
             throw new InvalidDataException("更新包大小或摘要无效。");
-        ValidateAssetUrl(manifest.PackageUrl, trust.Repository);
+        ValidateDownloadUrl(manifest.PackageUrl);
         if (manifest.Setup is { } setup)
         {
             if (setup.Size <= 0 || setup.Size > 4L * MaximumPackageBytes || !Regex.IsMatch(setup.Sha256 ?? "", "^[A-Fa-f0-9]{64}$"))
                 throw new InvalidDataException("完整安装包大小或摘要无效。");
-            ValidateAssetUrl(setup.Url, trust.Repository);
+            ValidateDownloadUrl(setup.Url);
         }
         if (manifest.Migrations is { } migrations && (migrations.Length > 100 || migrations.Distinct(StringComparer.OrdinalIgnoreCase).Count() != migrations.Length ||
             migrations.Any(p => !Regex.IsMatch(p, @"^migrations/[0-9]+_[A-Za-z0-9_]+\.sql$"))))
             throw new InvalidDataException("数据库迁移文件列表无效。");
+        ValidateRequirements(manifest);
         return manifest;
     }
 
+    public static void ValidateRequirements(ReleaseManifest manifest)
+    {
+        var expected = manifest.PayloadType switch
+        {
+            WebPayload => ApiPayload,
+            ApiPayload => WebPayload,
+            _ => null
+        };
+        if (manifest.Requires is not { } requirements)
+        {
+            if (expected is not null)
+                throw new InvalidDataException($"{manifest.PayloadType} payload 必须声明其兼容的 {expected} 版本范围。");
+            return;
+        }
+        if (requirements.Length > 8 || requirements.GroupBy(x => x.Component, StringComparer.OrdinalIgnoreCase).Any(x => x.Count() != 1))
+            throw new InvalidDataException("组件兼容要求重复或过多。");
+        if (expected is not null && (requirements.Length != 1 || requirements[0].Component != expected))
+            throw new InvalidDataException($"{manifest.PayloadType} payload 必须声明其兼容的 {expected} 版本范围。");
+        foreach (var requirement in requirements)
+        {
+            if (requirement.Component is not (WebPayload or ApiPayload) || string.IsNullOrWhiteSpace(requirement.Component))
+                throw new InvalidDataException("组件兼容要求只能引用 web 或 api。");
+            var minimum = ParseVersion(requirement.MinimumVersion);
+            if (requirement.MaximumVersion is { } maximumText && minimum > ParseVersion(maximumText))
+                throw new InvalidDataException("组件兼容要求的版本范围无效。");
+        }
+    }
+
+    // Download locations are authorized by the signed manifest, not by a hosting provider.
+    public static void ValidateDownloadUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.Length > 2048 ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            string.IsNullOrEmpty(uri.Host) || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
+            throw new InvalidDataException("更新下载地址必须为不含用户凭据和片段的 HTTPS 地址。");
+    }
+
+    // GitHub fallback metadata must still come from the configured release repository.
     public static void ValidateAssetUrl(string url, string repository)
     {
         if (!Regex.IsMatch(repository, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) throw new InvalidDataException("更新仓库无效。");
@@ -132,8 +210,9 @@ public static class UpdatePackage
         if (!digest.Equals(manifest.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包完整性校验失败。");
     }
 
-    public static void ExtractPayload(string archivePath, string destination, IProgress<UpdateProgress>? progress, CancellationToken token)
+    public static void ExtractPayload(string archivePath, string destination, IProgress<UpdateProgress>? progress, CancellationToken token, string payloadType = ServerPayload)
     {
+        if (payloadType is not (ServerPayload or WebPayload or ApiPayload or ClientPayload)) throw new InvalidDataException("更新 payload 类型无效。");
         using var archive = ZipFile.OpenRead(archivePath);
         if (archive.Entries.Count > 100000) throw new InvalidDataException("更新包文件过多。");
         long total = 0;
@@ -145,8 +224,16 @@ public static class UpdatePackage
             if (name.StartsWith('/') || parts.Any(p => p is "." or ".." || p.Contains(':') || p.TrimEnd(' ', '.') != p) ||
                 !names.Add(name.TrimEnd('/')) || ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
                 throw new InvalidDataException("更新包包含非法或重复路径。");
-            if (parts[0] is not ("dist" or "server-build" or "node_modules" or "migrations") && name is not ("package.json" or "package-lock.json"))
-                throw new InvalidDataException("应用更新包包含非应用文件。");
+            ValidatePayloadBoundary(payloadType, name);
+            var clientRootFile = name is "NovoraLauncher.exe" or "NovoraLauncher.dll" or "NovoraLauncher.deps.json" or "NovoraLauncher.runtimeconfig.json" or "Novora.Ui.dll" or "Novora.Update.dll";
+            var allowed = payloadType switch
+            {
+                ServerPayload => parts[0] is "dist" or "server-build" or "node_modules" or "migrations" || name is "package.json" or "package-lock.json",
+                WebPayload => parts[0] == "dist",
+                ApiPayload => parts[0] is "server-build" or "node_modules" or "migrations" || name is "package.json" or "package-lock.json",
+                _ => parts.Length > 1 ? parts[0] == "tray" : clientRootFile
+            };
+            if (!allowed) throw new InvalidDataException("更新包包含不属于该 payload 类型的文件。");
             total = checked(total + entry.Length);
             if (total > 4 * MaximumPackageBytes) throw new InvalidDataException("解压体积超过限制。");
         }
@@ -178,8 +265,94 @@ public static class UpdatePackage
             current += entry.Length;
             progress?.Report(new("正在解压应用文件", current, total));
         }
-        foreach (var required in new[] { "dist/index.html", "server-build/server/serve.js", "package.json", "node_modules" })
+        var requiredFiles = payloadType switch
+        {
+            ServerPayload => new[] { "dist/index.html", "server-build/server/serve.js", "package.json", "node_modules" },
+            WebPayload => new[] { "dist/index.html" },
+            ApiPayload => new[] { "server-build/server/serve.js", "package.json", "node_modules" },
+            _ => new[] { "NovoraLauncher.exe", "tray/NovoraTray.exe" }
+        };
+        foreach (var required in requiredFiles)
             if (!Path.Exists(Path.Combine(destination, required))) throw new InvalidDataException("更新包缺少必要文件：" + required);
+    }
+
+    /// <summary>
+    /// Business payloads are never allowed to carry the Windows support layer.
+    /// Keep this check separate from the per-payload allow-list so future payload
+    /// additions cannot accidentally turn a business archive into a maintenance update.
+    /// </summary>
+    public static void ValidatePayloadBoundary(string payloadType, string relativePath)
+    {
+        if (payloadType is not (ServerPayload or WebPayload or ApiPayload)) return;
+        var path = relativePath.Replace('\\', '/').TrimStart('/');
+        if (path.Length == 0) throw new InvalidDataException("更新包包含空路径。");
+        var first = path.Split('/')[0];
+        if (first.Equals("updater", StringComparison.OrdinalIgnoreCase) ||
+            first.Equals("maintenance", StringComparison.OrdinalIgnoreCase) ||
+            first.Equals("runtime", StringComparison.OrdinalIgnoreCase) ||
+            first.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("NovoraServiceHost.exe", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("NovoraMaintenance.exe", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("NovoraUpdater.exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"{payloadType} 业务 payload 不得包含 Windows 支持层文件。");
+    }
+
+    public static bool RequirementsSatisfied(ReleaseManifest manifest, string webVersion, string apiVersion)
+    {
+        ValidateRequirements(manifest);
+        var installed = new Dictionary<string, Version>(StringComparer.OrdinalIgnoreCase)
+        {
+            [WebPayload] = ParseVersion(webVersion),
+            [ApiPayload] = ParseVersion(apiVersion)
+        };
+        return (manifest.Requires ?? []).All(requirement =>
+        {
+            var version = installed[requirement.Component];
+            return version >= ParseVersion(requirement.MinimumVersion) &&
+                (requirement.MaximumVersion is null || version <= ParseVersion(requirement.MaximumVersion));
+        });
+    }
+
+    public static void ValidateMigrationSql(string sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql)) throw new InvalidDataException("迁移 SQL 不能为空。");
+        var code = StripSqlCommentsAndStrings(sql);
+        foreach (var line in code.Split('\n'))
+            if (line.TrimStart().StartsWith('\\')) throw new InvalidDataException("迁移 SQL 不得包含 psql 元命令。");
+        if (Regex.IsMatch(code, @"\b(BEGIN|COMMIT|ROLLBACK)\b", RegexOptions.IgnoreCase))
+            throw new InvalidDataException("迁移 SQL 不得包含事务控制语句。");
+        var forbidden = @"\b(VACUUM|CLUSTER|REINDEX\s+CONCURRENTLY|CREATE\s+(DATABASE|TABLESPACE|ROLE|USER)|DROP\s+(DATABASE|TABLESPACE|ROLE|USER)|ALTER\s+SYSTEM|CREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY|DROP\s+INDEX\s+CONCURRENTLY|REFRESH\s+MATERIALIZED\s+VIEW\s+CONCURRENTLY|DISCARD)\b";
+        if (Regex.IsMatch(code, forbidden, RegexOptions.IgnoreCase))
+            throw new InvalidDataException("迁移 SQL 包含不允许的事务外操作。");
+    }
+
+    private static string StripSqlCommentsAndStrings(string sql)
+    {
+        var output = new System.Text.StringBuilder(sql.Length);
+        var single = false; string? dollarTag = null; var lineComment = false; var blockDepth = 0;
+        for (var i = 0; i < sql.Length; i++)
+        {
+            var c = sql[i]; var next = i + 1 < sql.Length ? sql[i + 1] : '\0';
+            if (lineComment) { if (c == '\n') { lineComment = false; output.Append(c); } continue; }
+            if (blockDepth > 0) { if (c == '/' && next == '*') { blockDepth++; i++; } else if (c == '*' && next == '/') { blockDepth--; i++; } continue; }
+            if (dollarTag is not null)
+            {
+                if (c == '$' && sql.AsSpan(i).StartsWith(dollarTag, StringComparison.Ordinal)) { i += dollarTag.Length - 1; dollarTag = null; }
+                continue;
+            }
+            if (single) { if (c == '\'' && next == '\'') i++; else if (c == '\'') single = false; continue; }
+            if (c == '-' && next == '-') { lineComment = true; i++; continue; }
+            if (c == '/' && next == '*') { blockDepth = 1; i++; continue; }
+            if (c == '\'') { single = true; continue; }
+            if (c == '$')
+            {
+                var end = sql.IndexOf('$', i + 1);
+                if (end >= 0 && (end == i + 1 || Regex.IsMatch(sql[(i + 1)..end], @"^[A-Za-z_][A-Za-z0-9_]*$")))
+                { dollarTag = sql[i..(end + 1)]; i = end; continue; }
+            }
+            output.Append(c);
+        }
+        return output.ToString();
     }
 
     public static void WriteAtomic<T>(string path, T value)

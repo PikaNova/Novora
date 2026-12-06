@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 
 namespace Novora.Ui;
@@ -111,7 +112,9 @@ public static class GraphicsExtensions
 
 public sealed class StatusPill : Control
 {
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Healthy { get; set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Caption { get; set; } = "服务检查中";
     protected override void OnPaint(PaintEventArgs e)
     {

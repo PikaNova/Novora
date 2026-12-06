@@ -91,6 +91,13 @@
                                 <TextBlock Text="数据备份" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
+                        <Button x:Name="NavAbout" Style="{DynamicResource NavItem}" Tag="about" Click="Nav_Click" AutomationProperties.Name="关于">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE946;" FontFamily="{DynamicResource IconFont}" FontSize="15" Width="20" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextSecondary}" />
+                                <TextBlock Text="关于" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                     <!-- 导航底部配重：把 600px 的空白变成有用的三行状态 -->
                     <StackPanel DockPanel.Dock="Bottom" Margin="11,0,11,0">
@@ -572,6 +579,102 @@
                         <TextBox x:Name="BackupResult" Grid.Row="2" IsReadOnly="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="130"
                                  Margin="0,12,0,0" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="备份操作结果" />
                     </Grid>
+
+                    <!-- 关于 -->
+                    <ScrollViewer x:Name="AboutPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="{DynamicResource PagePadding}">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="关于 Novora" Style="{DynamicResource PageTitle}" />
+                                    <TextBlock Text="Windows 服务端 · 版本与运行环境" Style="{DynamicResource Hint}" Margin="0,6,0,0" />
+                                </StackPanel>
+                                <Border Grid.Column="1" Style="{DynamicResource Card}" Padding="12,9" Margin="16,0,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="54" />
+                                            <ColumnDefinition Width="12" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Width="54" Height="54" CornerRadius="27" Background="{DynamicResource AccentSoft}"
+                                                BorderBrush="{DynamicResource Border}" BorderThickness="1" ClipToBounds="True">
+                                            <Image x:Name="AboutMascot" Width="54" Height="54" Stretch="UniformToFill"
+                                                   AutomationProperties.Name="项目吉祥物彩蛋" />
+                                        </Border>
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <TextBlock Text="✦ 开发者彩蛋" Foreground="{DynamicResource Accent}" FontSize="12" FontWeight="SemiBold" />
+                                            <TextBlock Text="每次打开，都会遇见一位新伙伴。" Style="{DynamicResource Hint}" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </Grid>
+                            <TextBlock x:Name="AboutStatus" Text="正在读取版本与系统信息…" Style="{DynamicResource Hint}" Margin="0,0,0,12" />
+                            <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="应用与构建" Style="{DynamicResource SectionTitle}" />
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="产品版本" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutProductVersion" Grid.Row="0" Grid.Column="1" Text="读取中…" Foreground="{DynamicResource Accent}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="1" Text="当前活动版本" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutActiveVersion" Grid.Row="1" Grid.Column="1" Text="读取中…" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="2" Text="构建提交" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutBuild" Grid.Row="2" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" FontFamily="{DynamicResource MonoFont}" Margin="0,0,0,9" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="3" Text="构建时间" Style="{DynamicResource Hint}" />
+                                        <TextBlock x:Name="AboutBuildTime" Grid.Row="3" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="Windows 服务器" Style="{DynamicResource SectionTitle}" />
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="系统版本" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutWindowsVersion" Grid.Row="0" Grid.Column="1" Text="读取中…" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="1" Text="OS Build" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutWindowsBuild" Grid.Row="1" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" FontFamily="{DynamicResource MonoFont}" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="2" Text="系统架构" Style="{DynamicResource Hint}" />
+                                        <TextBlock x:Name="AboutArchitecture" Grid.Row="2" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{DynamicResource Card}" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="运行环境与目录" Style="{DynamicResource SectionTitle}" />
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="更新通道" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="0" Grid.Column="1" Text="稳定版" Style="{DynamicResource Body}" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="1" Text=".NET" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutDotnet" Grid.Row="1" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="2" Text="PowerShell" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutPowerShell" Grid.Row="2" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="3" Text="Node.js" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutNode" Grid.Row="3" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="4" Text="PostgreSQL" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutPostgres" Grid.Row="4" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" Margin="0,0,0,9" />
+                                        <TextBlock Grid.Row="5" Text="安装目录" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutInstallRoot" Grid.Row="5" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" FontFamily="{DynamicResource MonoFont}" Margin="0,0,0,9" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Row="6" Text="数据目录" Style="{DynamicResource Hint}" Margin="0,0,0,9" />
+                                        <TextBlock x:Name="AboutDataRoot" Grid.Row="6" Grid.Column="1" Text="读取中…" Style="{DynamicResource Body}" FontFamily="{DynamicResource MonoFont}" TextWrapping="Wrap" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Button Content="复制版本信息" Click="CopyAbout_Click" HorizontalAlignment="Left" Style="{DynamicResource GhostButton}" />
+                        </StackPanel>
+                    </ScrollViewer>
                 </Grid>
 
                 <!-- 操作进度：仅在执行或失败时出现 -->

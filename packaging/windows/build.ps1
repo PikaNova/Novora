@@ -2,7 +2,7 @@
 param(
   [string]$OutputRoot,
   [string]$NodeVersion = "24.18.0",
-  [string]$PostgresVersion = "16.10",
+  [ValidatePattern('^\d+\.\d+(?:\.\d+)?$')][string]$PostgresVersion = "16.10",
   [string]$UpdateTrustFile
 )
 $ErrorActionPreference = "Stop"
@@ -40,6 +40,10 @@ New-Item -ItemType Directory -Force -Path $stage, "$stage\runtime", "$stage\serv
 # passed to Inno Setup, so no installer artifact carries a hand-maintained version.
 $releaseVersion = [string]([IO.File]::ReadAllText((Join-Path $repoRoot "package.json")) | ConvertFrom-Json).version
 if ($releaseVersion -notmatch '^\d+\.\d+\.\d+$') { throw "package.json version must be major.minor.patch, got: $releaseVersion" }
+$commit = 'unknown'
+try { $commit = (& git -C $repoRoot rev-parse --short=12 HEAD 2>$null).Trim(); if (-not $commit) { $commit = 'unknown' } } catch { }
+$sourceDirty = $false
+try { $sourceDirty = @(& git -C $repoRoot status --porcelain 2>$null).Count -gt 0 } catch { }
 
 Push-Location $repoRoot
 try {
@@ -64,17 +68,20 @@ dotnet publish $serviceProject -c Release -r win-x64 --self-contained true -p:Pu
 if ($LASTEXITCODE -ne 0) { throw "Publishing Windows payload failed." }
 
 $trayProject = Join-Path $scriptRoot "Novora.Tray\Novora.Tray.csproj"
-dotnet publish $trayProject -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$stage\tray"
+dotnet publish $trayProject -c Release -r win-x64 --self-contained true -p:Version=$releaseVersion -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$stage\tray"
 if ($LASTEXITCODE -ne 0) { throw "Publishing Windows payload failed." }
 Copy-Item "$scriptRoot\Assets\favicon.ico" "$stage\tray\favicon.ico" -Force
 Copy-Item "$scriptRoot\Assets\favicon.ico" "$stage\favicon.ico" -Force
 $launcherProject = Join-Path $scriptRoot "Novora.ControlCenter\Novora.ControlCenter.csproj"
-dotnet publish $launcherProject -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -p:IncludeNativeLibrariesForSelfExtract=false -o $stage
+dotnet publish $launcherProject -c Release -r win-x64 --self-contained true -p:Version=$releaseVersion -p:PublishSingleFile=false -p:IncludeNativeLibrariesForSelfExtract=false -o $stage
 if ($LASTEXITCODE -ne 0) { throw "Publishing Windows payload failed." }
 $updaterProject = Join-Path $scriptRoot 'Novora.Updater\Novora.Updater.csproj'
 dotnet publish $updaterProject -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "$stage\updater"
 if ($LASTEXITCODE -ne 0) { throw 'Publishing Windows updater failed.' }
 if ($updateTrustText) { [IO.File]::WriteAllText((Join-Path $stage 'updater\trust.json'), $updateTrustText, (New-Object Text.UTF8Encoding($false))) }
+$maintenanceProject = Join-Path $scriptRoot 'Novora.Maintenance\Novora.Maintenance.csproj'
+dotnet publish $maintenanceProject -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $stage
+if ($LASTEXITCODE -ne 0) { throw 'Publishing Windows maintenance host failed.' }
 
 New-Item -ItemType Directory -Force -Path "$stage\assets\icons" | Out-Null
 Copy-Item "$scriptRoot\Assets\*" "$stage\assets\icons" -Recurse -Force
@@ -127,7 +134,7 @@ if (-not (Test-Path $vcRedist)) {
 }
 Copy-Item $vcRedist $stage
 
-Copy-Item "$scriptRoot\service-operation.ps1", "$scriptRoot\operation-progress.ps1", "$scriptRoot\install-runner.ps1", "$scriptRoot\install.ps1", "$scriptRoot\initialize.ps1", "$scriptRoot\provision-services.ps1", "$scriptRoot\inspect.ps1", "$scriptRoot\shortcuts.ps1", "$scriptRoot\launch-setup.ps1", "$scriptRoot\uninstall.ps1", "$scriptRoot\status.ps1", "$scriptRoot\backup.ps1", "$scriptRoot\validate-backup.ps1", "$scriptRoot\remove-backup.ps1", "$scriptRoot\restore-backup.ps1" $stage
+Copy-Item "$scriptRoot\service-operation.ps1", "$scriptRoot\operation-progress.ps1", "$scriptRoot\install-runner.ps1", "$scriptRoot\prepare-install.ps1", "$scriptRoot\install-recovery.ps1", "$scriptRoot\restore-install-services.ps1", "$scriptRoot\deploy-staged-payload.ps1", "$scriptRoot\repair-install.ps1", "$scriptRoot\install.ps1", "$scriptRoot\initialize.ps1", "$scriptRoot\provision-services.ps1", "$scriptRoot\inspect.ps1", "$scriptRoot\shortcuts.ps1", "$scriptRoot\launch-setup.ps1", "$scriptRoot\uninstall.ps1", "$scriptRoot\status.ps1", "$scriptRoot\backup.ps1", "$scriptRoot\validate-backup.ps1", "$scriptRoot\remove-backup.ps1", "$scriptRoot\restore-backup.ps1" $stage
 
 # Stamp the release version into the staged helper. Inno embeds the staged copy of
 # operation-progress.ps1 for its pre-install step, so the version must be resolved here
@@ -140,7 +147,23 @@ if ([regex]::Matches($helperText, $versionMarker).Count -ne 1) { throw "operatio
 # this helper contains Chinese labels, so dropping it would break parsing of the payload.
 [IO.File]::WriteAllText($helperPath, [regex]::Replace($helperText, $versionMarker, ('${1}' + $releaseVersion + '${2}')), (New-Object Text.UTF8Encoding($true)))
 if (([IO.File]::ReadAllText($helperPath)) -notmatch [regex]::Escape("`$script:NovoraProductVersion = '$releaseVersion'")) { throw "Failed to stamp the release version into $helperPath." }
+$postgresVersionMarker = "(?m)^(\`$script:NovoraPostgresVersion = ')[^']*(')"
+$helperText = [IO.File]::ReadAllText($helperPath)
+if ([regex]::Matches($helperText, $postgresVersionMarker).Count -ne 1) { throw "operation-progress.ps1 must hold exactly one injectable PostgreSQL version marker." }
+[IO.File]::WriteAllText($helperPath, [regex]::Replace($helperText, $postgresVersionMarker, ('${1}' + $PostgresVersion + '${2}')), (New-Object Text.UTF8Encoding($true)))
+if (([IO.File]::ReadAllText($helperPath)) -notmatch [regex]::Escape("`$script:NovoraPostgresVersion = '$PostgresVersion'")) { throw "Failed to stamp PostgreSQL version into $helperPath." }
 
+$buildInfo = [ordered]@{
+  productVersion = $releaseVersion
+  commit = if ($sourceDirty) { "${commit}-dirty" } else { $commit }
+  builtAt = (Get-Date).ToUniversalTime().ToString('o')
+  nodeVersion = $NodeVersion
+  postgresVersion = $PostgresVersion
+}
+[IO.File]::WriteAllText((Join-Path $stage 'build-info.json'), ($buildInfo | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
+
+$payloadFiles = @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object { $_.FullName.Substring($stage.TrimEnd('\').Length + 1) }) + @('payload-files.json')
+[IO.File]::WriteAllText((Join-Path $stage 'payload-files.json'), ($payloadFiles | ConvertTo-Json), (New-Object Text.UTF8Encoding($false)))
 Write-Host "Windows payload staged at $stage"
 Write-Host "Bundled Node.js $NodeVersion and PostgreSQL $PostgresVersion are included in the payload."
 
