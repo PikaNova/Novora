@@ -1,4 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AssemblyName>NovoraUpdater</AssemblyName></PropertyGroup>
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>NovoraUpdater</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Page Include="..\Novora.ControlCenter\Themes\Tokens.Light.xaml" Link="Themes\Tokens.Light.xaml" />
+    <Page Include="..\Novora.ControlCenter\Themes\Tokens.Dark.xaml" Link="Themes\Tokens.Dark.xaml" />
+  </ItemGroup>
   <ItemGroup><ProjectReference Include="../Novora.Update/Novora.Update.csproj" /></ItemGroup>
 </Project>

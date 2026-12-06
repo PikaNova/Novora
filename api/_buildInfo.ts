@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 /**
  * 构建身份：让线上实例能自报「跑的是哪一次构建」。
  *
@@ -21,6 +24,42 @@ export function resolveBuildCommit(env: NodeJS.ProcessEnv = process.env): string
   const value = trimmed.length > 0 ? trimmed : null;
   if (env === process.env) cachedCommit = value;
   return value;
+}
+
+export interface WebBuildInfo {
+  version: string;
+  commit: string | null;
+  builtAt: string | null;
+}
+
+export function resolveStaticRoot(
+  env: NodeJS.ProcessEnv = process.env,
+  defaultRoot = path.resolve(process.cwd(), 'dist'),
+): string {
+  const configuredRoot = env.NOVORA_STATIC_ROOT?.trim();
+  return configuredRoot ? path.resolve(process.cwd(), configuredRoot) : defaultRoot;
+}
+
+export function readWebBuildInfo(staticRoot = resolveStaticRoot()): WebBuildInfo | null {
+  return readComponentBuildInfo(path.join(staticRoot, 'component-version.json'));
+}
+
+export function readApiBuildInfo(outputRoot = path.resolve(process.cwd(), 'server-build')): WebBuildInfo | null {
+  return readComponentBuildInfo(path.join(outputRoot, 'component-version.json'));
+}
+
+function readComponentBuildInfo(filePath: string): WebBuildInfo | null {
+  try {
+    const info = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<WebBuildInfo>;
+    if (typeof info.version !== 'string' || !info.version) return null;
+    return {
+      version: info.version,
+      commit: typeof info.commit === 'string' ? info.commit : null,
+      builtAt: typeof info.builtAt === 'string' ? info.builtAt : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** 仅供测试：清掉进程级缓存。 */

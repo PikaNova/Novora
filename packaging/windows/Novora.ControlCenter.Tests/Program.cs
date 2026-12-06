@@ -13,6 +13,15 @@ static void Check(bool condition, string name)
 
 Check(Runtime.ParsePort(new[] { "DATABASE_URL=private", "PORT='3111'" }) == 3111, "Configured port");
 Check(Runtime.ParsePort(new[] { "PORT=99999" }) == 3000, "Invalid port fallback");
+Check(RefreshIntervalPolicy.Get("overview", healthy: true, consecutiveUnhealthyRefreshes: 0) == TimeSpan.FromSeconds(10), "Healthy overview refreshes at the normal interval");
+Check(RefreshIntervalPolicy.Get("logs", healthy: true, consecutiveUnhealthyRefreshes: 0) == TimeSpan.FromSeconds(30) &&
+      RefreshIntervalPolicy.Get("backups", healthy: true, consecutiveUnhealthyRefreshes: 0) == TimeSpan.FromSeconds(30), "Log and backup pages refresh less often");
+Check(RefreshIntervalPolicy.Get("about", healthy: true, consecutiveUnhealthyRefreshes: 0) == TimeSpan.FromSeconds(60) &&
+      RefreshIntervalPolicy.Get("settings", healthy: true, consecutiveUnhealthyRefreshes: 0) == TimeSpan.FromSeconds(60), "Static pages use a low polling rate");
+Check(RefreshIntervalPolicy.Get("overview", healthy: false, consecutiveUnhealthyRefreshes: 1) == TimeSpan.FromSeconds(5) &&
+      RefreshIntervalPolicy.Get("overview", healthy: false, consecutiveUnhealthyRefreshes: 2) == TimeSpan.FromSeconds(10) &&
+      RefreshIntervalPolicy.Get("overview", healthy: false, consecutiveUnhealthyRefreshes: 3) == TimeSpan.FromSeconds(20) &&
+      RefreshIntervalPolicy.Get("overview", healthy: false, consecutiveUnhealthyRefreshes: 8) == TimeSpan.FromSeconds(30), "Unhealthy refreshes back off to a bounded interval");
 var path = Path.Combine(Path.GetTempPath(), "novora-log-test-" + Guid.NewGuid().ToString("N"));
 try
 {

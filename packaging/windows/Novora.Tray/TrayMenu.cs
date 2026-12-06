@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -28,8 +29,11 @@ internal sealed class TrayMenuItem : ToolStripMenuItem
         AccessibleRole = AccessibleRole.StaticText;
     }
 
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Glyph { get; init; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public TrayItemKind Kind { get; set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Healthy { get; set; }
 }
 
@@ -417,7 +421,7 @@ internal sealed class TrayMenuRenderer(Font bodyFont) : ToolStripProfessionalRen
         (int)Math.Round(back.G + (front.G - back.G) * amount),
         (int)Math.Round(back.B + (front.B - back.B) * amount));
 
-    // ToolStripRenderer 的 Dispose(bool) 在 .NET 8 是 private protected，这里只能自备一份清理入口。
+    // ToolStripRenderer 的 Dispose(bool) 在 .NET 10 是 private protected，这里只能自备一份清理入口。
     public void DisposeResources()
     {
         glyphFont.Dispose();

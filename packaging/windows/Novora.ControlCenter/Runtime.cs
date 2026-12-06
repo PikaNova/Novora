@@ -9,12 +9,16 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Unicode;
+using Microsoft.Win32;
 
 namespace Novora.ControlCenter;
 
 internal sealed record ServiceSnapshot(string State, uint ProcessId);
 internal sealed record RuntimeSnapshot(ServiceSnapshot Service, ServiceSnapshot Database, bool Healthy, string HealthDetail,
     string Version, int Port, IReadOnlyList<string> LanAddresses, DateTimeOffset CheckedAt);
+internal sealed record AboutSnapshot(string ProductVersion, string ActiveVersion, string Build, string BuildTime,
+    string Windows, string WindowsBuild, string Architecture, string Dotnet, string PowerShell, string Node, string Postgres,
+    string InstallRoot, string DataRoot);
 internal sealed record BackupFile(string Name, string Size, string Modified, string Kind);
 internal sealed record OperationProgress(string Stage, string Item, string Status, int Current, int? Total,
     int ElapsedSeconds, int TimeoutSeconds, string Message);
@@ -46,6 +50,111 @@ internal static class Runtime
         var health = await ReadHealthAsync(local.Port, cancellationToken);
         return new(local.Service, local.Database, health.Healthy, health.Detail, health.Version, local.Port, local.Lan, DateTimeOffset.Now);
     }
+
+    public static Task<AboutSnapshot> ReadAboutAsync(CancellationToken cancellationToken) =>
+        Task.Run(() => ReadAbout(cancellationToken), cancellationToken);
+
+    private static AboutSnapshot ReadAbout(CancellationToken cancellationToken)
+    {
+        var productVersion = "未知";
+        var build = "未知";
+        var buildTime = "未知";
+        try
+        {
+            var buildInfo = Path.Combine(Root, "build-info.json");
+            if (File.Exists(buildInfo))
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(buildInfo));
+                var root = document.RootElement;
+                productVersion = JsonText(root, "productVersion", productVersion);
+                build = JsonText(root, "commit", build);
+                buildTime = JsonText(root, "builtAt", buildTime);
+            }
+        }
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { }
+
+        var activeVersion = productVersion;
+        try { activeVersion = ReadActiveVersion(); }
+        catch (Exception error) when (error is IOException or JsonException or InvalidDataException) { }
+        if (productVersion == "未知") productVersion = ReadPackageVersion();
+
+        var (windows, windowsBuild) = ReadWindowsVersion();
+        cancellationToken.ThrowIfCancellationRequested();
+        var powershell = ReadPowerShellVersion();
+        var node = ReadToolVersion(Path.Combine(Root, "runtime", "node.exe"), "--version", cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var postgres = ReadToolVersion(Path.Combine(Root, "postgres", "bin", "postgres.exe"), "--version", cancellationToken);
+        return new(productVersion, activeVersion, build, buildTime, windows, windowsBuild,
+            RuntimeInformation.OSArchitecture.ToString(), RuntimeInformation.FrameworkDescription,
+            powershell, node, postgres, Root, Data);
+    }
+
+    private static string ReadPackageVersion()
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, "package.json")));
+            return JsonText(document.RootElement, "version", "未知");
+        }
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return "未知"; }
+    }
+
+    private static string ReadActiveVersion()
+    {
+        var path = Path.Combine(Root, "active-version.json");
+        if (!File.Exists(path)) return ReadPackageVersion();
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        return JsonText(document.RootElement, "version", "未知");
+    }
+
+    private static (string Name, string Build) ReadWindowsVersion()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+            if (key is null) return ("Windows", "未知");
+            var name = key.GetValue("ProductName")?.ToString() ?? "Windows";
+            var release = key.GetValue("DisplayVersion")?.ToString() ?? key.GetValue("ReleaseId")?.ToString();
+            var build = key.GetValue("CurrentBuildNumber")?.ToString() ?? key.GetValue("CurrentBuild")?.ToString() ?? "未知";
+            var ubr = key.GetValue("UBR")?.ToString();
+            if (!string.IsNullOrWhiteSpace(release)) name += " " + release;
+            if (!string.IsNullOrWhiteSpace(ubr)) build += "." + ubr;
+            return (name, build);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return ("Windows", "未知"); }
+    }
+
+    private static string ReadPowerShellVersion()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine");
+            return key?.GetValue("PowerShellVersion")?.ToString() ?? "未知";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return "未知"; }
+    }
+
+    private static string ReadToolVersion(string path, string argument, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path)) return "未安装";
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(path, argument)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+            });
+            if (process is null) return "读取失败";
+            if (!process.WaitForExit(2500)) { try { process.Kill(true); } catch { } return "读取超时"; }
+            cancellationToken.ThrowIfCancellationRequested();
+            var output = process.StandardOutput.ReadToEnd().Trim();
+            return process.ExitCode == 0 && output.Length > 0 ? output : "读取失败";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "读取失败"; }
+    }
+
+    private static string JsonText(JsonElement root, string property, string fallback) =>
+        root.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()! : fallback;
 
     internal static async Task<(bool Healthy, string Detail, string Version)> ReadHealthAsync(int port, CancellationToken cancellationToken)
     {
@@ -238,6 +347,17 @@ internal static class Runtime
         return lines.ToArray();
     }
 
+    public static (long Length, DateTime LastWriteUtc)? ReadFileStamp(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? (info.Length, info.LastWriteTimeUtc) : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     private static Encoding? DetectLogBom(ReadOnlySpan<byte> header) =>
         header.Length >= 3 && header[0] == 0xEF && header[1] == 0xBB && header[2] == 0xBF ? new UTF8Encoding(false) :
         header.Length >= 2 && header[0] == 0xFF && header[1] == 0xFE ? Encoding.Unicode :
@@ -260,20 +380,25 @@ internal static class Runtime
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException) { return Encoding.Latin1; }
     }
 
-    public static BackupFile[] ReadBackups()
+    public static BackupFile[] ReadBackups() => ReadBackupsSnapshot().Files;
+
+    public static (BackupFile[] Files, string Fingerprint) ReadBackupsSnapshot()
     {
         var directory = Path.Combine(Data, "backups");
-        if (!Directory.Exists(directory)) return Array.Empty<BackupFile>();
-        return new DirectoryInfo(directory).EnumerateFiles("novora-*.dump").OrderByDescending(x => x.LastWriteTimeUtc).Take(100)
-            .Select(x => new BackupFile(x.Name, $"{x.Length / 1024d / 1024:0.##} MB", x.LastWriteTime.ToString("yyyy-MM-dd HH:mm"), ClassifyBackup(x.Name))).ToArray();
+        if (!Directory.Exists(directory)) return (Array.Empty<BackupFile>(), "");
+        var entries = new DirectoryInfo(directory).EnumerateFiles("novora-*.dump")
+            .OrderByDescending(x => x.LastWriteTimeUtc).Take(100).ToArray();
+        var fingerprint = string.Join("\n", entries.Select(x => $"{x.Name}|{x.Length}|{x.LastWriteTimeUtc.Ticks}"));
+        var files = entries.Select(x => new BackupFile(x.Name, $"{x.Length / 1024d / 1024:0.##} MB",
+            x.LastWriteTime.ToString("yyyy-MM-dd HH:mm"), ClassifyBackup(x.Name))).ToArray();
+        return (files, fingerprint);
     }
 
     /// <summary>
-    /// The two protection prefixes are the writers' contract, not a guess: backup.ps1:48 excludes exactly
-    /// these names from automatic retention, restore-backup.ps1:40 writes the restore safety backup and
-    /// Novora.Update's WindowsPlatform.cs:63 writes the pre-update one. Anything else is a regular backup.
+    /// Installation, update and restore protection backups are excluded from automatic retention.
     /// </summary>
     internal static string ClassifyBackup(string name) =>
+        name.StartsWith("novora-before-install-", StringComparison.OrdinalIgnoreCase) ? "安装前保护" :
         name.StartsWith("novora-before-update-", StringComparison.OrdinalIgnoreCase) ? "更新前保护" :
         name.StartsWith("novora-before-restore-", StringComparison.OrdinalIgnoreCase) ? "恢复前保护" : "常规";
 

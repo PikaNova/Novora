@@ -4,7 +4,7 @@ param([Parameter(Mandatory = $true)][ValidateSet('start','restart','stop')][stri
   [string]$DataRoot = "$env:ProgramData\Novora")
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'operation-progress.ps1')
-$maintenance = Enter-NovoraMaintenance $InstallRoot
+$maintenance = Enter-NovoraMaintenance $InstallRoot $DataRoot
 try {
 Write-NovoraProgress -Stage preflight -Item '检查 Novora 服务注册状态'
 $service = Get-Service -Name Novora -ErrorAction Stop

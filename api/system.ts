@@ -19,8 +19,8 @@ import { resolveSubRoute } from './_routeMatch.js';
 import { handleTime } from './_system/time.js';
 import { handleUpdateCheck } from './_system/updateCheck.js';
 import { handleRedeploy } from './_system/redeploy.js';
-import { resolveBuildCommit } from './_buildInfo.js';
 import { runScheduledBackup } from './_backup/service.js';
+import { readApiBuildInfo, readWebBuildInfo, resolveBuildCommit, resolveStaticRoot } from './_buildInfo.js';
 import {
   handlePlatformUsage,
   handlePlatformUsageConfig,
@@ -165,6 +165,8 @@ async function handleHealth(req: VercelRequest, res: VercelResponse): Promise<vo
       ok: schemaOk,
       status: schemaOk ? 'ok' : 'degraded',
       version: appVersion(),
+      apiVersion: readApiBuildInfo()?.version ?? appVersion(),
+      webVersion: readWebBuildInfo(resolveStaticRoot())?.version ?? null,
       commit: resolveBuildCommit(),
       serverTime: new Date().toISOString(),
       latencyMs,

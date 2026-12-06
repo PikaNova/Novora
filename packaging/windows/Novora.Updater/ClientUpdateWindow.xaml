@@ -1,0 +1,49 @@
+<Window x:Class="Novora.Updater.ClientUpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Novora 客户端更新" Width="640" Height="370" MinWidth="560" MinHeight="340"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="True" ResizeMode="CanMinimize"
+        Background="{DynamicResource WindowBackground}" Foreground="{DynamicResource TextPrimary}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Themes/Tokens.Light.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="UpdaterBody" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="UpdaterButton" TargetType="Button">
+                <Setter Property="Background" Value="{DynamicResource Accent}" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="16,7" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid Margin="28">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="Heading" Text="正在准备客户端更新" FontSize="21" FontWeight="SemiBold"
+                   TextWrapping="Wrap" />
+        <TextBlock x:Name="Status" Grid.Row="1" Text="正在等待管理员授权" Style="{DynamicResource UpdaterBody}"
+                   Margin="0,10,0,14" />
+        <ProgressBar x:Name="Progress" Grid.Row="2" Height="8" IsIndeterminate="True"
+                     AutomationProperties.Name="客户端更新进度" />
+        <Border Grid.Row="3" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource CardBorder}"
+                BorderThickness="1" CornerRadius="4" Padding="16" Margin="0,18,0,18">
+            <TextBlock x:Name="Detail" Text="控制中心可以关闭，更新窗口会继续显示进度和结果。"
+                       Style="{DynamicResource UpdaterBody}" TextWrapping="Wrap" VerticalAlignment="Top" />
+        </Border>
+        <Button x:Name="CloseButton" Grid.Row="4" Content="关闭" Style="{DynamicResource UpdaterButton}"
+                Width="112" HorizontalAlignment="Right" IsEnabled="False" Click="Close_Click" />
+    </Grid>
+</Window>

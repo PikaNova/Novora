@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -11,6 +11,9 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
   </PropertyGroup>
-  <ItemGroup><Resource Include="..\Assets\favicon.ico" Link="favicon.ico" /></ItemGroup>
+  <ItemGroup>
+    <Resource Include="..\Assets\favicon.ico" Link="favicon.ico" />
+    <Resource Include="..\..\..\public\mascots\mascot-*.png" Link="Assets\Mascots\%(Filename)%(Extension)" />
+  </ItemGroup>
   <ItemGroup><ProjectReference Include="../Novora.Update/Novora.Update.csproj" /></ItemGroup>
 </Project>

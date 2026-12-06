@@ -6,12 +6,103 @@ using Novora.Update;
 using Novora.Updater;
 
 static void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); Console.WriteLine("PASS: " + name); }
+static void RejectIdentity(string output, string name)
+{
+    try { WindowsPlatform.ValidateDatabaseIdentity(output, 55432, @"C:\NovoraData\postgres-data"); }
+    catch (InvalidDataException) { Check(true, name); return; }
+    throw new Exception("FAIL: accepted " + name);
+}
 static async Task Reject(Func<Task> action, string name)
 {
     try { await action(); } catch (Exception e) when (e is InvalidDataException or InvalidOperationException or IOException) { Check(true, name); return; }
     throw new Exception("FAIL: accepted " + name);
 }
 static Task Sync(Action action) { action(); return Task.CompletedTask; }
+WindowsPlatform.ValidateDatabaseIdentity("novora|55432|C:\\NovoraData\\postgres-data", 55432, @"C:\NovoraData\postgres-data");
+Check(true, "Expected database identity accepted");
+RejectIdentity("other|55432|C:\\NovoraData\\postgres-data", "Database role mismatch rejected");
+RejectIdentity("novora|5432|C:\\NovoraData\\postgres-data", "Database port mismatch rejected");
+RejectIdentity("novora|55432|C:\\OtherPostgres\\data", "Other PostgreSQL data directory rejected");
+var serviceRoot = Path.Combine(Path.GetTempPath(), "novora-service-registration");
+var serviceExe = Path.Combine(serviceRoot, "NovoraServiceHost.exe");
+var servicePgCtl = Path.Combine(serviceRoot, "postgres", "bin", "pg_ctl.exe");
+var serviceData = Path.Combine(Path.GetTempPath(), "novora-service-data", "postgres-data");
+Check(EnvironmentPreflight.IsServiceRegistrationOwned($"\"{serviceExe}\" --service", null, "NT AUTHORITY\\LocalService", serviceExe, null, "NT AUTHORITY\\LocalService"),
+    "Novora service registration accepts matching executable and account");
+Check(EnvironmentPreflight.IsServiceRegistrationOwned($"\"{servicePgCtl}\" runservice -N \"NovoraPostgreSQL\" -D \"{serviceData}\" -w", serviceData, "NT AUTHORITY\\NetworkService", servicePgCtl, serviceData, "NT AUTHORITY\\NetworkService"),
+    "PostgreSQL service registration accepts matching executable, data directory and account");
+Check(!EnvironmentPreflight.IsServiceRegistrationOwned($"\"{servicePgCtl}\" runservice -N \"NovoraPostgreSQL\" -D \"C:\\OtherPostgres\\data\" -w", @"C:\OtherPostgres\data", "LocalSystem", servicePgCtl, serviceData, "NT AUTHORITY\\NetworkService"),
+    "Mismatched PostgreSQL service registration is rejected");
+Check(EnvironmentPreflight.IsProcessOwnedByInstall(Path.Combine(serviceRoot, "runtime", "node.exe"), serviceRoot) &&
+    !EnvironmentPreflight.IsProcessOwnedByInstall(Path.Combine(serviceRoot + "-old", "runtime", "node.exe"), serviceRoot),
+    "Port listener ownership distinguishes current and old Novora roots");
+UpdatePackage.ValidateMigrationSql("CREATE TABLE example(id integer); INSERT INTO example VALUES (1);");
+Check(true, "Ordinary transactional migration SQL accepted");
+foreach (var sql in new[] { "\\echo unsafe", "BEGIN; SELECT 1;", "COMMIT;", "ROLLBACK;", "VACUUM example;", "CREATE INDEX CONCURRENTLY ix ON example(id);", "CREATE DATABASE other;", "ALTER SYSTEM SET work_mem='1MB';" })
+    await Reject(() => Sync(() => UpdatePackage.ValidateMigrationSql(sql)), "Unsafe migration rejected: " + sql.Split(' ')[0]);
+UpdatePackage.ValidateMigrationSql("SELECT 'COMMIT; \\copy'; -- BEGIN\nSELECT 1;");
+Check(true, "Migration validator ignores transaction words in strings and comments");
+var clientInvocation = UpdateInvocation.Parse(new[] { "--recover-client" });
+Check(clientInvocation.RecoverClient && !clientInvocation.Recover && !clientInvocation.Client && clientInvocation.Directory is null,
+    "Client recovery uses an independent updater command");
+var clientJournalRoot = Path.Combine(Path.GetTempPath(), "novora-client-journal-" + Guid.NewGuid().ToString("N"));
+var clientEngine = new ClientUpdateEngine(clientJournalRoot);
+Check(clientEngine.StatePath.EndsWith(Path.Combine("updater", "client-state.json"), StringComparison.OrdinalIgnoreCase),
+    "Client journal is independent from server update state");
+var componentStateRoot = Path.Combine(Path.GetTempPath(), "novora-component-state-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(componentStateRoot);
+File.WriteAllText(Path.Combine(componentStateRoot, "package.json"), "{\"version\":\"2.8.1\"}");
+var legacyComponents = ComponentVersionState.Read(componentStateRoot);
+Check(legacyComponents.Web.Version == "2.8.1" && legacyComponents.Api.Directory == ".",
+    "Component state keeps the legacy server baseline without creating a maintenance journal");
+var componentState = new ComponentVersionState(new("2.8.2", "versions/web/2.8.2"), new("2.8.3", "versions/api/2.8.3"));
+componentState.Write(componentStateRoot);
+Check(ComponentVersionState.Read(componentStateRoot) == componentState && File.Exists(ComponentVersionState.PathFor(componentStateRoot)),
+    "Web/API component pointers persist independently");
+await Reject(() => Sync(() => new ComponentVersionState(new("2.8.2", "../../outside"), componentState.Api).Write(componentStateRoot)),
+    "Component state rejects an invalid component directory");
+var preflightRoot = Path.Combine(Path.GetTempPath(), "novora-preflight-" + Guid.NewGuid().ToString("N"));
+var preflightInstall = Path.Combine(preflightRoot, "install");
+var preflightData = Path.Combine(preflightRoot, "data");
+Directory.CreateDirectory(Path.Combine(preflightInstall, "updater"));
+Directory.CreateDirectory(Path.Combine(preflightData, "config"));
+Directory.CreateDirectory(Path.Combine(preflightData, "postgres-data"));
+File.WriteAllText(Path.Combine(preflightInstall, "package.json"), "{}");
+File.WriteAllText(Path.Combine(preflightInstall, "updater", "state.json"), "{\"Phase\":\"migrating\"}");
+File.WriteAllText(Path.Combine(preflightData, "config", "windows-install-recovery.json"), "{}");
+File.WriteAllText(Path.Combine(preflightData, "postgres-data", "PG_VERSION"), "15\n");
+var oldInstall = Path.Combine(preflightRoot, "Novora-old");
+Directory.CreateDirectory(Path.Combine(oldInstall, "runtime"));
+File.WriteAllText(Path.Combine(oldInstall, "package.json"), "{\"version\":\"2.8.2\"}");
+File.WriteAllText(Path.Combine(oldInstall, "NovoraServiceHost.exe"), "");
+var unrelated = Path.Combine(preflightRoot, "Novora-lab");
+Directory.CreateDirectory(Path.Combine(unrelated, "runtime"));
+File.WriteAllText(Path.Combine(unrelated, "package.json"), "{\"name\":\"unrelated-app\"}");
+File.WriteAllText(Path.Combine(unrelated, "runtime", "node.exe"), "");
+Directory.CreateDirectory(Path.Combine(preflightInstall, ".novora-staging", "2.8.4-old"));
+Directory.CreateDirectory(Path.Combine(preflightData, "install-recovery", "files"));
+Directory.CreateDirectory(Path.Combine(preflightInstall, "updater", "client-backup-fixture"));
+Directory.CreateDirectory(Path.Combine(preflightInstall, "versions", "2.8.4.staging-fixture"));
+Directory.CreateDirectory(Path.Combine(preflightData, "backups"));
+File.WriteAllText(Path.Combine(preflightData, "backups", "interrupted.dump.partial"), "partial");
+var fullPreflight = EnvironmentPreflight.Scan(preflightInstall, preflightData, OperationProfile.FullInstall, 63127, 63128);
+Check(fullPreflight.Findings.Any(x => x.Code == "updater-recovery-required" && x.Severity == EnvironmentSeverity.Blocking), "Environment preflight blocks unfinished updater recovery");
+Check(fullPreflight.Findings.Any(x => x.Code == "install-recovery-required" && x.Severity == EnvironmentSeverity.Blocking), "Environment preflight blocks install recovery marker");
+Check(fullPreflight.Findings.Any(x => x.Code == "postgres-major-mismatch" && x.Severity == EnvironmentSeverity.Blocking), "Full-install preflight blocks PostgreSQL major mismatch");
+Check(fullPreflight.Findings.Any(x => x.Code == "novora-old-root" && x.Severity == EnvironmentSeverity.Recoverable && x.Path == oldInstall), "Full-install preflight finds an old Novora root");
+Check(!fullPreflight.Findings.Any(x => x.Code == "novora-old-root" && x.Path == unrelated), "Generic Node files in a neighboring folder are not Novora residue");
+Check(fullPreflight.Findings.Any(x => x.Code == "novora-staging-residue"), "Full-install preflight finds staging residue");
+Check(fullPreflight.Findings.Any(x => x.Code == "novora-install-snapshot-residue"), "Full-install preflight finds install snapshot residue");
+Check(fullPreflight.Findings.Any(x => x.Code == "novora-partial-backup"), "Full-install preflight finds partial backup residue");
+Check(fullPreflight.Findings.Any(x => x.Code == "novora-client-residue"), "Full-install preflight finds client update residue");
+Check(fullPreflight.Findings.Any(x => x.Code == "novora-version-residue"), "Full-install preflight finds staged version residue");
+var clientPreflight = EnvironmentPreflight.Scan(preflightInstall, preflightData, OperationProfile.ClientUpdate, 63127, 63128);
+Check(!clientPreflight.Findings.Any(x => x.Code.StartsWith("postgres-", StringComparison.Ordinal) || x.Code == "install-recovery-required"), "Client-update profile skips PostgreSQL and install-recovery checks");
+Check(!clientPreflight.Findings.Any(x => x.Code.StartsWith("application-port", StringComparison.Ordinal) || x.Code.StartsWith("postgres-port", StringComparison.Ordinal)), "Client-update profile skips port checks");
+Check(!clientPreflight.Findings.Any(x => x.Code == "updater-recovery-required"), "Client-update profile ignores independent server update journal");
+File.WriteAllText(Path.Combine(preflightInstall, "updater", "client-state.json"), "{\"Phase\":\"repair-required\"}");
+var clientRecoveryPreflight = EnvironmentPreflight.Scan(preflightInstall, preflightData, OperationProfile.ClientUpdate, 63127, 63128);
+Check(clientRecoveryPreflight.Findings.Any(x => x.Code == "client-update-recovery-required" && x.Severity == EnvironmentSeverity.Blocking), "Client-update profile blocks unfinished client recovery");
 if (args is ["--database", var runtimeRoot, var databaseData])
 {
     var platform = new WindowsPlatform(runtimeRoot, databaseData, new Progress<UpdateProgress>());
@@ -86,6 +177,10 @@ try
     Check(!Directory.Exists(Path.Combine(testRoot, "extracted")), "Invalid archive leaves no files");
     var secrets = Fixture("secrets", zip => { using var writer = new StreamWriter(zip.CreateEntry("config/.env").Open()); writer.Write("bad"); });
     await Reject(() => Sync(() => UpdatePackage.ExtractPayload(Path.Combine(secrets.Source, "payload.zip"), Path.Combine(testRoot, "secrets-out"), null, default)), "Configuration overwrite denied");
+    var maintenanceFiles = Fixture("maintenance-files", zip => { using var writer = new StreamWriter(zip.CreateEntry("updater/NovoraUpdater.exe").Open()); writer.Write("bad"); });
+    await Reject(() => Sync(() => UpdatePackage.ExtractPayload(Path.Combine(maintenanceFiles.Source, "payload.zip"), Path.Combine(testRoot, "maintenance-files-out"), null, default)), "Business payload cannot carry maintenance updater");
+    await Reject(() => Sync(() => UpdatePackage.ValidatePayloadBoundary(UpdatePackage.WebPayload, "NovoraMaintenance.exe")), "Web payload cannot carry maintenance host");
+    await Reject(() => Sync(() => UpdatePackage.ValidatePayloadBoundary(UpdatePackage.ApiPayload, "NovoraServiceHost.exe")), "API payload cannot carry service host");
     var damaged = Fixture("damaged");
     File.AppendAllText(Path.Combine(damaged.Source, "payload.zip"), "bad");
     await Reject(() => UpdatePackage.VerifyPayloadAsync(Path.Combine(damaged.Source, "payload.zip"), damaged.Manifest, default), "Corrupt payload denied");
@@ -112,6 +207,17 @@ try
     Check(engine.ReadActive().Version == "2.8.2" && engine.ReadState()?.Phase == "succeeded", "Successful version switch persisted");
     Check(platform.Calls.SequenceEqual(new[] { "preflight", "backup", "stop", "migrate", "start", "health:2.8.2" }), "Backup precedes stop, migration precedes switch health");
     Check(File.Exists(Path.Combine(installRoot, "package.json")), "Original application retained");
+
+    platform = new FakePlatform { ServiceWasRunning = false };
+    engine = new UpdateEngine(Installation("stopped-service"), platform);
+    await engine.InstallAsync(valid.Source, trust, default);
+    Check(engine.ReadState() is { Phase: "succeeded", ServiceWasRunning: false } && platform.Calls.SequenceEqual(new[] { "preflight", "backup", "migrate" }),
+        "Update preserves an originally stopped Novora service");
+    platform = new FakePlatform { ServiceWasRunning = false, FailMigration = true };
+    engine = new UpdateEngine(Installation("stopped-service-failure"), platform);
+    await Reject(() => engine.InstallAsync(valid.Source, trust, default), "Failed update from stopped service is reported");
+    Check(engine.ReadState() is { Phase: "rolled-back", ServiceWasRunning: false } && !platform.Calls.Contains("start") && engine.ReadActive().Version == "2.8.1",
+        "Failure and retry journal retain stopped service state and old version");
     var observations = Directory.GetFiles(eventDirectory, "*.json").Select(path => JsonSerializer.Deserialize<UpdateEvent>(File.ReadAllText(path), UpdatePackage.Json)!).ToArray();
     Check(observations.Select(x => x.Stage).Order().SequenceEqual(new[] { "installing", "succeeded" }) &&
         observations.All(x => x.InstallationId == installationId && x.AttemptId == attemptId && x.Source == "github"), "Install stages preserve initiating identity, attempt and source");
@@ -174,24 +280,75 @@ try
     File.WriteAllText(signingKey, rsa.ExportPkcs8PrivateKeyPem());
     var notesPath = Path.Combine(testRoot, "notes.txt"); File.WriteAllText(notesPath, "Test release");
     var setupFile = Path.Combine(testRoot, "packager-setup-fixture.exe"); File.WriteAllText(setupFile, "Never executed setup fixture");
-    var setupUrl = "https://github.com/PikaNova/Novora/releases/download/v2.8.2/Novora-Setup-2.8.2.exe";
+    var setupUrl = "https://gitee.com/pikanova/novora/releases/download/v2.8.2/Novora-Setup-2.8.2.exe";
+    var packageUrl = "https://downloads.example.org/Novora-App-2.8.2-win-x64.zip?download=1";
     var packaged = Path.Combine(testRoot, "packaged");
     var packager = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../Novora.Update.Packager/Novora.Update.Packager.csproj"));
     using (var process = new Process { StartInfo = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true } })
     {
-        foreach (var value in new[] { "run", "--project", packager, "-c", "Release", "--", packageStage, packaged, trust.Repository, "2.8.1", notesPath, signingKey, setupFile, setupUrl }) process.StartInfo.ArgumentList.Add(value);
+        foreach (var value in new[] { "run", "--project", packager, "-c", "Release", "--", packageStage, packaged, trust.Repository, "2.8.1", notesPath, signingKey, setupFile, setupUrl, "--package-url", packageUrl }) process.StartInfo.ArgumentList.Add(value);
         process.Start(); await process.WaitForExitAsync();
         Check(process.ExitCode == 0, "Release packager creates signed assets from staged application");
     }
-    File.Delete(signingKey);
     var imported = Path.Combine(testRoot, "offline-import");
     var offline = await UpdateClient.ImportAsync(Path.Combine(packaged, "Novora-App-2.8.2-win-x64.nvu"), imported, trust, "2.8.1", new Progress<UpdateProgress>(), default);
     Check(offline.Manifest.Version == "2.8.2" && File.Exists(Path.Combine(imported, "payload.zip")), "Built offline package passes signature and payload verification");
+    Check(offline.Manifest.PackageUrl == packageUrl, "Packager signs custom application download URL");
     Check(offline.Manifest.Setup is { } setup && setup.Url == setupUrl && setup.Size == new FileInfo(setupFile).Length &&
         setup.Sha256 == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(setupFile))), "Packager signs full setup URL, size and computed hash");
     var offlineEngine = new UpdateEngine(Installation("offline-install"), new FakePlatform());
     await offlineEngine.InstallAsync(imported, trust, default);
     Check(offlineEngine.ReadState()?.Phase == "succeeded", "Built offline package installs through verified update engine");
+
+    File.WriteAllText(Path.Combine(packageStage, "NovoraLauncher.exe"), "must-not-enter-web-payload");
+    async Task<int> RunPackager(params string[] values)
+    {
+        using var child = new Process { StartInfo = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true } };
+        foreach (var value in new[] { "run", "--project", packager, "-c", "Release", "--" }.Concat(values)) child.StartInfo.ArgumentList.Add(value);
+        child.Start(); await child.WaitForExitAsync();
+        return child.ExitCode;
+    }
+    var webOutput = Path.Combine(testRoot, "web-package");
+    Check(await RunPackager(packageStage, webOutput, trust.Repository, "2.8.1", notesPath, signingKey,
+        "--payload-type", "web", "--requires-api-min", "2.8.1", "--requires-api-max", "2.8.4") == 0,
+        "Web packager accepts explicit API compatibility range");
+    using (var webZip = ZipFile.OpenRead(Path.Combine(webOutput, "Novora-Web-2.8.2-win-x64.zip")))
+        Check(webZip.Entries.Select(entry => entry.FullName).SequenceEqual(new[] { "dist/index.html" }),
+            "Web package contains only dist files and excludes Launcher files");
+    var webManifestBytes = File.ReadAllBytes(Path.Combine(webOutput, "release-manifest.json"));
+    var webManifest = UpdatePackage.VerifyManifest(webManifestBytes, File.ReadAllBytes(Path.Combine(webOutput, "release-manifest.sig")), trust, "2.8.1");
+    Check(webManifest.Requires is [{ Component: UpdatePackage.ApiPayload, MinimumVersion: "2.8.1", MaximumVersion: "2.8.4" }],
+        "Web manifest signs the declared API compatibility range");
+    Check(await RunPackager(packageStage, Path.Combine(testRoot, "web-missing-range"), trust.Repository, "2.8.1", notesPath, signingKey,
+        "--payload-type", "web") != 0, "Web packager refuses a missing compatibility range");
+    var apiOutput = Path.Combine(testRoot, "api-package");
+    Check(await RunPackager(packageStage, apiOutput, trust.Repository, "2.8.1", notesPath, signingKey,
+        "--payload-type", "api", "--requires-web-min", "2.8.1", "--requires-web-max", "2.8.4") == 0,
+        "API packager accepts explicit Web compatibility range");
+    using (var apiZip = ZipFile.OpenRead(Path.Combine(apiOutput, "Novora-Api-2.8.2-win-x64.zip")))
+        Check(apiZip.Entries.All(entry => entry.FullName is not ("dist/index.html" or "NovoraLauncher.exe")) &&
+            apiZip.Entries.Any(entry => entry.FullName == "server-build/server/serve.js") &&
+            apiZip.Entries.Any(entry => entry.FullName == "package.json") &&
+            apiZip.Entries.Any(entry => entry.FullName == "package-lock.json"),
+            "API package contains server payload and metadata without Web or Launcher files");
+
+    var clientStage = Path.Combine(testRoot, "client-stage"); Directory.CreateDirectory(Path.Combine(clientStage, "tray"));
+    File.WriteAllText(Path.Combine(clientStage, "NovoraLauncher.exe"), "client");
+    File.WriteAllText(Path.Combine(clientStage, "tray", "NovoraTray.exe"), "tray");
+    File.WriteAllText(Path.Combine(clientStage, "package.json"), "{\"version\":\"2.8.2\"}");
+    var clientOutput = Path.Combine(testRoot, "client-package");
+    using (var process = new Process { StartInfo = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true } })
+    {
+        foreach (var value in new[] { "run", "--project", packager, "-c", "Release", "--", clientStage, clientOutput, trust.Repository, "2.8.1", notesPath, signingKey, "--payload-type", "client" }) process.StartInfo.ArgumentList.Add(value);
+        process.Start(); await process.WaitForExitAsync();
+        Check(process.ExitCode == 0, "Client payload packager signs only client files");
+    }
+    var clientManifestBytes = File.ReadAllBytes(Path.Combine(clientOutput, "release-manifest.json"));
+    using (var clientManifestJson = JsonDocument.Parse(clientManifestBytes))
+        Check(clientManifestJson.RootElement.GetProperty("payloadType").GetString() == "client", "Client payload type is signed in manifest");
+    var clientManifest = UpdatePackage.VerifyManifest(clientManifestBytes, File.ReadAllBytes(Path.Combine(clientOutput, "release-manifest.sig")), trust, "2.8.1");
+    Check(UpdatePackage.SupportsClientUpdate(clientManifest, "2.8.1") && !UpdatePackage.SupportsApplicationUpdate(clientManifest, "2.8.1"), "Payload compatibility gates separate client and server updates");
+    File.Delete(signingKey);
     Console.WriteLine("Update fixtures retained at " + testRoot);
 }
 finally { /* Retain isolated artifacts for inspection; no installed services/databases were touched. */ }
@@ -200,6 +357,8 @@ sealed class FakePlatform : IUpdatePlatform
 {
     public List<string> Calls { get; } = [];
     public bool FailBackup, FailNewHealth, FailOldHealth, FailMigration;
+    public bool ServiceWasRunning { get; set; } = true;
+    bool IUpdatePlatform.ServiceWasRunning => ServiceWasRunning;
     public Task PreflightAsync() { Calls.Add("preflight"); return Task.CompletedTask; }
     public Task BackupAsync() { Calls.Add("backup"); if (FailBackup) throw new IOException("Simulated backup error"); return Task.CompletedTask; }
     public Task StopAsync() { Calls.Add("stop"); return Task.CompletedTask; }

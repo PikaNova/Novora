@@ -1,4 +1,15 @@
-﻿param([Parameter(Mandatory = $true)][string]$InstallRoot)
+﻿param([Parameter(Mandatory = $true)][string]$InstallRoot, [int]$SetupProcessId = 0)
+if ($SetupProcessId -gt 0) {
+  try {
+    $setup = [Diagnostics.Process]::GetProcessById($SetupProcessId)
+    $setup.WaitForExit()
+    $setup.Dispose()
+  } catch [ArgumentException] {
+    # Setup exited before the handoff opened its process handle.
+  } catch {
+    exit 1
+  }
+}
 Start-Sleep -Seconds 2
 $launcher = Join-Path $InstallRoot 'NovoraLauncher.exe'
 if (-not (Test-Path -LiteralPath $launcher)) { exit 0 }
@@ -25,5 +36,9 @@ if ($shell) {
   [Runtime.InteropServices.Marshal]::ReleaseComObject($wshell) | Out-Null
   Start-Process -FilePath "$env:SystemRoot\explorer.exe" -ArgumentList ('"' + $shortcutPath + '"')
   exit 0
+}
+if ($identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  Write-Warning '找不到当前交互用户的桌面 Shell，已跳过初始化向导，避免让管理员令牌进入长期运行的界面。请从桌面快捷方式重新启动。'
+  exit 1
 }
 Start-Process -FilePath $launcher -ArgumentList '--windows-setup' -WorkingDirectory $InstallRoot

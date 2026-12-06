@@ -24,9 +24,11 @@ $wasRunning = $false
 $stoppedByUs = $false
 $previousPassword = $env:PGPASSWORD
 # Restore rewrites the database, so hold the shared maintenance lock and pass the update gate before it.
-$maintenance = Enter-NovoraMaintenance $InstallRoot
+$maintenance = Enter-NovoraMaintenance $InstallRoot $DataRoot
+$safetyPartial = $null
 try {
-  $env:PGPASSWORD = (Get-Content -LiteralPath $passwordPath -Raw).Trim()
+  $database = Assert-NovoraBackupDatabase $InstallRoot $DataRoot $backupRoot
+  $env:PGPASSWORD = $database.Password
   if ([string]::IsNullOrWhiteSpace($env:PGPASSWORD)) { throw '数据库凭据为空。' }
   Write-NovoraProgress -Stage validation -Item '检查归档结构'
   $list = Invoke-NovoraNative $pgRestore @('--list', $target) -TimeoutSeconds 300
@@ -39,15 +41,20 @@ try {
   if ($wasRunning) { $stoppedByUs = $true; Request-NovoraService Novora stop; Wait-NovoraService Novora Stopped service '等待业务服务停止' 45 }
   $safetyBackup = Join-Path $backupRoot ("novora-before-restore-{0:yyyyMMdd-HHmmss}-{1}.dump" -f (Get-Date), ([Guid]::NewGuid().ToString('N').Substring(0,6)))
   New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+  $safetyPartial = "$safetyBackup.partial"
   Write-NovoraProgress -Stage protection -Item '创建恢复前保护备份'
-  $safety = Invoke-NovoraNative $pgDump @('--host', '127.0.0.1', '--port', "$databasePort", '--username', $databaseUser, '--dbname', $databaseName, '--format', 'custom', '--no-owner', '--no-privileges', '--file', $safetyBackup) -TimeoutSeconds 1800
-  if ($safety.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $safetyBackup)) { throw "恢复前保护备份创建失败，未修改数据库：$($safety.Output)" }
+  $safety = Invoke-NovoraNative $pgDump @('--host', '127.0.0.1', '--port', "$databasePort", '--username', $databaseUser, '--dbname', $databaseName, '--format', 'custom', '--no-owner', '--no-privileges', '--file', $safetyPartial) -TimeoutSeconds 1800
+  if ($safety.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $safetyPartial)) { throw "恢复前保护备份创建失败，未修改数据库：$($safety.Output)" }
+  $validation = Invoke-NovoraNative $pgRestore @('--list', $safetyPartial) -TimeoutSeconds 300
+  if ($validation.ExitCode -ne 0) { throw '恢复前保护备份校验失败，未修改数据库。' }
+  Move-Item -LiteralPath $safetyPartial -Destination $safetyBackup
   # PostgreSQL restores all changes in one transaction; an error rolls back the database.
   Write-NovoraProgress -Stage restore -Item '在单个事务中恢复数据库'
   $restore = Invoke-NovoraNative $pgRestore @('--host', '127.0.0.1', '--port', "$databasePort", '--username', $databaseUser, '--dbname', $databaseName, '--clean', '--if-exists', '--no-owner', '--no-privileges', '--single-transaction', '--exit-on-error', $target) -TimeoutSeconds 1800
   if ($restore.ExitCode -ne 0) { throw "恢复失败（退出码 $($restore.ExitCode)），事务已回滚。保护备份保留在 $safetyBackup。$($restore.Output)" }
   Write-Output "数据已恢复。恢复前的保护备份保留在：$safetyBackup"
 } finally {
+  if ($safetyPartial -and (Test-Path -LiteralPath $safetyPartial)) { Remove-Item -LiteralPath $safetyPartial -Force }
   $env:PGPASSWORD = $previousPassword
   try {
     Write-NovoraProgress -Stage service -Item '恢复原有服务运行状态'

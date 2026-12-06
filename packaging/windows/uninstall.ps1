@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param(
   [string]$InstallRoot = "$env:ProgramFiles\Novora",
+  [string]$DataRoot = "$env:ProgramData\Novora",
   [switch]$PurgeData,
   [switch]$LockAlreadyHeld
 )
@@ -29,7 +30,7 @@ function Remove-NovoraUninstallPath {
   $script:UninstallResidue += "$Description（$LiteralPath）未能删除：$reason"
 }
 $maintenance = $null
-if (-not $LockAlreadyHeld) { $maintenance = Enter-NovoraMaintenance $InstallRoot }
+if (-not $LockAlreadyHeld) { $maintenance = Enter-NovoraMaintenance $InstallRoot $DataRoot }
 Assert-NovoraUpdateReady $InstallRoot
 try {
 Assert-NovoraServicePath Novora (Join-Path $InstallRoot 'NovoraServiceHost.exe')

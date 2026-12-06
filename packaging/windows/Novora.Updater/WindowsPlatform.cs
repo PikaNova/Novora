@@ -6,6 +6,7 @@ namespace Novora.Updater;
 
 public sealed class WindowsPlatform(string root, string data, IProgress<UpdateProgress> progress) : IUpdatePlatform
 {
+    public bool ServiceWasRunning { get; private set; } = true;
     private static async Task<string> RunAsync(string executable, IEnumerable<string> arguments, TimeSpan timeout, Dictionary<string, string>? environment = null, string? input = null)
     {
         using var process = new Process { StartInfo = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true,
@@ -44,19 +45,59 @@ public sealed class WindowsPlatform(string root, string data, IProgress<UpdatePr
         if (password.Length == 0) throw new InvalidDataException("数据库凭据为空。");
         return (uri, new() { ["PGPASSWORD"] = password, ["PGCONNECT_TIMEOUT"] = "5" });
     }
+
+    public static void ValidateDatabaseIdentity(string output, int expectedPort, string expectedDataDirectory)
+    {
+        var fields = output.Trim().Split('|', 3);
+        var expectedPath = Path.GetFullPath(expectedDataDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (fields.Length != 3 || fields[0] != "novora" || fields[1] != expectedPort.ToString())
+            throw new InvalidDataException("实际连接的数据库角色或端口与 Novora 注册信息不一致，未执行更新。");
+        string actualPath;
+        try { actualPath = Path.GetFullPath(fields[2]).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar); }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        { throw new InvalidDataException("实际数据库数据目录无效，未执行更新。", error); }
+        if (!actualPath.Equals(expectedPath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            throw new InvalidDataException("实际连接的数据库数据目录与 Novora 注册信息不一致，未执行更新。");
+    }
+
+    private static int ReadApplicationPort(string data)
+    {
+        var line = File.ReadLines(Path.Combine(data, "config", ".env")).FirstOrDefault(x => x.StartsWith("PORT="));
+        if (line is null) return 3000;
+        if (!int.TryParse(line[5..].Trim().Trim('"', '\''), out var port) || port is < 1 or > 65535)
+            throw new InvalidDataException("Novora 服务端口配置无效。");
+        return port;
+    }
+
+    private async Task ValidateDatabaseIdentityAsync((Uri Uri, Dictionary<string, string> Environment) database)
+    {
+        var output = await RunAsync(Path.Combine(root, "postgres", "bin", "psql.exe"),
+            new[] { "-X", "-w", "-h", "127.0.0.1", "-p", database.Uri.Port.ToString(), "-U", "novora", "-d", "novora", "-tA", "-c",
+                "SELECT current_user || '|' || inet_server_port() || '|' || current_setting('data_directory')" },
+            TimeSpan.FromSeconds(15), database.Environment);
+        ValidateDatabaseIdentity(output, database.Uri.Port, Path.Combine(data, "postgres-data"));
+    }
+
     public async Task PreflightAsync()
     {
         if (!Environment.Is64BitProcess) throw new InvalidOperationException("更新程序需要 Windows x64。");
-        await PowerShell("foreach($n in @('Novora','NovoraPostgreSQL')) { if ((Get-Service $n).Status -ne 'Running') { throw '请先修复并启动服务。' } }");
+        var database = Database();
+        var environment = EnvironmentPreflight.Scan(root, data, OperationProfile.FullUpdate, ReadApplicationPort(data), database.Uri.Port);
+        if (environment.Findings.Any(finding => finding.Severity is EnvironmentSeverity.Blocking or EnvironmentSeverity.Recoverable))
+            throw new InvalidOperationException("更新环境预检未通过：" + environment.Summary);
+        await ValidateDatabaseIdentityAsync(database);
+        var serviceState = await PowerShell("$s=Get-Service Novora; if ($s.Status -notin @('Running','Stopped')) { throw 'Novora 服务正在切换状态，请稍后重试。' }; $s.Status.ToString()");
+        ServiceWasRunning = serviceState.Trim() == "Running";
+        await PowerShell("if ((Get-Service NovoraPostgreSQL).Status -ne 'Running') { throw '请先启动 Novora PostgreSQL 服务。' }");
         var node = await RunAsync(Path.Combine(root, "runtime", "node.exe"), new[] { "--version" }, TimeSpan.FromSeconds(10));
         if (!node.Trim().StartsWith("v24.", StringComparison.Ordinal)) throw new InvalidOperationException("需要 Node.js 24，请使用完整安装包升级。");
         if (new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace < 5L * 1024 * 1024 * 1024) throw new IOException("应用磁盘至少需要 5 GB 可用空间。");
-        _ = Database();
-        if (!await HealthyAsync(UpdateEngine.ReadActive(root).Version)) throw new InvalidOperationException("当前版本健康检查未通过，请先修复服务。");
+        if (ServiceWasRunning && !await HealthyAsync(UpdateEngine.ReadActive(root).Version)) throw new InvalidOperationException("当前版本健康检查未通过，请先修复服务。");
     }
     public async Task BackupAsync()
     {
         var database = Database();
+        await ValidateDatabaseIdentityAsync(database);
         var directory = Path.Combine(data, "backups");
         Directory.CreateDirectory(directory);
         if (new DriveInfo(Path.GetPathRoot(data)!).AvailableFreeSpace < 1024L * 1024 * 1024) throw new IOException("备份磁盘至少需要 1 GB 可用空间。");
@@ -70,23 +111,33 @@ public sealed class WindowsPlatform(string root, string data, IProgress<UpdatePr
         }
         finally { if (File.Exists(partial)) File.Delete(partial); }
     }
-    public async Task StopAsync() => await PowerShell("Stop-Service Novora -Force; (Get-Service Novora).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(45))");
+    public async Task StopAsync()
+    {
+        await ValidateDatabaseIdentityAsync(Database());
+        await PowerShell("Stop-Service Novora -Force; (Get-Service Novora).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(45))");
+    }
     public async Task StartAsync() => await PowerShell("Start-Service Novora; (Get-Service Novora).WaitForStatus('Running',[TimeSpan]::FromSeconds(45))");
     public async Task MigrateAsync(string directory, ReleaseManifest manifest)
     {
         if (manifest.Migrations is not { Length: > 0 }) return;
-        var database = Database();
-        var sql = new System.Text.StringBuilder("CREATE TABLE IF NOT EXISTS public.novora_windows_updates (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());\n");
-        sql.AppendLine($"SELECT EXISTS(SELECT 1 FROM public.novora_windows_updates WHERE version='{manifest.Version}') AS already_applied \\gset");
-        sql.AppendLine("\\if :already_applied\n\\else");
+        var migrationFiles = new List<string>();
         foreach (var relative in manifest.Migrations)
         {
-            var path = Path.Combine(directory, relative);
-            if (!File.Exists(path)) throw new InvalidDataException("缺少签名清单指定的迁移文件。");
-            // Release migrations are trusted SQL, executed transactionally and never logged by the updater.
-            sql.AppendLine(File.ReadAllText(path));
+            var path = Path.GetFullPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar)));
+            if (!path.StartsWith(Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                throw new InvalidDataException("缺少签名清单指定的迁移文件。");
+            var contents = File.ReadAllText(path);
+            UpdatePackage.ValidateMigrationSql(contents);
+            migrationFiles.Add(contents);
         }
-        sql.AppendLine($"INSERT INTO public.novora_windows_updates(version) VALUES ('{manifest.Version}');\n\\endif");
+        var database = Database();
+        await ValidateDatabaseIdentityAsync(database);
+        await RunAsync(Path.Combine(root, "postgres", "bin", "psql.exe"), new[] { "-X", "-w", "-h", "127.0.0.1", "-p", database.Uri.Port.ToString(), "-U", "novora", "-d", "novora", "-v", "ON_ERROR_STOP=1", "-c", "CREATE TABLE IF NOT EXISTS public.novora_windows_updates (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())" }, TimeSpan.FromSeconds(30), database.Environment);
+        var alreadyApplied = await RunAsync(Path.Combine(root, "postgres", "bin", "psql.exe"), new[] { "-X", "-w", "-h", "127.0.0.1", "-p", database.Uri.Port.ToString(), "-U", "novora", "-d", "novora", "-tA", "-c", $"SELECT EXISTS(SELECT 1 FROM public.novora_windows_updates WHERE version='{manifest.Version}')" }, TimeSpan.FromSeconds(15), database.Environment);
+        if (alreadyApplied.Trim() == "t") return;
+        var sql = new System.Text.StringBuilder();
+        foreach (var migration in migrationFiles) sql.AppendLine(migration);
+        sql.AppendLine($"INSERT INTO public.novora_windows_updates(version) VALUES ('{manifest.Version}') ON CONFLICT DO NOTHING;");
         await RunAsync(Path.Combine(root, "postgres", "bin", "psql.exe"), new[] { "-X", "-w", "-h", "127.0.0.1", "-p", database.Uri.Port.ToString(), "-U", "novora", "-d", "novora", "--single-transaction", "-v", "ON_ERROR_STOP=1", "-f", "-" }, TimeSpan.FromMinutes(10), database.Environment, sql.ToString());
     }
     public async Task<bool> HealthyAsync(string expectedVersion)

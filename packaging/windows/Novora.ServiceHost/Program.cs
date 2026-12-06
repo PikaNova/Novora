@@ -101,20 +101,45 @@ sealed class NovoraRuntime
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        appRoot = GetArgument("--app-root") ?? AppContext.BaseDirectory;
-        nodePath = GetArgument("--node-path") ?? Path.Combine(appRoot, "runtime", "node.exe");
-        envFile = GetArgument("--env-file") ?? Path.Combine(appRoot, "config", ".env");
-        var entrypoint = GetArgument("--entrypoint") ?? Path.Combine(appRoot, "server-build", "server", "serve.js");
-        var updateState = Path.Combine(appRoot, "updater", "state.json");
+        var installRoot = Path.GetFullPath(GetArgument("--app-root") ?? AppContext.BaseDirectory);
+        nodePath = GetArgument("--node-path") ?? Path.Combine(installRoot, "runtime", "node.exe");
+        envFile = GetArgument("--env-file") ?? Path.Combine(installRoot, "config", ".env");
+        var entrypoint = GetArgument("--entrypoint") ?? Path.Combine(installRoot, "server-build", "server", "serve.js");
+        var configDirectory = Path.GetDirectoryName(envFile);
+        var dataRoot = configDirectory is null ? null : Directory.GetParent(configDirectory)?.FullName;
+        if (dataRoot is not null && UpdateStartGate.BlocksInstallRecovery(
+                Path.Combine(dataRoot, "config", "windows-install-recovery.json"),
+                Path.Combine(dataRoot, "config", "windows-install-state.json")))
+            throw new InvalidOperationException("A full installation is incomplete; recover it in Windows settings before starting the service.");
+        var updateState = Path.Combine(installRoot, "updater", "state.json");
         if (UpdateStartGate.ReadState(updateState) is { } state && UpdateStartGate.BlocksStart(state.Phase))
             throw new InvalidOperationException($"Application update is incomplete ({state.Phase}); recover it in Windows settings before starting the service.");
-        if (File.Exists(Path.Combine(appRoot, "active-version.json")))
+
+        var componentStatePath = ComponentVersionState.PathFor(installRoot);
+        ComponentVersionState? components = null;
+        if (File.Exists(componentStatePath))
         {
-            var active = UpdateEngine.ReadActive(appRoot);
-            appRoot = Path.GetFullPath(Path.Combine(appRoot, active.Directory));
+            components = ComponentVersionState.Read(installRoot);
+            appRoot = Path.GetFullPath(Path.Combine(installRoot, components.Api.Directory));
             entrypoint = Path.Combine(appRoot, "server-build", "server", "serve.js");
         }
+        else
+        {
+            appRoot = installRoot;
+            if (File.Exists(Path.Combine(installRoot, "active-version.json")))
+            {
+                var active = UpdateEngine.ReadActive(installRoot);
+                appRoot = Path.GetFullPath(Path.Combine(installRoot, active.Directory));
+                entrypoint = Path.Combine(appRoot, "server-build", "server", "serve.js");
+            }
+        }
+
         var environment = LoadEnvironment(envFile);
+        if (components is not null)
+        {
+            var webDirectory = Path.GetFullPath(Path.Combine(installRoot, components.Web.Directory, "dist"));
+            environment["NOVORA_STATIC_ROOT"] = webDirectory;
+        }
         if (environment.TryGetValue("PORT", out var configuredPort) && int.TryParse(configuredPort, out var parsedPort))
             port = parsedPort;
 

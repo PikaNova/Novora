@@ -5,8 +5,8 @@ $ErrorActionPreference = 'Stop'
 $InstallRoot = (Resolve-Path -LiteralPath $InstallRoot).Path
 $pg = Join-Path $InstallRoot 'postgres/bin'
 $root = Join-Path $env:TEMP ('novora-update-db-' + [Guid]::NewGuid().ToString('N'))
-$cluster = Join-Path $root 'cluster'
 $data = Join-Path $root 'data'
+$cluster = Join-Path $data 'postgres-data'
 $oldPassword = $env:PGPASSWORD
 $started = $false
 function Assert($condition, $message) { if (-not $condition) { throw $message }; Write-Output "PASS: $message" }

@@ -7,7 +7,13 @@ using System.IO.Compression;
 
 namespace Novora.Update;
 
-public sealed record VerifiedRelease(ReleaseManifest Manifest, byte[] ManifestBytes, byte[] Signature, string Source = "offline");
+public sealed record ReleaseDownloads(string? PackageUrl = null, string? SetupUrl = null);
+public sealed record VerifiedRelease(ReleaseManifest Manifest, byte[] ManifestBytes, byte[] Signature, string Source = "offline", ReleaseDownloads? Downloads = null)
+{
+    public string PackageDownloadUrl => Source == "author" ? Downloads?.PackageUrl ?? Manifest.PackageUrl : Manifest.PackageUrl;
+    public SetupAsset? SetupDownload => Manifest.Setup is { } setup
+        ? setup with { Url = Source == "author" ? Downloads?.SetupUrl ?? setup.Url : setup.Url } : null;
+}
 public sealed record UpdateCheckResult(bool Available, VerifiedRelease? Release, string Source = "author");
 public sealed record UpdateEvent(string EventId, string InstallationId, string AttemptId, string Stage,
     string CurrentVersion, string? TargetVersion = null, string? ErrorCode = null, string? Source = null);
@@ -23,18 +29,22 @@ public sealed class UpdateClient : IDisposable
     }
 
     public async Task<UpdateCheckResult> CheckAsync(UpdateTrust trust, string currentVersion, CancellationToken token)
+        => await CheckAsync(trust, currentVersion, null, token);
+
+    public async Task<UpdateCheckResult> CheckAsync(UpdateTrust trust, string clientVersion, string? serverVersion, CancellationToken token)
     {
         UpdatePackage.ValidateTrust(trust);
-        UpdatePackage.ParseVersion(currentVersion);
-        try { return await CheckAuthorAsync(trust, currentVersion, token); }
+        UpdatePackage.ParseVersion(clientVersion);
+        if (serverVersion is not null) UpdatePackage.ParseVersion(serverVersion);
+        try { return await CheckAuthorAsync(trust, clientVersion, serverVersion, token); }
         catch (HttpRequestException error) when (!token.IsCancellationRequested &&
             (error.StatusCode is null or System.Net.HttpStatusCode.RequestTimeout or System.Net.HttpStatusCode.TooManyRequests || (int)error.StatusCode >= 500))
-        { return await CheckGitHubAsync(trust, currentVersion, token); }
+        { return await CheckGitHubAsync(trust, clientVersion, serverVersion, token); }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { return await CheckGitHubAsync(trust, currentVersion, token); }
+        { return await CheckGitHubAsync(trust, clientVersion, serverVersion, token); }
     }
 
-    private async Task<UpdateCheckResult> CheckAuthorAsync(UpdateTrust trust, string currentVersion, CancellationToken token)
+    private async Task<UpdateCheckResult> CheckAuthorAsync(UpdateTrust trust, string clientVersion, string? serverVersion, CancellationToken token)
     {
         var url = UpdatePackage.AuthorManifestUri(trust.AuthorBaseUrl);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -62,13 +72,25 @@ public sealed class UpdateClient : IDisposable
         if (!string.Equals(repository, trust.Repository, StringComparison.Ordinal)) throw new InvalidDataException("作者端发布仓库与本机信任配置不一致。");
         var manifestBytes = UpdatePackage.DecodeBase64(manifestElement.GetString()!, 64 * 1024, "签名清单");
         var signatureBytes = UpdatePackage.DecodeBase64(signatureElement.GetString()!, 1024, "签名");
-        var manifest = UpdatePackage.VerifyManifest(manifestBytes, signatureBytes, trust, currentVersion, requireNewer: false);
+        var manifest = UpdatePackage.VerifyManifest(manifestBytes, signatureBytes, trust, clientVersion, requireNewer: false);
         if (!string.Equals(manifest.Version, versionElement.GetString(), StringComparison.Ordinal)) throw new InvalidDataException("作者端推荐版本与签名清单版本不一致。");
-        if (UpdatePackage.ParseVersion(manifest.Version) <= UpdatePackage.ParseVersion(currentVersion)) return new(false, null);
-        return new(true, new(manifest, manifestBytes, signatureBytes, "author"));
+        if (!IsNewer(manifest, clientVersion, serverVersion)) return new(false, null);
+        ReleaseDownloads? downloads = null;
+        if (body.TryGetProperty("downloads", out var downloadElement) && downloadElement.ValueKind != JsonValueKind.Null)
+        {
+            if (downloadElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("作者端下载地址格式无效。");
+            downloads = downloadElement.Deserialize<ReleaseDownloads>(UpdatePackage.Json);
+            if (downloads?.PackageUrl is { } packageUrl) UpdatePackage.ValidateDownloadUrl(packageUrl);
+            if (downloads?.SetupUrl is { } setupUrl)
+            {
+                if (manifest.Setup is null) throw new InvalidDataException("此发布没有签名安装包信息。");
+                UpdatePackage.ValidateDownloadUrl(setupUrl);
+            }
+        }
+        return new(true, new(manifest, manifestBytes, signatureBytes, "author", downloads));
     }
 
-    private async Task<UpdateCheckResult> CheckGitHubAsync(UpdateTrust trust, string currentVersion, CancellationToken token)
+    private async Task<UpdateCheckResult> CheckGitHubAsync(UpdateTrust trust, string clientVersion, string? serverVersion, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
@@ -92,10 +114,21 @@ public sealed class UpdateClient : IDisposable
         }
         var bytes = await Asset("release-manifest.json", 64 * 1024);
         var signature = await Asset("release-manifest.sig", 1024);
-        var manifest = UpdatePackage.VerifyManifest(bytes, signature, trust, currentVersion, requireNewer: false);
+        var manifest = UpdatePackage.VerifyManifest(bytes, signature, trust, clientVersion, requireNewer: false);
         if (tag != "v" + manifest.Version) throw new InvalidDataException("GitHub 标签与签名清单版本不一致。");
-        return UpdatePackage.ParseVersion(manifest.Version) <= UpdatePackage.ParseVersion(currentVersion)
+        return !IsNewer(manifest, clientVersion, serverVersion)
             ? new(false, null, "github") : new(true, new(manifest, bytes, signature, "github"), "github");
+    }
+
+    private static bool IsNewer(ReleaseManifest manifest, string clientVersion, string? serverVersion)
+    {
+        var current = manifest.PayloadType switch
+        {
+            UpdatePackage.ServerPayload => serverVersion ?? clientVersion,
+            UpdatePackage.ClientPayload => clientVersion,
+            _ => null
+        };
+        return current is not null && UpdatePackage.ParseVersion(manifest.Version) > UpdatePackage.ParseVersion(current);
     }
 
     private static async Task<byte[]> ReadSmallAsync(HttpContent content, int maximum, CancellationToken token)
@@ -132,7 +165,7 @@ public sealed class UpdateClient : IDisposable
 
     public async Task DownloadSetupAsync(SetupAsset setup, string destination, IProgress<UpdateProgress> progress, CancellationToken token)
     {
-        UpdatePackage.ValidateAssetUrl(setup.Url, "PikaNova/Novora");
+        UpdatePackage.ValidateDownloadUrl(setup.Url);
         var partial = destination + ".partial";
         if (File.Exists(partial)) File.Delete(partial);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -172,6 +205,7 @@ public sealed class UpdateClient : IDisposable
 
     public async Task DownloadAsync(VerifiedRelease release, string directory, IProgress<UpdateProgress> progress, CancellationToken token)
     {
+        UpdatePackage.ValidateDownloadUrl(release.PackageDownloadUrl);
         Directory.CreateDirectory(directory);
         await File.WriteAllBytesAsync(Path.Combine(directory, "release-manifest.json"), release.ManifestBytes, token);
         await File.WriteAllBytesAsync(Path.Combine(directory, "release-manifest.sig"), release.Signature, token);
@@ -190,7 +224,7 @@ public sealed class UpdateClient : IDisposable
             }
             catch (InvalidDataException) { File.Delete(partial); offset = 0; }
         }
-        using var request = new HttpRequestMessage(HttpMethod.Get, release.Manifest.PackageUrl);
+        using var request = new HttpRequestMessage(HttpMethod.Get, release.PackageDownloadUrl);
         if (offset > 0) request.Headers.Range = new RangeHeaderValue(offset, null);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();

@@ -3,10 +3,11 @@ using System.Text.Json;
 namespace Novora.Update;
 
 public sealed record ActiveVersion(string Version, string Directory);
-public sealed record UpdateState(string Phase, string TargetVersion, ActiveVersion Previous, string Detail, DateTimeOffset Time, string? AttemptId = null, string? Source = null);
+public sealed record UpdateState(string Phase, string TargetVersion, ActiveVersion Previous, string Detail, DateTimeOffset Time, string? AttemptId = null, string? Source = null, bool ServiceWasRunning = true, string? ClientBackupDirectory = null, string[]? ClientFiles = null, string[]? ClientPreviousFiles = null);
 
 public interface IUpdatePlatform
 {
+    bool ServiceWasRunning => true;
     Task PreflightAsync();
     Task BackupAsync();
     Task StopAsync();
@@ -44,6 +45,7 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
     {
         if (ReadState() is { } existing && NeedsRecovery(existing.Phase)) throw new InvalidOperationException("存在未完成更新，请先恢复上一可用版本。");
         var previous = ReadActive();
+        var serviceWasRunning = true;
         var attemptId = Guid.TryParse(updateAttemptId, out var parsedAttempt) ? parsedAttempt.ToString() : Guid.NewGuid().ToString();
         token.ThrowIfCancellationRequested();
         var manifestBytes = UpdatePackage.ReadBounded(Path.Combine(source, "release-manifest.json"), 64 * 1024);
@@ -55,7 +57,7 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
         var staging = destination + ".staging-" + Guid.NewGuid().ToString("N");
         void State(string phase, string detail)
         {
-            var state = new UpdateState(phase, manifest.Version, previous, detail, DateTimeOffset.Now, attemptId, updateSource);
+            var state = new UpdateState(phase, manifest.Version, previous, detail, DateTimeOffset.Now, attemptId, updateSource, serviceWasRunning);
             UpdatePackage.WriteAtomic(StatePath, state);
             if (phase is "succeeded" or "failed" or "rolled-back" or "repair-required") RecordHistory(state);
             var stage = phase switch { "stopping" => "installing", "succeeded" => "succeeded", "failed" => "failed", "rolled-back" => "rolled-back", _ => null };
@@ -71,7 +73,6 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
         try
         {
             State("preparing", "检查安装状态与运行环境");
-            await platform.PreflightAsync();
             token.ThrowIfCancellationRequested();
             if (Directory.Exists(destination)) throw new InvalidOperationException("目标版本目录已存在，请使用完整安装包修复或联系管理员检查。");
             // Copy untrusted user cache into an administrator-owned location before validating/extracting.
@@ -81,9 +82,12 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
             State("preparing", "验证签名与应用文件完整性");
             await UpdatePackage.VerifyPayloadAsync(payload, manifest, token);
             var application = Path.Combine(staging, "application");
-            UpdatePackage.ExtractPayload(payload, application, progress, token);
+            UpdatePackage.ExtractPayload(payload, application, progress, token, manifest.PayloadType);
             using (var package = JsonDocument.Parse(File.ReadAllText(Path.Combine(application, "package.json"))))
                 if (package.RootElement.GetProperty("version").GetString() != manifest.Version) throw new InvalidDataException("应用版本与签名清单不一致。");
+            ValidateMigrations(application, manifest);
+            await platform.PreflightAsync();
+            serviceWasRunning = platform.ServiceWasRunning;
             State("backing-up", "创建数据库保护备份，业务服务继续运行");
             await platform.BackupAsync();
             token.ThrowIfCancellationRequested();
@@ -91,15 +95,18 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
             createdVersion = true;
             State("stopping", "停止业务服务，准备切换版本");
             stopping = true;
-            await platform.StopAsync();
+            if (serviceWasRunning) await platform.StopAsync();
             State("migrating", "执行与上一版兼容的数据库迁移");
             await platform.MigrateAsync(destination, manifest);
             State("switching", "切换应用版本");
             UpdatePackage.WriteAtomic(ActivePath, new ActiveVersion(manifest.Version, "versions/" + manifest.Version));
             State("verifying", "启动新版本并检查实际版本与 HTTP 健康");
-            await platform.StartAsync();
-            if (!await platform.HealthyAsync(manifest.Version)) throw new InvalidOperationException("新版健康检查失败。");
-            State("succeeded", "更新成功，上一可用版本与数据库保护备份已保留");
+            if (serviceWasRunning)
+            {
+                await platform.StartAsync();
+                if (!await platform.HealthyAsync(manifest.Version)) throw new InvalidOperationException("新版健康检查失败。");
+            }
+            State("succeeded", serviceWasRunning ? "更新成功，上一可用版本与数据库保护备份已保留" : "更新成功，Novora 服务原本已停止，保持停止状态");
         }
         catch (Exception error)
         {
@@ -109,10 +116,13 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
                 State("rolling-back", "更新失败，正在恢复上一可用应用版本");
                 try
                 {
-                    await platform.StopAsync();
+                    if (serviceWasRunning) await platform.StopAsync();
                     UpdatePackage.WriteAtomic(ActivePath, previous);
-                    await platform.StartAsync();
-                    if (!await platform.HealthyAsync(previous.Version)) throw new InvalidOperationException("旧版健康检查失败。");
+                    if (serviceWasRunning)
+                    {
+                        await platform.StartAsync();
+                        if (!await platform.HealthyAsync(previous.Version)) throw new InvalidOperationException("旧版健康检查失败。");
+                    }
                     State("rolled-back", "更新失败，已恢复上一可用版本。数据库保护备份已保留。");
                 }
                 catch { State("repair-required", "自动恢复未完成，请查看更新记录并修复。数据库保护备份已保留。"); }
@@ -135,6 +145,18 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
         }
     }
 
+    private static void ValidateMigrations(string directory, ReleaseManifest manifest)
+    {
+        foreach (var relative in manifest.Migrations ?? [])
+        {
+            var path = Path.GetFullPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar)));
+            var prefix = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+                throw new InvalidDataException("缺少签名清单指定的迁移文件。");
+            UpdatePackage.ValidateMigrationSql(File.ReadAllText(path));
+        }
+    }
+
     public async Task RecoverAsync()
     {
         var state = ReadState() ?? throw new InvalidOperationException("没有更新记录。");
@@ -143,11 +165,14 @@ public sealed class UpdateEngine(string root, IUpdatePlatform platform, IProgres
         if (state.Previous.Directory != "." && state.Previous.Directory != "versions/" + state.Previous.Version) throw new InvalidDataException("恢复路径无效。");
         progress?.Report(new("恢复上次更新前的应用版本"));
         var attemptId = state.AttemptId ?? Guid.NewGuid().ToString();
-        await platform.StopAsync();
+        if (state.ServiceWasRunning) await platform.StopAsync();
         UpdatePackage.WriteAtomic(ActivePath, state.Previous);
         UpdatePackage.WriteAtomic(StatePath, state with { Phase = "rolling-back", Detail = "正在验证恢复结果", Time = DateTimeOffset.Now });
-        await platform.StartAsync();
-        if (!await platform.HealthyAsync(state.Previous.Version)) throw new InvalidOperationException("上一版本健康检查未通过，请使用完整安装包修复。");
+        if (state.ServiceWasRunning)
+        {
+            await platform.StartAsync();
+            if (!await platform.HealthyAsync(state.Previous.Version)) throw new InvalidOperationException("上一版本健康检查未通过，请使用完整安装包修复。");
+        }
         UpdatePackage.WriteAtomic(StatePath, state with { Phase = "rolled-back", Detail = "已恢复上一可用版本", Time = DateTimeOffset.Now, AttemptId = attemptId });
         RecordHistory(ReadState()!);
         telemetry?.Queue("rolled-back", state.Previous.Version, state.TargetVersion, "RECOVERY_COMPLETED", attemptId, state.Source);

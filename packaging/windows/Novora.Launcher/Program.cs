@@ -10,8 +10,6 @@ Application.Run(new LauncherForm());
 
 sealed class LauncherForm : Form
 {
-    private const string NovoraVersion = "2.8.1";
-
     private readonly string root = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
     private readonly string dataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Novora");
     private readonly string statePath;
@@ -217,7 +215,7 @@ sealed class LauncherForm : Form
         if (Opacity >= 1) { content.Left = 210; transition.Stop(); }
     }
 
-    private bool IsInitialized() => File.Exists(statePath);
+    private bool IsInitialized() => LauncherState.IsCompleted(statePath);
 
     private void ReadPort()
     {
@@ -340,10 +338,13 @@ sealed class LauncherForm : Form
             File.WriteAllText(optionsPath, JsonSerializer.Serialize(options, new JsonSerializerOptions { WriteIndented = true }));
             var script = Path.Combine(root, "initialize.ps1");
             if (!File.Exists(script)) throw new FileNotFoundException($"缺少设置脚本：{script}");
-            var arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -OptionsFile \"{optionsPath}\" -InstallRoot \"{root}\" -DataRoot \"{dataRoot}\" -ResultFile \"{resultPath}\" -Version {NovoraVersion}";
+            var arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -OptionsFile \"{optionsPath}\" -InstallRoot \"{root}\" -DataRoot \"{dataRoot}\" -ResultFile \"{resultPath}\" -Version {LauncherState.ResolveVersion(root)}";
             var exitCode = await RunElevatedAsync("powershell.exe", arguments);
             if (exitCode != 0) throw new InvalidOperationException($"设置脚本返回错误代码 {exitCode}，请查看 {Path.Combine(dataRoot, "logs")}。");
-            summary.Text = BuildSummary(ReadResult());
+            var result = ReadResult();
+            if (!LauncherState.IsSuccessfulResult(result) || !IsInitialized())
+                throw new InvalidOperationException("初始化未完成，请检查日志后重试。");
+            summary.Text = BuildSummary(result);
             applied = true;
             GoTo(pages.Count - 1);
         }
@@ -442,4 +443,41 @@ sealed class LauncherForm : Form
     }
 
     private sealed record HealthResponse(bool Ok);
+}
+
+public static class LauncherState
+{
+    public static bool IsCompleted(string path)
+    {
+        if (!File.Exists(path)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.TryGetProperty("completed", out var completed) && completed.ValueKind == JsonValueKind.True;
+        }
+        catch (IOException) { return false; }
+        catch (JsonException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    public static bool IsSuccessfulResult(JsonElement? result) => result is { } value &&
+        value.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True;
+
+    public static string ResolveVersion(string root)
+    {
+        foreach (var path in new[] { Path.Combine(root, "build-info.json"), Path.Combine(root, "package.json") })
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(File.ReadAllText(path));
+                foreach (var name in new[] { "productVersion", "version" })
+                    if (document.RootElement.TryGetProperty(name, out var version) && version.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(version.GetString()))
+                        return version.GetString()!;
+            }
+            catch (IOException) { }
+            catch (JsonException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return "unreleased";
+    }
 }

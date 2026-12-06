@@ -97,6 +97,7 @@ function Initialize-BundledPostgres([string]$PostgresRoot, [string]$DataRoot, [s
   if (-not (Test-Path $initdb) -or -not (Test-Path $pgCtl) -or -not (Test-Path $psql)) { throw "内置 PostgreSQL 文件不完整，请重新运行完整安装包。" }
   $pgData = Join-Path $DataRoot "postgres-data"
   Assert-NovoraServicePath $postgresServiceName $pgCtl $pgData
+  Assert-NovoraPostgresMajor -InstallRoot (Split-Path $PostgresRoot -Parent) -DataRoot $DataRoot
   New-Item -ItemType Directory -Force -Path $pgData | Out-Null
   $existingPostgresService = Get-Service -Name $postgresServiceName -ErrorAction SilentlyContinue
   if ($existingPostgresService -and $existingPostgresService.Status -ne 'Stopped') {
@@ -163,7 +164,7 @@ function Initialize-BundledPostgres([string]$PostgresRoot, [string]$DataRoot, [s
 
 Write-NovoraProgress -Stage preflight -Item '检查管理员权限与安装目录'
 Assert-Administrator
-if (-not $LockAlreadyHeld) { $maintenance = Enter-NovoraMaintenance $InstallRoot }
+if (-not $LockAlreadyHeld) { $maintenance = Enter-NovoraMaintenance $InstallRoot $DataRoot }
 Assert-NovoraUpdateReady $InstallRoot
 Assert-NovoraServicePath Novora (Join-Path $InstallRoot 'NovoraServiceHost.exe')
 Assert-NovoraServicePath NovoraPostgreSQL (Join-Path $InstallRoot 'postgres\bin\pg_ctl.exe') (Join-Path $DataRoot 'postgres-data')
@@ -184,7 +185,7 @@ if (-not (Test-Path $envPath)) {
   if (Test-Path -LiteralPath (Join-Path $DataRoot 'postgres-data\PG_VERSION')) {
     throw '已有数据库集群但缺少连接配置，未生成新凭据或更改数据库。请恢复原 config 配置后重试初始化。'
   }
-  if ([string]::IsNullOrWhiteSpace($AdminPassword)) { $AdminPassword = New-RandomSecret 10; $adminPasswordWasGenerated = $true }
+  if ([string]::IsNullOrWhiteSpace($AdminPassword)) { $AdminPassword = New-RandomSecret 9; $adminPasswordWasGenerated = $true }
   $databasePassword = New-RandomSecret 24
   Write-NovoraUtf8File -Path $envPath -Content @(
     "NODE_ENV=production"

@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([string]$Executable = "$PSScriptRoot\Novora.ControlCenter\bin\Release\net8.0-windows\win-x64\NovoraLauncher.exe")
+param([string]$Executable = "$PSScriptRoot\Novora.ControlCenter\bin\Release\net10.0-windows\win-x64\NovoraLauncher.exe")
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -111,8 +111,9 @@ try {
     '--logs' = @{ show = '最近服务日志'; hide = '备份操作结果' }
     '--backups' = @{ show = '备份操作结果'; hide = '最近服务日志' }
     '--updates' = @{ show = '检查更新'; hide = '最近服务日志' }
+    '--about' = @{ show = '关于 Novora'; hide = '最近服务日志' }
   }
-  foreach ($mode in @('--system-settings', '--status-window', '--windows-setup', '--updates', '--tray-menu', '--overview', '--logs', '--backups')) {
+  foreach ($mode in @('--system-settings', '--status-window', '--windows-setup', '--updates', '--tray-menu', '--overview', '--logs', '--backups', '--about')) {
     $second = Start-Process -FilePath $Executable -ArgumentList $mode -PassThru -WindowStyle Hidden
     try {
       if (-not $second.WaitForExit(6000)) { throw "Activation timed out: $mode" }
@@ -153,11 +154,29 @@ try {
     if (-not (Test-PageVisible $window $handoff['--logs'].show)) { throw 'The listener stopped serving activations after a malformed request.' }
     Write-Output 'Listener recovery PASS: activation still works after malformed requests'
   } finally { if (-not $afterAbuse.HasExited) { Stop-Process -Id $afterAbuse.Id } }
-  foreach ($label in @('运行总览', '服务日志', '数据备份', 'Windows 设置', '软件更新', '初始化')) {
+  foreach ($label in @('运行总览', '服务日志', '数据备份', 'Windows 设置', '软件更新', '初始化', '关于')) {
     $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $label))
     if (-not $button) { throw "Missing navigation: $label" }
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 300
+    if ($label -eq 'Windows 设置') {
+      $inspection = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '检查结果摘要'))
+      if ($inspection -and -not $inspection.Current.IsOffscreen) { throw 'Windows 设置 must not start or display the initialization inspection' }
+      Write-Output 'Initialization inspection remains idle on Windows settings PASS'
+    }
+    if ($label -eq '初始化') {
+      $inspection = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '检查结果摘要'))
+      if (-not $inspection -or $inspection.Current.IsOffscreen) { throw 'Initialization inspection did not appear when opening initialization' }
+      Write-Output 'Initialization inspection starts on entering initialization PASS'
+    }
+    if ($label -eq '关于') {
+      $about = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '应用与构建'))
+      if (-not $about -or $about.Current.IsOffscreen) { throw 'About page application version information is not visible' }
+      $windows = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Windows 服务器'))
+      $runtime = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '运行环境与目录'))
+      if (-not $windows -or -not $runtime) { throw 'About page system/runtime sections are missing' }
+      Write-Output 'About page application, Windows and runtime information PASS'
+    }
     if ($label -eq 'Windows 设置') {
       $buried = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '检查更新'))
       if ($buried -and -not $buried.Current.IsOffscreen) { throw 'Update actions must live on the 软件更新 page, not inside Windows 设置' }
@@ -181,6 +200,10 @@ try {
     }
     Write-Output "Navigation PASS: $label"
   }
+  $setupButton = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '初始化'))
+  if (-not $setupButton) { throw 'Missing initialization navigation after page walk' }
+  $setupButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Start-Sleep -Milliseconds 300
   $next = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '下一步'))
   if (-not $next) { throw 'Missing initialization wizard navigation' }
   $checks = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '检查结果摘要'))
