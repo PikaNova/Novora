@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 网页版考试与学校管理 | 已实现 | `src/`、`api/_exams/`、`README.md` | 已有可用基础，继续收尾和稳定 |
 | 本地/内网学校服务端 | 已实现基础版 | `server/`、`DEPLOY_LOCAL.md`、`docker-compose.yml` | Node + PostgreSQL + Docker 可部署 |
-| Windows 学校部署 | 已实现基础版 | `packaging/windows/` | 有自包含安装器、服务、控制中心和备份 |
+| Windows 学校部署 | 已实现基础版 | [Novora Windows 仓库](https://github.com/PikaNova/novora-windows) | 有自包含安装器、服务、控制中心和备份 |
 | 教室客户端 | 已实现 | `src/`、离线 outbox、设备绑定、公告、时间同步 | 当前是浏览器/PWA 形态 |
 | 设备身份、心跳、命令 | 已有第一版 | `api/_exams/routes/device*`、`device_commands` | 只能支撑低频轮询命令，尚未成为 Agent 协议 |
 | 公告与已读回执 | 已实现 | `exam_announcement*`、公告组件与迁移 | 可复用到多教室版 |
