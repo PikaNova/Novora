@@ -408,4 +408,4 @@ Vercel Pro 可在控制台挂 Cron 每分钟调用一次 `GET /api/diagnostic-wo
 
 ### Windows 控制中心
 
-Windows 安装包现使用自包含 WPF 控制中心作为 `NovoraLauncher.exe`，提供服务和数据库状态、局域网地址、日志、备份及 Windows 设置；原 WinForms 托盘和服务宿主继续沿用。打包与验证方式见 [Windows 部署说明](packaging/windows/README.md)。
+Windows 安装包现使用自包含 WPF 控制中心作为 `NovoraLauncher.exe`，提供服务和数据库状态、局域网地址、日志、备份及 Windows 设置；原 WinForms 托盘和服务宿主继续沿用。Windows 安装器、控制中心和更新器的独立源码、构建及验证方式见 [Novora Windows 仓库](https://github.com/PikaNova/novora-windows)。

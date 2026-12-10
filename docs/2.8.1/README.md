@@ -76,9 +76,7 @@
 ### 部署和打包
 
 - 备份实现位于 `api/_backup/` 与 `src/components/settings/BackupRestoreSection.tsx`；Linux/Vercel 的 GitHub 与加密邮件备份、附件校验恢复说明见 [DEPLOY_LOCAL.md](../../DEPLOY_LOCAL.md)，Windows `.dump` 仍由控制中心管理。
-- [packaging/windows/README.md](../../packaging/windows/README.md)：Windows 自包含安装器、控制中心、服务、托盘、备份和冒烟验证。
-- [packaging/windows/UPDATES.md](../../packaging/windows/UPDATES.md)：Windows 签名应用更新、发行信任配置、作者端推荐、离线包与恢复边界。
-- `packaging/windows/`：Windows 安装、初始化、服务、控制中心和 smoke 脚本。
+- [Novora Windows 仓库](https://github.com/PikaNova/novora-windows)：Windows 自包含安装器、控制中心、服务、托盘、备份、签名更新和 smoke 脚本；主应用构建源码仍由本仓库维护。
 - [DEPLOY_LOCAL.md](../../DEPLOY_LOCAL.md)、[DEPLOY_NAS.md](../../DEPLOY_NAS.md)：本地 Node/PostgreSQL/Docker 部署。
 - `server/`：本地学校服务端；`docker-compose.yml`、`Dockerfile`：容器部署。
 - `integrations/ClassIsland.ExamReminder/`：插件工程和 manifest。
@@ -90,8 +88,8 @@ Linux 原生安装包尚未纳入 v2.8.1；当前只把 Docker/Node 部署作为
 - `tests/`：单元和契约测试；考试、同步、公告、设备、诊断、运行日志、权限和部署配置均有对应用例。
 - `tests/apiContracts.test.ts`：覆盖设备列表 `pluginLastSeenAt` 心跳解析，防止 ClassIsland 正常同步时误报离线；2026-10-21 定向 `verify:fast` 的 31 项测试及编译、lint/format 通过，尚未发布。
 - `tests/integration/`：真实 PostgreSQL 集成测试。
-- `packaging/windows/smoke-controlcenter.ps1`、`smoke-install-progress.ps1`、`smoke-install-runner.ps1`、`smoke-initialize-services.ps1`、`smoke-native-process.ps1`、`smoke-initialize-atomic.ps1`、`smoke-backups.ps1`、`smoke-updates.ps1`：Windows 界面、安装失败传播、数据库配置修复、初始化启动与建库、备份恢复和更新迁移的隔离冒烟测试；验证状态见 Windows 实施清单。
-- [package.json](../../package.json)：`verify:fast`、`verify:full`、`test:integration` 和 Windows 命令入口。
+- Windows 界面、安装失败传播、数据库配置修复、初始化启动与建库、备份恢复和更新迁移的隔离 smoke 位于 [Novora Windows 仓库](https://github.com/PikaNova/novora-windows)；验证状态见该仓库的 Windows 控制中心实施清单。
+- [package.json](../../package.json)：`verify:fast`、`verify:full` 和 `test:integration` 命令入口。
 
 ## v2.8.1 不变量
 

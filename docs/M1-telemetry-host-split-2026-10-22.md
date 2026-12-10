@@ -87,4 +87,4 @@ npm run verify:fast
 ## 六、参考
 
 - 完整排期方案：[`novora-author-domain-split-plan-2026-10-22.md`](../../novora-author-domain-split-plan-2026-10-22.md)
-- Windows 更新器相关代码：`packaging/windows/Novora.Update/UpdatePackage.cs`
+- Windows 更新器相关代码：[Novora Windows 仓库 `Novora.Update/UpdatePackage.cs`](https://github.com/PikaNova/novora-windows/blob/main/Novora.Update/UpdatePackage.cs)

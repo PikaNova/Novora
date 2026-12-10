@@ -76,7 +76,7 @@
 
 ### 部署、打包与生成物
 
-1. Windows 安装器、服务、托盘和控制中心行为变化时更新 `packaging/windows/README.md`；仅在验收场景变化时更新相关 smoke，不能为改文案强制改测试。安装/恢复/卸载前确认目标服务、端口、数据目录和备份，优先隔离环境，不能误改本机既有实例。
+1. Windows 安装器、服务、托盘和控制中心代码维护在独立仓库 [PikaNova/novora-windows](https://github.com/PikaNova/novora-windows)；行为变化时更新该仓库 README，仅在验收场景变化时更新相关 smoke。安装/恢复/卸载前确认目标服务、端口、数据目录和备份，优先隔离环境，不能误改本机既有实例。
 2. Linux 先以 Docker/Node 可重复部署为基线；systemd、发行包和 Agent 发行方案必须单独记录平台假设与回滚路径。
 3. 不把 `dist/`、`server-build/`、`.test-check/`、`.api-check/`、`.tmp-*`、`artifacts/`、`bin/obj` 或本地凭据当作源码提交；除非任务明确要求，禁止批量清理它们。
 4. 不修改 `.env` 或 `docker-compose.yml` 中的数据库角色、库名和凭据指向，除非先检查现有配置并确认变更目标；本地 PostgreSQL 密码只从本机秘密文件读取，不写入聊天或日志。

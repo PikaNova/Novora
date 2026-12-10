@@ -14,7 +14,6 @@
 | `scripts/`                                                           | 增量验证、测试产物准备、集成测试运行、回填、清理和本地更新；回填/清理需先检查目标库和影响范围            |
 | `public/`、`background.png`、`index.html`                            | 网站/PWA 静态资源、字体声明、预览图和 HTML 入口                                                          |
 | `integrations/ClassIsland.ExamReminder/`                             | 插件源码、共享响应模型、配对/同步、提醒和设置；版本以 csproj/manifest 为准，不强制等于主应用版本         |
-| `packaging/windows/`                                                 | Windows 工程、图标、Inno Setup、构建/安装/初始化/备份/恢复/卸载与 smoke；以该目录 README 为当前构建依据  |
 | `package.json`、`package-lock.json`                                  | Node 版本、依赖和实际命令；使用锁文件保持可重复安装                                                      |
 | `tsconfig*.json`、`vite.config.ts`、`eslint.config.js`、`.prettier*` | 前端/API/服务/单测/集成/回填配置与格式规则                                                               |
 | `.github/`、`vercel.json`、`.vercelignore`                           | CI、部署与 rewrite；当前 CI 包含单测、构建、API/前端类型检查、服务构建和真实数据库集成                   |
@@ -36,7 +35,7 @@
 | 错误/诊断/遥测                 | `api/_telemetry/`、`api/_diagnosticQueue.ts`、`api/diagnostic-logs.ts`、`src/services/errorReport.ts`、`diagnosticLogs.ts`、`telemetry.ts` | `tests/errorReport*.test.ts`、`diagnostic*.test.ts`、`telemetry*.test.ts`、诊断集成用例                                      |
 | 平台用量                       | `api/_platformUsage/`、`src/services/platformUsage.ts`、`src/components/settings/PlatformUsageSection.tsx`                                 | `tests/platformUsage.test.ts`、`platformForecast.test.ts`                                                                    |
 | 插件兼容                       | `api/_exams/plugin.ts`、`routes/pluginRoutes.ts`、`integrations/ClassIsland.ExamReminder/`                                                 | `tests/plugin.test.ts`；插件真实配对/同步需另做联调                                                                          |
-| Windows                        | `packaging/windows/README.md`、`Novora.ControlCenter/`、`Novora.ServiceHost/`、`Novora.Tray/`                                              | `Novora.ControlCenter.Tests/`、两个 smoke 脚本、目标机安装验收                                                               |
+| Windows                        | [独立 Windows 仓库](https://github.com/PikaNova/novora-windows)：控制中心、服务、托盘、安装器、更新器和维护工具                         | Windows 仓库内的 C# 测试、PowerShell smoke 与目标机安装验收                                                               |
 
 表中省略目录前缀的相邻文件沿用前一个目录。测试文件存在只说明已有验证入口，不等于本次已运行，也不代表覆盖所有产品验收场景。
 
@@ -53,8 +52,8 @@
 | [CLASSROOM_RUNTIME_LOGS](../CLASSROOM_RUNTIME_LOGS.md)                                                         | 一期客户端设计记录；“后台由另一条对话实现”等状态描述需核对后端，不能当成当前缺失结论 |
 | [RUNTIME_LOG_API](../RUNTIME_LOG_API.md)                                                                       | 运行日志接口参考                                                                     |
 | [AUTHOR_DIAGNOSTIC_LOG_SYNC](../AUTHOR_DIAGNOSTIC_LOG_SYNC.md)                                                 | 跨仓联调契约；“必须新增”是对接清单，不代表作者端当前一定未实现                       |
-| [WINDOWS-CONTROL-CENTER-TASKS](../WINDOWS-CONTROL-CENTER-TASKS.md)                                             | Windows 已记录验证和目标机待验收项                                                   |
-| [Windows README](../../packaging/windows/README.md)、[Assets README](../../packaging/windows/Assets/README.md) | 当前 Windows 构建/验证与资源约定                                                     |
+| [Windows 控制中心实施清单](https://github.com/PikaNova/novora-windows/blob/main/docs/WINDOWS-CONTROL-CENTER-TASKS.md) | Windows 已记录验证和目标机待验收项                                                   |
+| [Novora Windows 仓库](https://github.com/PikaNova/novora-windows)                                               | 当前 Windows 构建/验证与资源约定                                                     |
 | [ClassIsland README](../../integrations/ClassIsland.ExamReminder/README.md)                                    | 插件构建与配置                                                                       |
 | [API 拆分记录](../../api/_exams/README.md)                                                                     | 历史模块拆分背景；不能按“覆盖/合并压缩包”步骤覆盖当前实现                            |
 | [字体声明](../../public/fonts/FONT-NOTICES.md)                                                                 | 字体来源和许可，随资源保留                                                           |
@@ -86,7 +85,7 @@
 - `workspace/*.zip`、`source-snapshot/`：历史发行/源码快照；不覆盖当前源码。`exam-board-*-daily-test.json` 是样例，不导入学校库。
 - `workspace/NuGet.Config`、`.gitignore`：工作区辅助配置，不替代正式插件/打包配置。
 - `node_modules/`、`dist/`、`server-build/`、`.api-check/`、`.test-check/`、`.integration-check/`、`.tmp/`、`.tmp-*/`：依赖、输出和临时验证目录；本次不删除。
-- `artifacts/`、`packaging/windows/artifacts/`、Windows 各工程 `bin/obj`：安装包、下载缓存、旧 UI 发布和 smoke 夹具。本次补齐忽略规则；保留磁盘文件，禁止将夹具凭据混入提交。
+- `artifacts/`：主应用构建和验证产物。Windows 安装包、下载缓存及 smoke 夹具由独立 Windows 仓库管理。
 - Windows 旧 `Novora.Launcher*`、`Novora.Ui` 工程保留参考，当前构建以 WPF `Novora.ControlCenter` 为准，不在整理中删除或切换入口。
 - 作者端、独立插件/同步仓库、外部部署文档仓库是本仓库之外的交付单元；本次仅登记接口与联调要求，不宣称已整理或验证它们的内部文件。
 

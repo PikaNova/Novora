@@ -42,7 +42,7 @@ npm run serve:build
 
 真实数据库测试会清空目标库。先准备独立可丢弃数据库，确认 `INTEGRATION_DATABASE_URL` 与业务 `DATABASE_URL` 不同，再设置 `INTEGRATION_TEST_CONFIRM=novora-disposable` 并运行 `npm run test:integration`。本机密码从本地秘密文件读取，不抄入本表；无需连接数据库的文档任务不读取密码。
 
-Windows 构建、C# 测试、UI 和备份 smoke 的完整命令与参数见 [Windows README](../../packaging/windows/README.md#verification)。UI smoke 需要交互桌面；备份 smoke 使用独立临时 PostgreSQL 集群。构建成功不等于完成干净安装验收。
+Windows 构建、C# 测试、UI 和备份 smoke 的完整命令与参数见 [Novora Windows 仓库](https://github.com/PikaNova/novora-windows)。UI smoke 需要交互桌面；备份 smoke 使用独立临时 PostgreSQL 集群。构建成功不等于完成干净安装验收。
 
 纯文档只检查本次文件的 Prettier、相对链接和 `git diff --check`。不要运行全仓 `format`，也不要因为共享工作树有其它改动而替它们标记验证成功。
 
