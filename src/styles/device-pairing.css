@@ -569,3 +569,14 @@
 .device-pairing--class .class-picker__groups section > div {
   grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
 }
+
+.device-pairing--code {
+  width: 100%;
+  max-width: 720px;
+}
+.device-pairing--code .device-pairing__entry {
+  width: 100%;
+}
+.device-pairing--code .device-pairing__keypad {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
