@@ -570,11 +570,22 @@
 }
 .welcome-class-dialog:has(.device-pairing--code) {
   width: min(900px, calc(100vw - 40px));
+  padding: 30px 30px 24px;
   overflow-y: hidden;
   text-align: center;
 }
 .welcome-class-dialog:has(.device-pairing--code) .welcome-class-options {
   width: 100%;
+}
+.welcome-class-dialog:has(.device-pairing--code) .device-pairing--code {
+  width: min(100%, 820px);
+  margin: 0 auto;
+  gap: 16px;
+}
+.welcome-class-dialog:has(.device-pairing--code) .device-pairing--code > p {
+  color: #b8c7d5;
+  font-size: 14px;
+  font-weight: 600;
 }
 .welcome-class-dialog:has(.device-pairing--code) .device-pairing--code > p,
 .welcome-class-dialog:has(.device-pairing--code) .device-pairing--code > small {
@@ -774,6 +785,7 @@
 @media (max-width: 620px), (max-height: 640px) {
   .welcome-class-dialog:has(.device-pairing--code) {
     width: min(440px, 100%);
+    padding: 24px;
     max-height: min(640px, calc(100dvh - 40px));
     overflow-y: auto;
     text-align: left;

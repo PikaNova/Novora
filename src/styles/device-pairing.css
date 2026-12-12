@@ -41,6 +41,11 @@
   justify-content: space-between;
   gap: 12px;
 }
+.device-pairing__entry-copy {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}
 .device-pairing__entry-head span {
   color: #7e9bb1;
   font-size: 12px;
@@ -577,13 +582,14 @@
 }
 .device-pairing--code .device-pairing__entry {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr);
   align-items: center;
-  width: min(100%, 760px);
+  gap: 26px;
+  width: min(100%, 780px);
+  padding: 24px;
   box-sizing: border-box;
 }
-.device-pairing--code .device-pairing__entry-head,
-.device-pairing--code .device-pairing__slots {
+.device-pairing--code .device-pairing__entry-copy {
   grid-column: 1;
 }
 .device-pairing--code .device-pairing__keypad {
@@ -591,13 +597,15 @@
   grid-row: 1 / span 2;
   align-self: stretch;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 @media (max-width: 620px), (max-height: 540px) {
   .device-pairing--code .device-pairing__entry {
     grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    padding: 18px;
   }
-  .device-pairing--code .device-pairing__entry-head,
-  .device-pairing--code .device-pairing__slots,
+  .device-pairing--code .device-pairing__entry-copy,
   .device-pairing--code .device-pairing__keypad {
     grid-column: 1;
     grid-row: auto;

@@ -282,20 +282,22 @@ export default function DevicePairingForm({
     >
       <p>输入管理员提供的 6 位数字配对码，也可直接粘贴。</p>
       <div className="device-pairing__entry">
-        <div className="device-pairing__entry-head">
-          <label htmlFor={`${id}-paste`}>设备配对码</label>
-          <span aria-live="polite">{busy ? '正在验证…' : `${code.length}/6`}</span>
-        </div>
-        <div
-          className={`device-pairing__slots${busy ? ' is-validating' : ''}`}
-          aria-hidden="true"
-          onClick={() => inputRef.current?.focus()}
-        >
-          {Array.from({ length: 6 }, (_, index) => (
-            <span key={index} className={index === code.length && !busy ? 'is-current' : ''}>
-              {code[index] ?? ''}
-            </span>
-          ))}
+        <div className="device-pairing__entry-copy">
+          <div className="device-pairing__entry-head">
+            <label htmlFor={`${id}-paste`}>设备配对码</label>
+            <span aria-live="polite">{busy ? '正在验证…' : `${code.length}/6`}</span>
+          </div>
+          <div
+            className={`device-pairing__slots${busy ? ' is-validating' : ''}`}
+            aria-hidden="true"
+            onClick={() => inputRef.current?.focus()}
+          >
+            {Array.from({ length: 6 }, (_, index) => (
+              <span key={index} className={index === code.length && !busy ? 'is-current' : ''}>
+                {code[index] ?? ''}
+              </span>
+            ))}
+          </div>
         </div>
         <input
           ref={inputRef}
