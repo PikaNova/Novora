@@ -4,6 +4,7 @@ import { loadSmtpConfig } from '../_emailAuth.js';
 import { sendEmailMessage, type EmailMessage, type SmtpConfig } from '../_email/emailSender.js';
 import { BackupError } from './format.js';
 import { backupEncryptionKey, encryptBackup, isBackupEncryptionReady } from './crypto.js';
+import { buildBackupRecoveryGuide } from './recoveryGuide.js';
 import { storageMode } from './storage.js';
 
 export const EMAIL_BACKUP_MAX_BYTES = 12 * 1024 * 1024;
@@ -115,7 +116,7 @@ export async function publishEmailBackup(
     {
       to: target.recipient,
       subject: `Novora 数据备份 ${new Date(createdAt).toISOString()}`,
-      text: '备份文件为加密附件；恢复前请导入创建备份时下载的恢复密钥文件，并先校验 .sha256 文件。',
+      text: buildBackupRecoveryGuide('', 'email'),
       attachments: backup.attachments,
     },
     30_000,

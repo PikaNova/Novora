@@ -9,6 +9,7 @@ import {
   isBackupEncryptionReady,
   backupEncryptionKey,
 } from './crypto.js';
+import { buildBackupRecoveryGuide } from './recoveryGuide.js';
 import { storageMode } from './storage.js';
 
 export type GitHubBackupConfig = {
@@ -244,14 +245,12 @@ async function initializeEmptyGitHubRepository(config: GitHubBackupConfig, fetch
   try {
     await githubRequest(
       config,
-      `${repositoryBase}/contents/README.md`,
+      `${repositoryBase}/contents/${repoPath(config, 'README.md')}`,
       {
         method: 'PUT',
         body: JSON.stringify({
           message: 'Initialize Novora backup repository',
-          content: Buffer.from('# Novora backups\n\nThis private repository is managed by Novora.\n').toString(
-            'base64',
-          ),
+          content: Buffer.from(buildBackupRecoveryGuide(config.directory, 'github')).toString('base64'),
           branch: config.branch,
         }),
       },
