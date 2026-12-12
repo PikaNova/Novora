@@ -35,6 +35,8 @@ import SubjectIcon from '../components/SubjectIcon';
 import { getDesign, isMobileReadyDesign } from '../designs/registry';
 import { resolveSchoolLogo } from '../utils/settings/school';
 import { getDesignId, resolveManagedDesign, setDesignId } from '../utils/designPref';
+import TemplateHost from '../templates/TemplateHost';
+import { clearTemplateSelection, getTemplateSelection, setTemplateSelection } from '../templates/templateHostCatalog';
 import { getCachedDeviceBinding, getClassBindingInstanceId } from '../services/classBinding';
 import DesignSwitcher from '../components/DesignSwitcher';
 import ExamAnnouncementOverlay from '../components/ExamAnnouncementOverlay';
@@ -62,7 +64,7 @@ import ExamQuickMenu from '../components/ExamQuickMenu';
 import { TEMPORARY_EXAM_EVENT, getTemporaryExam } from '../services/temporaryExam';
 import { getResolvedSchedule } from '../utils/appSchedule';
 import { arrowLine, placeBubble, ringRect, type Point, type Rect } from '../utils/fullscreenGuide';
-import { AlertTriangle, Expand, LogOut, PauseCircle, School, X } from 'lucide-react';
+import { AlertTriangle, Expand, Home, LayoutTemplate, LogOut, Megaphone, PauseCircle, School, X } from 'lucide-react';
 import { notify } from '../services/notify';
 import {
   classroomSnapshotOf,
@@ -260,6 +262,7 @@ function BoundExamPage() {
       ) || getDesignId()
     );
   });
+  const [templateSelected, setTemplateSelected] = useState(() => Boolean(getTemplateSelection()));
   const [managedDesign, setManagedDesign] = useState(() => {
     const current = getAppSettings().exam;
     return Boolean(
@@ -658,6 +661,8 @@ function BoundExamPage() {
   const chooseDesign = useCallback(
     (id: string) => {
       if (managedDesign) return;
+      clearTemplateSelection();
+      setTemplateSelected(false);
       setDesign(id);
       setDesignId(id);
     },
@@ -830,7 +835,9 @@ function BoundExamPage() {
         Math.hypot(point.x - last.x, point.y - last.y) <= DOUBLE_TAP_DISTANCE_PX
       ) {
         lastTapRef.current = null;
-        const button = document.querySelector<HTMLElement>('[data-fullscreen-toggle]');
+        const button =
+          document.querySelector<HTMLElement>('.exam-template-host__fullscreen[data-fullscreen-toggle]') ??
+          document.querySelector<HTMLElement>('[data-fullscreen-toggle]');
         const rect = button?.getBoundingClientRect();
         if (!rect || !rect.width || !rect.height) return;
         setGuide({
@@ -911,26 +918,53 @@ function BoundExamPage() {
         externalOpen={temporaryOpen}
         onExternalHandled={() => setTemporaryOpen(false)}
       />
-      <Suspense fallback={<LoadingState kind="design" />}>
-        <Design
+      {templateSelected && !managedDesign ? (
+        <TemplateHost
           vm={vm}
-          onDismissNotification={dismiss}
-          onBack={() => navigate('/')}
-          quickMenu={
-            <ExamQuickMenu
-              onTemporary={() => setTemporaryOpen(true)}
-              onLocal={() => navigate('/local-settings')}
-              onAdmin={() => navigate('/admin')}
-            />
+          fullscreen={isFullscreen}
+          fallback={
+            <Suspense fallback={<LoadingState kind="design" />}>
+              <Design
+                vm={vm}
+                onDismissNotification={dismiss}
+                onBack={() => navigate('/')}
+                quickMenu={
+                  <ExamQuickMenu
+                    onTemporary={() => setTemporaryOpen(true)}
+                    onLocal={() => navigate('/local-settings')}
+                    onAdmin={() => navigate('/admin')}
+                  />
+                }
+                onOpenAnnouncements={openAnnouncements}
+                onSwitchDesign={() => setSwitcherOpen(true)}
+                isFullscreen={isFullscreen}
+                onToggleFullscreen={toggleFullscreenWithGuidance}
+              />
+            </Suspense>
           }
-          onOpenAnnouncements={openAnnouncements}
-          onSwitchDesign={() => {
-            if (!managedDesign) setSwitcherOpen(true);
-          }}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={toggleFullscreenWithGuidance}
         />
-      </Suspense>
+      ) : (
+        <Suspense fallback={<LoadingState kind="design" />}>
+          <Design
+            vm={vm}
+            onDismissNotification={dismiss}
+            onBack={() => navigate('/')}
+            quickMenu={
+              <ExamQuickMenu
+                onTemporary={() => setTemporaryOpen(true)}
+                onLocal={() => navigate('/local-settings')}
+                onAdmin={() => navigate('/admin')}
+              />
+            }
+            onOpenAnnouncements={openAnnouncements}
+            onSwitchDesign={() => {
+              if (!managedDesign) setSwitcherOpen(true);
+            }}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={toggleFullscreenWithGuidance}
+          />
+        </Suspense>
+      )}
       <Watermark exam />
       {fullscreenExitHintOpen && (
         <div className="exam-fullscreen-exit-hint" role="status">
@@ -971,6 +1005,39 @@ function BoundExamPage() {
               void refreshExamData(true);
             }}
           />
+          {templateSelected && !managedDesign && (
+            <div className="exam-template-host__controls" aria-label="模板宿主控制">
+              <button
+                type="button"
+                aria-label="切换模板或内置设计"
+                title="切换模板或内置设计"
+                onClick={() => setSwitcherOpen(true)}
+              >
+                <LayoutTemplate aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="公告" title="公告" onClick={openAnnouncements}>
+                <Megaphone aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="exam-template-host__fullscreen"
+                aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+                title={isFullscreen ? '退出全屏' : '进入全屏'}
+                data-fullscreen-toggle
+                onClick={toggleFullscreenWithGuidance}
+              >
+                <Expand aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="返回首页" title="返回首页" onClick={() => navigate('/')}>
+                <Home aria-hidden="true" />
+              </button>
+              <ExamQuickMenu
+                onTemporary={() => setTemporaryOpen(true)}
+                onLocal={() => navigate('/local-settings')}
+                onAdmin={() => navigate('/admin')}
+              />
+            </div>
+          )}
         </div>
       </div>
       <ExamAnnouncementOverlay
@@ -1004,6 +1071,12 @@ function BoundExamPage() {
         currentId={designId}
         onSelect={chooseDesign}
         managed={managedDesign}
+        currentTemplate={templateSelected && !managedDesign}
+        onSelectTemplate={() => {
+          if (managedDesign) return;
+          setTemplateSelection();
+          setTemplateSelected(true);
+        }}
       />
       {/* 全屏提醒浮层：风格跟随当前展示设计自动切换 */}
       <ExamAlertOverlay
