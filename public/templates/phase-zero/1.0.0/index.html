@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>教室时序</title>
+    <link rel="stylesheet" href="./board.css" />
+    <script src="./board.js" defer></script>
+  </head>
+  <body>
+    <main class="board">
+      <header class="masthead">
+        <div>
+          <p class="date" id="date"></p>
+          <h1 id="exam-title">考试看板</h1>
+        </div>
+        <ul class="signals" aria-label="设备状态">
+          <li id="offline" hidden>网络离线</li>
+          <li id="unsynced" hidden>时间未校准</li>
+        </ul>
+      </header>
+
+      <section class="clock-panel" aria-label="当前时间">
+        <p class="caption">当前时间</p>
+        <p class="clock" id="clock">--:--:--</p>
+      </section>
+
+      <div class="schedule">
+        <section class="current" aria-labelledby="phase">
+          <h2 class="caption phase" id="phase">等待数据</h2>
+          <p class="subject" id="subject"></p>
+          <p class="time-window" id="window"></p>
+          <div class="timing" id="timing" hidden>
+            <p id="timer-label"></p>
+            <p class="duration" id="duration"></p>
+          </div>
+          <progress class="progress" id="progress" max="100" aria-label="考试进度" hidden></progress>
+        </section>
+        <section class="upcoming" aria-labelledby="next-label">
+          <h2 class="caption" id="next-label">下一场</h2>
+          <p class="subject" id="next-subject">暂无安排</p>
+          <p class="time-window" id="next-start"></p>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

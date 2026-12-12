@@ -22,6 +22,7 @@
 
 ### 版本说明与路线
 
+- [模板市场 Phase 2/3 开发与验收](../TEMPLATE-MARKETPLACE.md)：1080p 基线、可选 4K、独立模板仓库边界与 ExamPage 宿主接入。
 - [CHANGELOG-2.8.3.md](../CHANGELOG-2.8.3.md)：后台考试快照同步修复、Windows 更新体验改进及发布验证状态。
 - 基础信息改版入口：`src/pages/SettingsPage.tsx`、`src/components/settings/SchoolInfoSection.tsx`；数据归一化与校验在 `src/utils/settings/`，回归测试为 `tests/siteSettings.test.ts`。
 - [FEATURES-2.8.1.md](../FEATURES-2.8.1.md)：面向用户的功能说明。

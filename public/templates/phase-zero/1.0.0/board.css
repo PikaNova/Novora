@@ -1,0 +1,163 @@
+:root {
+  color-scheme: dark;
+  font-family: "Microsoft YaHei UI", "Noto Sans CJK SC", system-ui, sans-serif;
+  background: #101b2c;
+  color: #f4f7fb;
+  --line: #3a4a5d;
+  --muted: #b4c4d6;
+  --accent: #f8cc79;
+}
+* {
+  box-sizing: border-box;
+}
+
+body,
+p,
+h1,
+h2,
+ul {
+  margin: 0;
+}
+
+.board {
+  width: min(100%, 92rem);
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 5rem);
+}
+
+.masthead {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding-bottom: clamp(1rem, 3vw, 2.25rem);
+  border-bottom: 1px solid var(--line);
+}
+
+.date,
+.caption,
+.time-window,
+.timing p:first-child {
+  color: var(--muted);
+  font-size: clamp(1rem, 1.5vw, 1.35rem);
+}
+
+.date {
+  margin-bottom: 0.5rem;
+}
+
+h1 {
+  font-size: clamp(1.5rem, 3vw, 2.75rem);
+  overflow-wrap: anywhere;
+}
+
+.signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.signals li {
+  border: 1px solid #8d6b39;
+  border-radius: 0.3rem;
+  padding: 0.45rem 0.75rem;
+  color: #ffdaa0;
+  background: #332b25;
+}
+
+.clock-panel {
+  padding: clamp(1.7rem, 4vw, 3.5rem) 0 clamp(1.9rem, 4vw, 3.5rem);
+}
+
+.clock,
+.duration,
+.time-window {
+  font-variant-numeric: tabular-nums;
+}
+
+.clock {
+  margin-top: 0.45rem;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: clamp(2.5rem, 14vw, 12rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.07em;
+}
+
+.schedule {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  border-top: 1px solid var(--line);
+}
+
+.current,
+.upcoming {
+  min-width: 0;
+  padding-top: clamp(1rem, 3vw, 2rem);
+}
+
+.current {
+  padding-right: clamp(1rem, 3vw, 2rem);
+}
+
+.upcoming {
+  padding-left: clamp(1rem, 3vw, 2rem);
+  border-left: 1px solid var(--line);
+}
+
+.phase {
+  color: var(--accent);
+}
+
+.subject {
+  margin-top: 0.55rem;
+  font-size: clamp(1.35rem, 3.4vw, 2.8rem);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.time-window {
+  margin-top: 0.45rem;
+}
+
+.timing {
+  margin-top: 1.2rem;
+}
+
+.duration {
+  margin-top: 0.3rem;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: clamp(1.6rem, 3.2vw, 2.8rem);
+  color: var(--accent);
+}
+
+.progress {
+  width: min(100%, 30rem);
+  height: 0.6rem;
+  margin-top: 0.8rem;
+  accent-color: var(--accent);
+}
+
+@media (max-width: 36rem) {
+  .clock {
+    letter-spacing: -0.09em;
+  }
+
+  .schedule {
+    grid-template-columns: 1fr;
+  }
+
+  .current {
+    padding-right: 0;
+    padding-bottom: 1.25rem;
+  }
+
+  .upcoming {
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
