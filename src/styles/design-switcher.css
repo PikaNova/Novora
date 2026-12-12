@@ -81,34 +81,6 @@
 .dsw-group--dark {
   background: linear-gradient(135deg, #31466b42, #11182744);
 }
-.dsw-group--template {
-  background: linear-gradient(135deg, #2b594a35, #11182744);
-}
-.dsw-template-card {
-  width: 100%;
-  border: 2px solid #ffffff1c;
-  font: inherit;
-}
-.dsw-template-card:disabled {
-  cursor: not-allowed;
-}
-.dsw-template-card__preview {
-  display: grid;
-  place-items: center;
-  background: #101b2c;
-  color: #f8cc79;
-  font:
-    700 clamp(18px, 3vw, 32px)/1 ui-monospace,
-    monospace;
-  font-variant-numeric: tabular-nums;
-}
-.dsw-template-version {
-  display: inline-block;
-  margin-left: 8px;
-  color: #a4b1c6;
-  font-size: 10px;
-  font-weight: 500;
-}
 .dsw-group > header {
   display: flex;
   justify-content: space-between;

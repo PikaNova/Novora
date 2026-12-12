@@ -17,7 +17,7 @@ export const STATIC_DIR = resolveStaticRoot(process.env, DIST_DIR);
 
 const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy':
-    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; worker-src 'self' blob:; manifest-src 'self'; frame-src 'self' https:",
+    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https: wss:; worker-src 'self' blob:; manifest-src 'self'; frame-src https:",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -45,16 +45,9 @@ const MIME: Record<string, string> = {
   '.map': 'application/json',
 };
 
-function applySecurityHeaders(res: ServerResponse, templateResource: boolean) {
+function applySecurityHeaders(res: ServerResponse) {
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
     res.setHeader(key, value);
-  }
-  if (templateResource) {
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'; form-action 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'",
-    );
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   }
 }
 
@@ -130,7 +123,7 @@ function resolveSafePath(pathname: string): string | null {
 }
 
 export function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): void {
-  applySecurityHeaders(res, pathname.startsWith('/templates/'));
+  applySecurityHeaders(res);
 
   if (pathname.startsWith('/api/')) {
     res.statusCode = 404;

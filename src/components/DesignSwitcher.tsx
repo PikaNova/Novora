@@ -12,8 +12,6 @@ interface Props {
   currentId: string;
   onSelect: (id: string) => void;
   managed?: boolean;
-  currentTemplate?: boolean;
-  onSelectTemplate?: () => void;
 }
 
 const tags: Record<string, string> = {
@@ -36,15 +34,7 @@ const groups: Array<{ theme: DesignTheme; title: string; hint: string }> = [
   { theme: 'dark', title: '暗色设计', hint: '暗场环境、远距离与高对比显示' },
 ];
 
-export default function DesignSwitcher({
-  open,
-  onClose,
-  currentId,
-  onSelect,
-  managed = false,
-  currentTemplate = false,
-  onSelectTemplate,
-}: Props) {
+export default function DesignSwitcher({ open, onClose, currentId, onSelect, managed = false }: Props) {
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem('exam_design_favorites') || '[]');
@@ -116,7 +106,7 @@ export default function DesignSwitcher({
                 </header>
                 <div className="dsw-group__grid">
                   {list.map((design) => {
-                    const active = !currentTemplate && design.id === currentId;
+                    const active = design.id === currentId;
                     const locked = mobile && !design.mobileReady;
                     const selectDesign = async () => {
                       if (locked) {
@@ -186,50 +176,6 @@ export default function DesignSwitcher({
               </section>
             );
           })}
-          <section className="dsw-group dsw-group--template">
-            <header>
-              <div>
-                <h2>官方模板</h2>
-                <p>版本固定，使用隔离运行时展示考试快照</p>
-              </div>
-              <b>1</b>
-            </header>
-            <div className="dsw-group__grid">
-              <button
-                type="button"
-                className={`dsw-card dsw-template-card ${currentTemplate ? 'is-active' : ''} ${managed ? 'is-locked' : ''}`}
-                onClick={() => {
-                  if (managed) return;
-                  onSelectTemplate?.();
-                }}
-                disabled={managed}
-                aria-pressed={currentTemplate}
-              >
-                <span className="dsw-card__thumb dsw-template-card__preview" aria-hidden="true">
-                  <span>12:34:56</span>
-                  {currentTemplate && (
-                    <i>
-                      <Check aria-hidden="true" />
-                    </i>
-                  )}
-                  {managed && (
-                    <b className="dsw-card__lock">
-                      <LockKeyhole aria-hidden="true" />
-                      学校托管
-                    </b>
-                  )}
-                </span>
-                <span>
-                  <strong>
-                    教室时序
-                    {currentTemplate && <em>当前</em>}
-                    <small className="dsw-template-version">Phase Zero · 1.0.0</small>
-                  </strong>
-                  <small>1920 × 1080 基线 · 固定版本</small>
-                </span>
-              </button>
-            </div>
-          </section>
         </main>
         <footer className="dsw-window__foot">
           <span>选中后即时生效，不改变考试数据</span>

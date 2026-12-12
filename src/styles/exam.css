@@ -42,7 +42,6 @@
   justify-self: end;
   gap: 12px;
   min-width: 0;
-  pointer-events: auto;
 }
 .exam-context-bar__status .exam-sync-action {
   flex-direction: row;
@@ -58,49 +57,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.exam-template-host__controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  pointer-events: auto;
-}
-.exam-template-host__controls > button {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 6px;
-  background: transparent;
-  color: #eaf3ff;
-  cursor: pointer;
-}
-.exam-template-host__controls > button:hover,
-.exam-template-host__controls > button:focus-visible {
-  background: rgba(29, 76, 119, 0.35);
-}
-.exam-template-host__controls > button svg {
-  width: 16px;
-  height: 16px;
-}
-.exam-template-host__controls .exam-quick {
-  pointer-events: auto;
-}
-.exam-template-host__controls .exam-quick > button {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 6px;
-  background: transparent;
-  color: #eaf3ff;
-  cursor: pointer;
-}
-.exam-root > :is(.cd, .cf, .bb, .em, .ed, .nd, .ld),
-.exam-root > .exam-template-fallback > :is(.cd, .cf, .bb, .em, .ed, .nd, .ld) {
+.exam-root > :is(.cd, .cf, .bb, .em, .ed, .nd, .ld) {
   top: var(--exam-context-height) !important;
   height: auto !important;
   min-height: 0 !important;
@@ -223,15 +180,6 @@
   .exam-sync-action__button svg {
     width: 16px;
     height: 16px;
-  }
-  .exam-template-host__controls {
-    gap: 2px;
-  }
-  .exam-template-host__controls > button,
-  .exam-template-host__controls .exam-quick > button {
-    width: 28px;
-    height: 32px;
-    border-color: transparent;
   }
   .exam-sync-action__status,
   .exam-subject-badge {

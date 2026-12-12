@@ -78,12 +78,6 @@ test('deployment config supplies security and PWA revalidation headers', async (
   for (const directive of ["default-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "base-uri 'self'"]) {
     assert.ok(csp.includes(directive), `missing CSP directive: ${directive}`);
   }
-  const templates = config.headers.find((item) => item.source === '/templates/(.*)');
-  const templateHeaders = new Map(templates?.headers.map((header) => [header.key, header.value]));
-  assert.equal(templateHeaders.get('X-Frame-Options'), 'SAMEORIGIN');
-  assert.ok(templateHeaders.get('Content-Security-Policy')?.includes("frame-ancestors 'self'"));
-  assert.equal(csp.includes("frame-ancestors 'self'"), false, 'application pages must not allow same-origin framing');
-  assert.ok(csp.includes("frame-src 'self'"), 'application may load its same-origin sandboxed template iframe');
   for (const source of ['/service-worker.js', '/manifest.webmanifest']) {
     const rule = config.headers.find((item) => item.source === source);
     assert.equal(
