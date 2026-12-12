@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { getAuthorConfig, getIngestToken } from './_authorClient.js';
 import { resolveTelemetryUrls } from './_telemetryConfig.js';
-import { database } from './_exams/db.js';
+import { database } from './_db/client.js';
 import {
   EXPIRED_METADATA_GRACE_MS,
   MAX_RETRY_ATTEMPTS,

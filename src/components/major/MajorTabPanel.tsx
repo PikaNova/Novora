@@ -7,20 +7,15 @@ import { AlertTriangle, CalendarDays, CircleHelp } from 'lucide-react';
 import { COMMON_EXAM_SUBJECTS } from '../../data/subjects';
 import { duration, fmtLocal, phase } from '../../hooks/admin/adminPageUtils';
 import { getQuickMajorDisplayStatus } from '../../utils/majorDisplayStatus';
+import { nowMs } from '../../utils/timeSource';
 import type { ExamItem, MajorExam } from '../../types';
+import { MAJOR_ITEM_STATUS } from '../../types/admin';
+import type { ExamItemDraft, MajorModalState } from '../../types/admin';
 import type { SchoolClass, SchoolGrade } from '../../types/school';
-import type { EditItem } from '../../hooks/admin/useExamItemActions';
-import type { MajorModal } from '../../hooks/admin/useMajorScheduleActions';
 
 export const CUSTOM_SUBJECT_VALUE = '__custom_subject__';
 
-export const STATUS = {
-  waiting: { label: '待考', color: '#3498db', bg: 'rgba(52,152,219,.15)' },
-  ongoing: { label: '进行中', color: '#27ae60', bg: 'rgba(39,174,96,.15)' },
-  ended: { label: '已结束', color: '#6c757d', bg: 'rgba(108,117,125,.15)' },
-};
-
-export interface MajorTabPanelProps {
+export interface MajorTabPanelModel {
   grades: SchoolGrade[];
   selectedGradeId: string;
   orderedScopedMajors: MajorExam[];
@@ -28,58 +23,74 @@ export interface MajorTabPanelProps {
   items: ExamItem[];
   can: (permission: string) => boolean;
   isOwnQuickTemporaryMajor: (major: MajorExam) => boolean;
-  setMajorModal: React.Dispatch<React.SetStateAction<MajorModal | null>>;
-  setMajorError: (message: string) => void;
   hasScopedMajor: boolean;
   canDeleteActiveMajor: boolean;
   majors: MajorExam[];
-  setDeleteMajorOpen: (open: boolean) => void;
   activeMajorTrackSubjects: ExamItem[];
   subjectTrackModeEnabled: boolean;
   activeMajorTrackScopedCount: number;
   activeMajorUnsetTrackClassCount: number;
-  quickScopedMajors: MajorExam[];
-  adminNow: number;
   visibleClasses: SchoolClass[];
   canEndQuickTemporaryMajorInScope: (major: MajorExam) => boolean;
+  canEditActiveMajor: boolean;
+  editing: ExamItemDraft | null;
+  editError: string;
+  customSubjectActive: boolean;
+  isLongEdit: boolean;
+  longDurationConfirmed: boolean;
+  majorConflictLabels: string[];
+  selectedItemIds: Set<string>;
+  collapsedList: boolean;
+  lastDeletedExam: { item: ExamItem } | null;
+  majorConflictItemKeys: Set<string>;
+}
+
+export interface MajorTabPanelActions {
+  setMajorModal: React.Dispatch<React.SetStateAction<MajorModalState>>;
+  setMajorError: (message: string) => void;
+  setDeleteMajorOpen: (open: boolean) => void;
   extendQuickMajor: (major: MajorExam) => void;
   endQuickMajor: (major: MajorExam) => void;
   promoteQuickMajor: (major: MajorExam) => void;
   setQuickMajorDeleteTarget: (major: MajorExam | null) => void;
-  canEditActiveMajor: boolean;
-  editing: EditItem | null;
-  editError: string;
-  customSubjectActive: boolean;
   setCustomSubjectActive: (active: boolean) => void;
-  setEditing: React.Dispatch<React.SetStateAction<EditItem | null>>;
+  setEditing: React.Dispatch<React.SetStateAction<ExamItemDraft | null>>;
   setEditError: (message: string) => void;
   majorTimeFlowAnchorRef: React.Ref<HTMLButtonElement>;
   openMajorStartTimeFlow: () => void;
-  isLongEdit: boolean;
-  longDurationConfirmed: boolean;
   setLongDurationConfirmed: (confirmed: boolean) => void;
   commitEdit: () => void | Promise<void>;
   setMajorTimeFlowOpen: (open: boolean) => void;
   setMajorTimeFlowInitialEnd: (value: string) => void;
   setMajorBatchAddOpen: (open: boolean) => void;
-  majorConflictLabels: string[];
-  selectedItemIds: Set<string>;
-  collapsedList: boolean;
   setDeleteSelectedOpen: (open: boolean) => void;
   openMajorImport: () => void;
   setMajorPrintOpen: (open: boolean) => void;
   setCollapsedList: React.Dispatch<React.SetStateAction<boolean>>;
-  lastDeletedExam: { item: ExamItem } | null;
   restoreExam: () => void;
-  majorConflictItemKeys: Set<string>;
   setSelectedItemIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setExamEnabled: (id: string, enabled: boolean) => void;
   setDeleteTarget: (item: ExamItem | null) => void;
+}
+
+export interface MajorTabPanelProps {
+  model: MajorTabPanelModel;
+  actions: MajorTabPanelActions;
   /** 编辑工作区将时间轴拆到第三列；考试中心普通页面仍在主栏展示。 */
   workspaceLayout?: boolean;
 }
 
 export default function MajorTabPanel(props: MajorTabPanelProps) {
+  const [adminNow, setAdminNow] = React.useState(() => nowMs());
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setAdminNow(nowMs()), 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const {
+    model,
+    actions,
+    workspaceLayout = false,
+  } = props;
   const {
     grades,
     selectedGradeId,
@@ -88,55 +99,60 @@ export default function MajorTabPanel(props: MajorTabPanelProps) {
     items,
     can,
     isOwnQuickTemporaryMajor,
-    setMajorModal,
-    setMajorError,
     hasScopedMajor,
     canDeleteActiveMajor,
     majors,
-    setDeleteMajorOpen,
     activeMajorTrackSubjects,
     subjectTrackModeEnabled,
     activeMajorTrackScopedCount,
     activeMajorUnsetTrackClassCount,
-    quickScopedMajors,
-    adminNow,
     visibleClasses,
     canEndQuickTemporaryMajorInScope,
-    extendQuickMajor,
-    endQuickMajor,
-    promoteQuickMajor,
-    setQuickMajorDeleteTarget,
     canEditActiveMajor,
     editing,
     editError,
     customSubjectActive,
+    isLongEdit,
+    longDurationConfirmed,
+    majorConflictLabels,
+    selectedItemIds,
+    collapsedList,
+    lastDeletedExam,
+    majorConflictItemKeys,
+  } = model;
+  const {
+    setSelectedItemIds,
+    setExamEnabled,
+    setDeleteTarget,
+    setMajorModal,
+    setMajorError,
+    setDeleteMajorOpen,
+    extendQuickMajor,
+    endQuickMajor,
+    promoteQuickMajor,
+    setQuickMajorDeleteTarget,
     setCustomSubjectActive,
     setEditing,
     setEditError,
     majorTimeFlowAnchorRef,
     openMajorStartTimeFlow,
-    isLongEdit,
-    longDurationConfirmed,
     setLongDurationConfirmed,
     commitEdit,
     setMajorTimeFlowOpen,
     setMajorTimeFlowInitialEnd,
     setMajorBatchAddOpen,
-    majorConflictLabels,
-    selectedItemIds,
-    collapsedList,
     setDeleteSelectedOpen,
     openMajorImport,
     setMajorPrintOpen,
     setCollapsedList,
-    lastDeletedExam,
     restoreExam,
-    majorConflictItemKeys,
-    setSelectedItemIds,
-    setExamEnabled,
-    setDeleteTarget,
-    workspaceLayout = false,
-  } = props;
+  } = actions;
+  const quickScopedMajors = orderedScopedMajors.filter(
+    (major) =>
+      major.temporary &&
+      !major.endedAt &&
+      major.items.some((item) => item.enabled && new Date(item.endTime).getTime() >= adminNow),
+  );
   const editingOriginal = editing?.id ? items.find((item) => item.id === editing.id) : undefined;
   const editingOriginalEnd = editingOriginal ? new Date(editingOriginal.endTime).getTime() : NaN;
   const editingIsOngoing = Boolean(
@@ -548,7 +564,7 @@ export default function MajorTabPanel(props: MajorTabPanelProps) {
         ) : (
           <ul className="admin-list" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {items.map((item, index) => {
-              const status = STATUS[phase(item)];
+              const status = MAJOR_ITEM_STATUS[phase(item)];
               return (
                 <li
                   className={`admin-item${canDeleteActiveMajor ? ' admin-item--selectable' : ''}${!item.enabled ? ' admin-item--disabled' : ''}${activeMajor && majorConflictItemKeys.has(activeMajor.id + ':' + item.id) ? ' admin-item--conflict' : ''}`}

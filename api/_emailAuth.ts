@@ -27,7 +27,7 @@ import {
   type DatabaseInt8,
 } from './_validation.js';
 import { consumeRateLimit } from './_rateLimiter.js';
-import { sendVerificationCode, type SmtpConfig } from '../src/services/emailSender.js';
+import { sendVerificationCode, type SmtpConfig } from './_email/emailSender.js';
 import { drainOutbox, enqueueEmailOutbox } from './_emailQueue.js';
 import { requestId, sendDatabaseError } from './_apiError.js';
 

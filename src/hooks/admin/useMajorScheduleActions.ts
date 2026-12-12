@@ -29,17 +29,14 @@ import { notify } from '../../services/notify';
 import { formatApiError } from '../../services/apiError';
 import { normalizeExamItems } from '../../utils/examSchedule';
 import { nowMs } from '../../utils/timeSource';
-import type { QuickMajorPublishInput } from '../../components/QuickMajorPublishModal';
+import type { QuickMajorPublishInput, MajorModalState } from '../../types/admin';
 import type { WeeklyState } from './useWeeklyScheduleSync';
+import type { AdminExamSyncCoordinator } from './adminSyncCoordinator';
 import type { SyncState } from './adminPageUtils';
 import { makeId, shouldResetWizardStepOnOpen, syncMajorStateRef, toLocalInput } from './adminPageUtils';
 
-export type MajorModal = {
-  mode: 'add' | 'rename';
-  name: string;
-  targetGradeIds: string[];
-  next?: 'import';
-} | null;
+export type { MajorModalState } from '../../types/admin';
+export type MajorModal = MajorModalState;
 
 const retryBackoffDelay = (attempt: number) =>
   new Promise((resolve) => setTimeout(resolve, Math.min(4000, 400 * 2 ** attempt)));
@@ -63,6 +60,7 @@ export function useMajorScheduleActions(params: {
   alertsRef: MutableRefObject<AlertsSettings>;
   setAlerts: (alerts: AlertsSettings) => void;
   weeklyStateRef: MutableRefObject<WeeklyState>;
+  coordinator: AdminExamSyncCoordinator;
   initializationRef: MutableRefObject<InitializationState>;
   navigate: NavigateFunction;
   pendingRef: MutableRefObject<boolean>;
@@ -89,6 +87,7 @@ export function useMajorScheduleActions(params: {
     alertsRef,
     setAlerts,
     weeklyStateRef,
+    coordinator,
     initializationRef,
     navigate,
     pendingRef,
@@ -252,7 +251,7 @@ export function useMajorScheduleActions(params: {
   };
 
   const buildPayload = useCallback(
-    (ms: MajorExam[], activeId: string): ExamSavePayload => {
+    (ms: MajorExam[], activeId: string, weekly: WeeklyState = weeklyStateRef.current): ExamSavePayload => {
       const active = ms.find((m) => m.id === activeId) ?? ms[0];
       return {
         items: active?.items ?? [],
@@ -260,13 +259,32 @@ export function useMajorScheduleActions(params: {
         majors: ms,
         activeMajorId: activeId,
         alerts: alertsRef.current,
-        ...weeklyStateRef.current,
+        ...weekly,
         initialization: initializationRef.current,
         majorExamCreationLockEnabled: getAppSettings().exam.majorExamCreationLockEnabled,
       };
     },
     [alertsRef, weeklyStateRef, initializationRef],
   );
+
+  useEffect(() => {
+    coordinator.registerMajorPort({
+      getState: () => stateRef.current,
+      buildPayload: (state, weekly) => buildPayload(state.majors, state.activeMajorId, weekly),
+      applyMerged: (payload) => {
+        const nextMajors = payload.majors ?? stateRef.current.majors;
+        const nextActiveMajorId = payload.activeMajorId ?? stateRef.current.activeMajorId;
+        syncMajorStateRef(stateRef, nextMajors, nextActiveMajorId);
+        setMajors(nextMajors);
+        setActiveMajorId(nextActiveMajorId);
+        setEditingMajorId((current) =>
+          nextMajors.some((major) => major.id === current) ? current : nextActiveMajorId,
+        );
+        if (payload.alerts) setAlerts(payload.alerts);
+        onScheduleChanged?.('local');
+      },
+    });
+  }, [buildPayload, coordinator, onScheduleChanged, setAlerts, stateRef]);
 
   const pushToServerExec = useCallback(
     async (ms: MajorExam[], activeId: string, syncLabel = '保存考试安排', publishMajorId?: string) => {
@@ -323,16 +341,6 @@ export function useMajorScheduleActions(params: {
           const local = { ...currentPayload, updatedAt: currentBaseUpdatedAt };
           const merged = threeWayMergeExam(currentBaseline ?? result.remote, local, result.remote);
           if (merged.conflictCount) void recordSyncConflict(merged.conflictCount, local, result.remote);
-          const { alerts: mergedAlerts, ...mergedExam } = merged.payload;
-          // 云端契约里 weeklyConflictPolicy 可以是 null（老快照没有这个字段），
-          // 本地设置要的是已规范化的策略对象：统一在这里过一遍规范化，缺字段就沿用当前值。
-          const normalizedMergedExam = {
-            ...mergedExam,
-            weeklyConflictPolicy: normalizeConflictPolicy(
-              (mergedExam as { weeklyConflictPolicy?: unknown }).weeklyConflictPolicy ??
-                weeklyStateRef.current.weeklyConflictPolicy,
-            ),
-          };
           if (isStalePush()) return;
           const mergedQueuedAt = nowMs();
           queuePendingExamSync({
@@ -342,23 +350,7 @@ export function useMajorScheduleActions(params: {
             publishMajorId,
           });
           expectedSavedAt = mergedQueuedAt;
-          const mergedMajors = (merged.payload as { majors: MajorExam[] }).majors;
-          const mergedActiveMajorId = (merged.payload as { activeMajorId: string }).activeMajorId;
-          syncMajorStateRef(stateRef, mergedMajors, mergedActiveMajorId);
-          setMajors(mergedMajors);
-          setActiveMajorId(mergedActiveMajorId);
-          onScheduleChanged?.('local');
-          updateExamSettings({
-            ...normalizedMergedExam,
-            updatedAt: result.remote.updatedAt,
-          });
-          if (mergedAlerts) {
-            updateAlertsSettings({
-              ...mergedAlerts,
-              updatedAt: result.remote.updatedAt,
-            });
-            setAlerts(getAppSettings().alerts);
-          }
+          coordinator.applyMergedSnapshot(merged.payload, result.remote.updatedAt);
           totalConflicts += merged.conflictCount;
           currentPayload = merged.payload;
           currentBaseUpdatedAt = result.remote.updatedAt;
@@ -437,7 +429,7 @@ export function useMajorScheduleActions(params: {
         return;
       }
     },
-    [buildPayload, navigate, onScheduleChanged, pendingRef, setAlerts, setSync, stateRef, weeklyStateRef],
+    [buildPayload, coordinator, navigate, onScheduleChanged, pendingRef, setSync, stateRef, weeklyStateRef],
   );
 
   const pushToServer = useCallback(

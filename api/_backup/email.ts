@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { authSql } from '../_auth.js';
 import { loadSmtpConfig } from '../_emailAuth.js';
-import { sendEmailMessage, type EmailMessage, type SmtpConfig } from '../../src/services/emailSender.js';
+import { sendEmailMessage, type EmailMessage, type SmtpConfig } from '../_email/emailSender.js';
 import { BackupError } from './format.js';
 import { backupEncryptionKey, encryptBackup, isBackupEncryptionReady } from './crypto.js';
 import { storageMode } from './storage.js';

@@ -1,5 +1,5 @@
-// 邮件发送模块：复用 Nodemailer（package.json dependency），配置由系统内 email_config 提供。
-// 沙箱无网络无法安装包，代码用 createRequire 惰性加载，静态检查不受影响；Vercel 部署自动安装。
+// 服务端邮件发送模块：复用 Nodemailer（package.json dependency）。
+// 该实现只供 API/server 使用，避免服务端反向依赖前端 src/services。
 import { createRequire } from 'node:module';
 
 export type SmtpPresetId = 'qq' | '163' | 'custom';
