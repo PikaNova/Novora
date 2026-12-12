@@ -572,11 +572,37 @@
 
 .device-pairing--code {
   width: 100%;
-  max-width: 720px;
+  max-width: none;
+  justify-items: center;
 }
 .device-pairing--code .device-pairing__entry {
-  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  width: min(100%, 760px);
+  box-sizing: border-box;
+}
+.device-pairing--code .device-pairing__entry-head,
+.device-pairing--code .device-pairing__slots {
+  grid-column: 1;
 }
 .device-pairing--code .device-pairing__keypad {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: stretch;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 620px), (max-height: 540px) {
+  .device-pairing--code .device-pairing__entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .device-pairing--code .device-pairing__entry-head,
+  .device-pairing--code .device-pairing__slots,
+  .device-pairing--code .device-pairing__keypad {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .device-pairing--code .device-pairing__keypad {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
