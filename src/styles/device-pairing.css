@@ -561,3 +561,11 @@
     max-height: none;
   }
 }
+
+.device-pairing--class .class-picker__groups {
+  max-height: none;
+  overflow: visible;
+}
+.device-pairing--class .class-picker__groups section > div {
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+}

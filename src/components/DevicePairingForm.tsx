@@ -189,7 +189,11 @@ export default function DevicePairingForm({
       statusLabel: occupiedClassIds.includes(item.id) ? '已绑定' : undefined,
     }));
     return (
-      <div className={variant === 'settings' ? 'set-fieldset' : 'welcome-class-options'}>
+      <div
+        className={
+          variant === 'settings' ? 'set-fieldset device-pairing--class' : 'welcome-class-options device-pairing--class'
+        }
+      >
         <div className={variant === 'settings' ? 'set-row' : 'welcome-class-step'}>
           <span className={variant === 'settings' ? 'set-label' : undefined}>
             {variant === 'settings' ? '年级' : '1. 选择年级'}
