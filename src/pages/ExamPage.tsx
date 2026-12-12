@@ -637,15 +637,16 @@ function BoundExamPage() {
     updateRuntimeDisplay(JSON.parse(displayDiagnosticKey));
   }, [displayDiagnosticKey]);
   useEffect(() => {
+    const overlayState = overlayItem?.state || 'none';
     journal(
       'notice.overlay_state',
-      { active: !!overlayItem, state: overlayItem?.state || 'none' },
+      { active: !!overlayItem, state: overlayState },
       'info',
       'notice',
       '提醒浮层展示状态变化',
       getRuntimeDataAnchor().operationId,
     );
-  }, [overlayItem?.key, overlayItem?.state]);
+  }, [overlayItem]);
   useEffect(() => {
     journal(
       'notice.announcement_state',

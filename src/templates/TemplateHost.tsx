@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createTemplateSnapshot } from './templateSnapshot.js';
 import { createTemplateRuntime } from './templateRuntime.js';
 import { isPhaseZeroManifest, PHASE_ZERO_REFERENCE, PHASE_ZERO_TEMPLATE } from './templateHostCatalog.js';
@@ -40,22 +40,27 @@ export default function TemplateHost({ vm, fullscreen, fallback }: TemplateHostP
   const [status, setStatus] = useState<TemplateRuntimeStatus>('starting');
   const [compatible, setCompatible] = useState(false);
   const current = useRef({ vm, fullscreen });
+  const statusRef = useRef(status);
+  statusRef.current = status;
 
   useLayoutEffect(() => {
     current.current = { vm, fullscreen };
   }, [vm, fullscreen]);
 
-  const getSnapshot = (): TemplateSnapshot =>
-    createTemplateSnapshot(templateExam(current.current.vm), {
-      sequence: ++sequence.current,
-      emittedAt: Date.now(),
-      runtime: status === 'ready' ? 'ready' : 'starting',
-      fullscreen: current.current.fullscreen,
-      reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
-      safeArea: { top: 50, right: 0, bottom: 0, left: 0 },
-      template: PHASE_ZERO_REFERENCE,
-    });
+  const getSnapshot = useCallback(
+    (): TemplateSnapshot =>
+      createTemplateSnapshot(templateExam(current.current.vm), {
+        sequence: ++sequence.current,
+        emittedAt: Date.now(),
+        runtime: statusRef.current === 'ready' ? 'ready' : 'starting',
+        fullscreen: current.current.fullscreen,
+        reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
+        safeArea: { top: 50, right: 0, bottom: 0, left: 0 },
+        template: PHASE_ZERO_REFERENCE,
+      }),
+    [],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -85,7 +90,7 @@ export default function TemplateHost({ vm, fullscreen, fallback }: TemplateHostP
       session.stop();
       runtime.current = undefined;
     };
-  }, [compatible]);
+  }, [compatible, getSnapshot]);
 
   useEffect(() => runtime.current?.publish(), [vm, fullscreen]);
 
