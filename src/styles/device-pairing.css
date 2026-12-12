@@ -15,6 +15,14 @@
   font-size: 14px;
   font-weight: 650;
 }
+.device-pairing__class-field {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 360px);
+}
+.device-pairing__class-field .inline-select {
+  width: 100%;
+}
 .device-pairing small {
   color: #8fa2b4;
   font-size: 12px;
