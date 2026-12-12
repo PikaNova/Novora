@@ -3,6 +3,7 @@ import { Bold, ImagePlus, List, Megaphone, Type } from 'lucide-react';
 import HelpTip from './HelpTip';
 import RefreshButton from './admin/RefreshButton';
 import InlineSelect from './InlineSelect';
+import { Switch } from './settings/Switch';
 import ClassMultiPicker, { type ClassPickerOption } from './ClassMultiPicker';
 import Mascot from './Mascot';
 import Skeleton from './Skeleton';
@@ -736,33 +737,33 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
               </p>
             </div>
             <div className="sann-compose__row">
-              <label className="admin-label">
-                <span>
-                  <input
-                    type="checkbox"
+              <div className="admin-label sann-auto-close">
+                <span>自动关闭</span>
+                <div className="sann-auto-close__controls">
+                  <Switch
+                    ariaLabel="自动关闭"
                     checked={draft.autoClose}
                     disabled={!canSend || sending}
-                    onChange={(event) => setDraft({ ...draft, autoClose: event.target.checked })}
-                  />{' '}
-                  自动关闭
-                </span>
-                {draft.autoClose && (
-                  <span>
-                    <input
-                      className="admin-input"
-                      type="number"
-                      min="1"
-                      max="3600"
-                      step="1"
-                      value={draft.autoCloseSeconds}
-                      disabled={!canSend || sending}
-                      onChange={(event) => setDraft({ ...draft, autoCloseSeconds: event.target.value })}
-                      aria-label="自动关闭秒数"
-                    />{' '}
-                    秒后关闭
-                  </span>
-                )}
-              </label>
+                    onChange={(checked) => setDraft({ ...draft, autoClose: checked })}
+                  />
+                  {draft.autoClose && (
+                    <span className="sann-auto-close__duration">
+                      <input
+                        className="admin-input sann-auto-close__input"
+                        type="number"
+                        min="1"
+                        max="3600"
+                        step="1"
+                        value={draft.autoCloseSeconds}
+                        disabled={!canSend || sending}
+                        onChange={(event) => setDraft({ ...draft, autoCloseSeconds: event.target.value })}
+                        aria-label="自动关闭秒数"
+                      />{' '}
+                      秒后关闭
+                    </span>
+                  )}
+                </div>
+              </div>
               {draft.autoClose && (
                 <p className="sann-note sann-note--inline">多条公告同时显示时，所有公告都设置自动关闭才会关闭窗口。</p>
               )}

@@ -3,6 +3,8 @@ import type { SchoolClass, SchoolGrade } from '../types/school';
 import { setupManagedDevice } from '../services/classBinding';
 import { notify } from '../services/notify';
 import { classDisplayName } from '../utils/classSettings';
+import InlineSelect from './InlineSelect';
+import '../styles/device-pairing.css';
 
 export default function DeviceLocalBindingPanel({
   grades,
@@ -19,20 +21,20 @@ export default function DeviceLocalBindingPanel({
     <section className="device-pairing device-pairing--admin" aria-label="直接绑定本机">
       <h3>直接绑定本机</h3>
       <p>管理员已登录时，选择班级即可完成登记；无需生成或输入配对码。</p>
-      <label htmlFor="device-local-class">本机所属班级</label>
-      <select
-        id="device-local-class"
-        value={classId}
-        disabled={busy}
-        onChange={(event) => setClassId(event.target.value)}
-      >
-        <option value="">请选择班级</option>
-        {classes.map((item) => (
-          <option key={item.id} value={item.id}>
-            {classDisplayName(grades, classes, item.id)}
-          </option>
-        ))}
-      </select>
+      <label className="device-pairing__class-field">
+        <span>本机所属班级</span>
+        <InlineSelect
+          className="set-input device-local-binding__select"
+          ariaLabel="本机所属班级"
+          value={classId}
+          disabled={busy}
+          onChange={setClassId}
+          options={[
+            { value: '', label: '请选择班级' },
+            ...classes.map((item) => ({ value: item.id, label: classDisplayName(grades, classes, item.id) })),
+          ]}
+        />
+      </label>
       <button
         type="button"
         disabled={busy || !classId}
