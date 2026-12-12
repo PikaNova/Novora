@@ -9,6 +9,7 @@ import {
   testGitHubBackupConnection,
   type GitHubBackupConfig,
 } from '../api/_backup/github.js';
+import { buildBackupRecoveryGuide } from '../api/_backup/recoveryGuide.js';
 
 const config: GitHubBackupConfig = {
   owner: 'novora-school',
@@ -75,7 +76,7 @@ test('GitHub connection initializes an empty repository with one root commit and
     if (url.endsWith('/branches/trunk')) return new Response(null, { status: 404 });
     if (url.endsWith('/branches?per_page=1')) return Response.json([]);
     if (url.endsWith('/git/ref/heads/trunk')) return new Response(null, { status: 409 });
-    if (url.endsWith('/contents/README.md') && method === 'PUT')
+    if (url.endsWith('/contents/school-data/README.md') && method === 'PUT')
       return Response.json({ commit: { sha: 'root-commit' } });
     throw new Error(`Unexpected GitHub request: ${method} ${url}`);
   };
@@ -85,12 +86,12 @@ test('GitHub connection initializes an empty repository with one root commit and
     private: true,
     branch: 'trunk',
   });
-  const initialization = requests.find((request) => request.url.endsWith('/contents/README.md'))?.body;
+  const initialization = requests.find((request) => request.url.endsWith('/contents/school-data/README.md'))?.body;
   assert.equal(initialization?.message, 'Initialize Novora backup repository');
   assert.equal(initialization?.branch, 'trunk');
   assert.equal(
     initialization?.content,
-    Buffer.from('# Novora backups\n\nThis private repository is managed by Novora.\n').toString('base64'),
+    Buffer.from(buildBackupRecoveryGuide('school-data', 'github')).toString('base64'),
   );
 });
 

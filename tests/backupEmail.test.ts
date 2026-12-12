@@ -80,6 +80,10 @@ test('email delivery sends encrypted backup and checksum attachments only', asyn
   assert.ok(sent?.attachments?.[0].filename.endsWith('.novora-backup.enc'));
   assert.ok(sent?.attachments?.[1].filename.endsWith('.novora-backup.enc.sha256'));
   assert.ok(!String(sent?.text).includes('not in the email body'));
+  assert.match(String(sent?.text), /恢复流程/);
+  assert.match(String(sent?.text), /导入.*恢复密钥/);
+  assert.match(String(sent?.text), /输入 `RESTORE`/);
+  assert.match(String(sent?.text), /两个附件/);
 });
 
 test('email backup rejects files above the attachment limit', async (t) => {
