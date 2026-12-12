@@ -6,7 +6,9 @@ import {
   isQuickTemporaryMajorFullyInScope,
 } from '../utils/majorOwnership';
 import type { MajorExam } from '../types';
-import { getAppSettings, updateAlertsSettings, updateExamSettings } from '../utils/appSettings';
+import { MAJOR_ITEM_STATUS } from '../types/admin';
+import type { MajorTabPanelActions, MajorTabPanelModel } from '../components/major/MajorTabPanel';
+import { getAppSettings, updateExamSettings } from '../utils/appSettings';
 import {
   adminCan,
   CLOUD_VERSION_EVENT,
@@ -17,18 +19,10 @@ import {
 } from '../services/examService';
 import { clearPendingExamSync, getPendingExamSync } from '../services/examOutbox';
 import AdminDeviceSetupPrompt from '../components/AdminDeviceSetupPrompt';
-import InitializationWizard, {
-  type InitializationCompletion,
-  type InitializationPasswordChange,
-} from '../components/InitializationWizard';
+import type { InitializationCompletion, InitializationPasswordChange } from '../components/InitializationWizard';
 import AccessDenied from '../components/AccessDenied';
-import SchedulePrintPreview from '../components/SchedulePrintPreview';
 import LoadingState from '../components/LoadingState';
-import QuickMajorPublishModal from '../components/QuickMajorPublishModal';
-import MajorBatchAddModal from '../components/MajorBatchAddModal';
-import MajorEditorModal from '../components/major/MajorEditorModal';
 import NoticePortal from '../components/NoticePortal';
-import TimeRangePickerModal from '../components/TimeRangePickerModal';
 import { notify } from '../services/notify';
 import { formatApiError } from '../services/apiError';
 import { type ExamRecordListEntry } from '../services/examRecords';
@@ -56,7 +50,6 @@ import {
 import { findMajorConflictScan } from '../utils/examConflicts';
 import { getMajorExamLock } from '../utils/majorExamLock';
 import type { SyncState } from '../hooks/admin/adminPageUtils';
-import type { ExamSavePayload } from '../shared/examContracts';
 import { useAdminAuthSession } from '../hooks/admin/useAdminAuthSession';
 import { useAnnouncements } from '../hooks/admin/useAnnouncements';
 import { useAdminModals } from '../hooks/admin/useAdminModals';
@@ -75,27 +68,49 @@ import { useExamItemActions } from '../hooks/admin/useExamItemActions';
 import { useSchoolStructureActions } from '../hooks/admin/useSchoolStructureActions';
 import { useMajorImportExport } from '../hooks/admin/useMajorImportExport';
 import { useAdminSyncEngine } from '../hooks/admin/useAdminSyncEngine';
+import { applyAdminSnapshot, type ApplyAdminSnapshotOptions } from '../hooks/admin/applyAdminSnapshot';
+import { createAdminExamSyncCoordinator } from '../hooks/admin/adminSyncCoordinator';
+import type { AdminExamSyncCoordinator } from '../hooks/admin/adminSyncCoordinator';
 import { nowMs } from '../utils/timeSource';
 
-import MajorTabPanel, { STATUS } from '../components/major/MajorTabPanel';
 import { AdminHeader, AdminMobileNav, SYNC_META } from '../components/admin/AdminChrome';
-import { MajorModalWizard } from '../components/admin/MajorModalWizard';
-import { AlertsSettingsModal } from '../components/admin/AlertsSettingsModal';
 import { AdminTabBar } from '../components/admin/AdminTabBar';
 import ExamCenterNav, { examCenterViews } from '../components/exam-center/ExamCenterNav';
 import CurrentExamPanel from '../components/exam-center/CurrentExamPanel';
 import { AdminContextBar } from '../components/admin/AdminContextBar';
 import { AdminAnnounceDialog } from '../components/admin/AdminAnnounceDialog';
 import { AdminIncompletePrompt } from '../components/admin/AdminIncompletePrompt';
-import { AiImportModal } from '../components/admin/AiImportModal';
 import { GradeAdminSetupPromptModal } from '../components/admin/GradeAdminSetupPromptModal';
 import ExamRecordsPanel from '../components/ExamRecordsPanel';
-import {
-  DeleteItemConfirm,
-  DeleteMajorConfirm,
-  DeleteQuickMajorConfirm,
-  DeleteSelectedConfirm,
-} from '../components/admin/AdminConfirmDialogs';
+
+const InitializationWizard = lazy(() => import('../components/InitializationWizard'));
+const SchedulePrintPreview = lazy(() => import('../components/SchedulePrintPreview'));
+const QuickMajorPublishModal = lazy(() => import('../components/QuickMajorPublishModal'));
+const MajorBatchAddModal = lazy(() => import('../components/MajorBatchAddModal'));
+const MajorEditorModal = lazy(() => import('../components/major/MajorEditorModal'));
+const MajorTabPanel = lazy(() => import('../components/major/MajorTabPanel'));
+const TimeRangePickerModal = lazy(() => import('../components/TimeRangePickerModal'));
+const MajorModalWizard = lazy(() =>
+  import('../components/admin/MajorModalWizard').then((module) => ({ default: module.MajorModalWizard })),
+);
+const AlertsSettingsModal = lazy(() =>
+  import('../components/admin/AlertsSettingsModal').then((module) => ({ default: module.AlertsSettingsModal })),
+);
+const AiImportModal = lazy(() =>
+  import('../components/admin/AiImportModal').then((module) => ({ default: module.AiImportModal })),
+);
+const DeleteMajorConfirm = lazy(() =>
+  import('../components/admin/AdminConfirmDialogs').then((module) => ({ default: module.DeleteMajorConfirm })),
+);
+const DeleteQuickMajorConfirm = lazy(() =>
+  import('../components/admin/AdminConfirmDialogs').then((module) => ({ default: module.DeleteQuickMajorConfirm })),
+);
+const DeleteSelectedConfirm = lazy(() =>
+  import('../components/admin/AdminConfirmDialogs').then((module) => ({ default: module.DeleteSelectedConfirm })),
+);
+const DeleteItemConfirm = lazy(() =>
+  import('../components/admin/AdminConfirmDialogs').then((module) => ({ default: module.DeleteItemConfirm })),
+);
 
 const OverviewPanel = lazy(() => import('../components/OverviewPanel'));
 const DashboardPanel = lazy(() => import('../components/DashboardPanel'));
@@ -147,16 +162,14 @@ export default function AdminPage() {
   const majorTimeFlowAnchorRef = useRef<HTMLButtonElement | null>(null);
   const pendingRef = useRef(false);
   const examPushChainRef = useRef<Promise<void>>(Promise.resolve());
+  const examSyncCoordinatorRef = useRef<AdminExamSyncCoordinator | null>(null);
+  if (!examSyncCoordinatorRef.current) examSyncCoordinatorRef.current = createAdminExamSyncCoordinator();
+  const examSyncCoordinator = examSyncCoordinatorRef.current;
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const weeklySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitRef = useRef<(ms: MajorExam[], activeId: string, immediate?: boolean, syncLabel?: string) => void>(
     () => {},
   );
-  // 占位实现：真实 buildPayload 在下面 `buildPayloadRef.current = buildPayload` 处回填，
-  // 调用方都在挂载后的回调里使用，所以这里只需要一个类型正确的空壳。
-  const buildPayloadRef = useRef<(ms: MajorExam[], activeId: string) => ExamSavePayload>(() => ({}) as ExamSavePayload);
-  const setMajorsRef = useRef<(ms: MajorExam[]) => void>(() => {});
-  const setActiveMajorIdRef = useRef<(id: string) => void>(() => {});
   const editingRef = useRef<{ name: string } | null>(null);
   const setEditingRef = useRef<(value: unknown) => void>(() => {});
 
@@ -169,7 +182,6 @@ export default function AdminPage() {
   const [cloudReadConfirmed, setCloudReadConfirmed] = useState(false);
   const [online, setOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [recoveryConfigured, setRecoveryConfigured] = useState<boolean | null>(null);
-  const [adminNow, setAdminNow] = useState(() => nowMs());
   const [publishBusy, setPublishBusy] = useState(false);
   const [editorPanelOpen, setEditorPanelOpen] = useState(false);
   const returnToEditorAfterSettingsRef = useRef(false);
@@ -180,11 +192,6 @@ export default function AdminPage() {
   /** 第 1 步建出来的那条草稿 id，用于刷新后恢复连续流程。 */
   const wizardDraftIdRef = useRef('');
   const wizardSnapshotRef = useRef<NonNullable<MajorModal> | null>(null);
-  useEffect(() => {
-    const timer = window.setInterval(() => setAdminNow(nowMs()), 10_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   // ---- 领域 Hook 编排（顺序即依赖顺序）----
   const auth = useAdminAuthSession();
   const {
@@ -280,13 +287,10 @@ export default function AdminPage() {
       weeklyConflictPolicy: initial.weeklyConflictPolicy,
     },
     navigate,
-    stateRef,
+    coordinator: examSyncCoordinator,
     pendingRef,
     examPushChainRef,
     weeklySaveTimer,
-    buildPayloadRef,
-    setMajorsRef,
-    setActiveMajorIdRef,
     setSync,
   });
   const {
@@ -330,6 +334,7 @@ export default function AdminPage() {
     alertsRef,
     setAlerts,
     weeklyStateRef,
+    coordinator: examSyncCoordinator,
     initializationRef,
     navigate,
     pendingRef,
@@ -382,7 +387,6 @@ export default function AdminPage() {
     activeMajorUnsetTrackClassCount,
     changeSelectedGrade,
     changeSelectedClass,
-    buildPayload,
     pushToServer,
     commit,
     commitItems,
@@ -400,18 +404,14 @@ export default function AdminPage() {
     scopedMajors,
     visibleClasses,
   );
-  // 打通间接引用：其余 Hook 通过这些 ref 反向调用大型考试领域的最新实现
+  // Cross-domain snapshot composition/application is delegated to the shared coordinator.
   commitRef.current = commit;
-  buildPayloadRef.current = buildPayload;
-  setMajorsRef.current = setMajors;
-  setActiveMajorIdRef.current = setActiveMajorId;
 
   const examItem = useExamItemActions({
     items,
     activeMajor,
     commitItems,
     editingMajorId,
-    adminNow,
     autoTrackClassIdsForMajorItem,
   });
   const {
@@ -503,6 +503,45 @@ export default function AdminPage() {
     openMajorImport,
   } = majorImportExport;
 
+  const applyRemoteSnapshot = useCallback(
+    (remote: Parameters<typeof applyAdminSnapshot>[0], options?: ApplyAdminSnapshotOptions) =>
+      applyAdminSnapshot(remote, {
+        stateRef,
+        weeklyStateRef,
+        setMajors,
+        setActiveMajorId,
+        setEditingMajorId,
+        setScheduleMode,
+        setWeeklyPlans,
+        setActiveWeeklyPlanId,
+        setActiveWeeklyPlanIdByClassId,
+        setGrades,
+        setClasses,
+        setSelectedGradeId,
+        setSelectedClassId,
+        setWeeklyConflictPolicy,
+        setInitialization,
+        setAlerts,
+      }, options),
+    [
+      stateRef,
+      weeklyStateRef,
+      setMajors,
+      setActiveMajorId,
+      setEditingMajorId,
+      setScheduleMode,
+      setWeeklyPlans,
+      setActiveWeeklyPlanId,
+      setActiveWeeklyPlanIdByClassId,
+      setGrades,
+      setClasses,
+      setSelectedGradeId,
+      setSelectedClassId,
+      setWeeklyConflictPolicy,
+      setInitialization,
+      setAlerts,
+    ],
+  );
   const syncEngine = useAdminSyncEngine({
     navigate,
     location,
@@ -523,22 +562,9 @@ export default function AdminPage() {
     setAlertsOpen,
     setAnnounceOpen,
     setWizardOpen,
-    setAlerts,
-    setInitialization: (value) => setInitialization(value as never),
+    applyRemoteSnapshot,
     pushToServer,
     pushWeeklyToServer,
-    setMajors,
-    setActiveMajorId,
-    setEditingMajorId,
-    setScheduleMode,
-    setWeeklyPlans,
-    setActiveWeeklyPlanId,
-    setActiveWeeklyPlanIdByClassId,
-    setGrades,
-    setClasses,
-    setSelectedGradeId,
-    setSelectedClassId,
-    setWeeklyConflictPolicy,
   });
   void syncEngine;
 
@@ -703,45 +729,24 @@ export default function AdminPage() {
           majorModal
         )
           return;
-        const updates: Record<string, unknown> = {
-          items: remote.items,
-          title: remote.title,
-          majors: remote.majors,
-          activeMajorId: remote.activeMajorId,
-          updatedAt: remote.updatedAt,
-        };
-        if (remote.scheduleMode !== undefined) updates.scheduleMode = remote.scheduleMode;
-        if (remote.weeklyPlans !== undefined) updates.weeklyPlans = remote.weeklyPlans;
-        if (remote.activeWeeklyPlanId !== undefined) updates.activeWeeklyPlanId = remote.activeWeeklyPlanId;
-        if (remote.activeWeeklyPlanIdByClassId !== undefined)
-          updates.activeWeeklyPlanIdByClassId = remote.activeWeeklyPlanIdByClassId;
-        if (remote.grades !== undefined) updates.grades = remote.grades;
-        if (remote.classes !== undefined) updates.classes = remote.classes;
-        if (remote.initialization !== undefined) updates.initialization = remote.initialization;
-        if (remote.weeklyConflictPolicy !== undefined) updates.weeklyConflictPolicy = remote.weeklyConflictPolicy;
-        if (remote.majorExamCreationLockEnabled !== undefined)
-          updates.majorExamCreationLockEnabled = remote.majorExamCreationLockEnabled;
-        if (remote.majorBatchPresets !== undefined) updates.majorBatchPresets = remote.majorBatchPresets;
-        if (remote.designPolicy !== undefined) updates.designPolicy = remote.designPolicy;
-        updateExamSettings(updates as never);
-        if (remote.alerts) updateAlertsSettings(remote.alerts);
-        const merged = getAppSettings().exam;
-        const nextActiveMajorId = merged.activeMajorId || merged.majors[0]?.id || '';
-        syncMajorStateRef(stateRef, merged.majors, nextActiveMajorId);
-        setMajors(merged.majors);
-        setActiveMajorId(nextActiveMajorId);
-        setEditingMajorId((current) =>
-          merged.majors.some((item) => item.id === current) ? current : nextActiveMajorId,
-        );
-        setScheduleMode(merged.scheduleMode);
-        setWeeklyPlans(merged.weeklyPlans);
-        setActiveWeeklyPlanId(merged.activeWeeklyPlanId);
-        setActiveWeeklyPlanIdByClassId(merged.activeWeeklyPlanIdByClassId);
-        setGrades(merged.grades);
-        setClasses(merged.classes);
-        setWeeklyConflictPolicy(merged.weeklyConflictPolicy);
-        setInitialization(merged.initialization);
-        if (remote.alerts) setAlerts(getAppSettings().alerts);
+        applyAdminSnapshot(remote, {
+          stateRef,
+          weeklyStateRef,
+          setMajors,
+          setActiveMajorId,
+          setEditingMajorId,
+          setScheduleMode,
+          setWeeklyPlans,
+          setActiveWeeklyPlanId,
+          setActiveWeeklyPlanIdByClassId,
+          setGrades,
+          setClasses,
+          setSelectedGradeId,
+          setSelectedClassId,
+          setWeeklyConflictPolicy,
+          setInitialization,
+          setAlerts,
+        });
         appliedAdminSnapshotVersion.current = remote.updatedAt;
       } finally {
         adminSnapshotRefreshRef.current = false;
@@ -771,7 +776,10 @@ export default function AdminPage() {
     setWeeklyConflictPolicy,
     setInitialization,
     setAlerts,
+    setSelectedGradeId,
+    setSelectedClassId,
     stateRef,
+    weeklyStateRef,
   ]);
 
   if (!ready || !adminUser)
@@ -1135,12 +1143,6 @@ export default function AdminPage() {
   // 科目，而不是展示整个大型考试范围内的全部科目（修复选科结果未下发到
   // 考试安排预览的问题）。
   const majorPrintClass = selectedClassId ? visibleClasses.find((item) => item.id === selectedClassId) : undefined;
-  const quickScopedMajors = orderedScopedMajors.filter(
-    (major) =>
-      major.temporary &&
-      !major.endedAt &&
-      major.items.some((item) => item.enabled && new Date(item.endTime).getTime() >= adminNow),
-  );
   // This value is intentionally derived without a Hook.  AdminPage renders an
   // auth loading state before the rest of the page, so a Hook here would only
   // run on the ready render and violate React's invariant that Hook order is
@@ -1163,70 +1165,76 @@ export default function AdminPage() {
     importOpen,
   );
 
-  const majorTabPanelElement = (
-    <MajorTabPanel
-      grades={grades}
-      selectedGradeId={selectedGradeId}
-      orderedScopedMajors={orderedScopedMajors}
-      activeMajor={activeMajor}
-      items={items}
-      can={can}
-      isOwnQuickTemporaryMajor={isOwnQuickTemporaryMajor}
-      setMajorModal={(value) => {
+  const majorTabPanelModel: MajorTabPanelModel = {
+    grades,
+    selectedGradeId,
+    orderedScopedMajors,
+    activeMajor,
+    items,
+    can,
+    isOwnQuickTemporaryMajor,
+    hasScopedMajor,
+    canDeleteActiveMajor,
+    majors,
+    activeMajorTrackSubjects,
+    subjectTrackModeEnabled,
+    activeMajorTrackScopedCount,
+    activeMajorUnsetTrackClassCount,
+    visibleClasses,
+    canEndQuickTemporaryMajorInScope,
+    canEditActiveMajor,
+    editing,
+    editError,
+    customSubjectActive,
+    isLongEdit,
+    longDurationConfirmed,
+    majorConflictLabels,
+    selectedItemIds,
+    collapsedList,
+    lastDeletedExam,
+    majorConflictItemKeys,
+  };
+  const majorTabPanelActions: MajorTabPanelActions = {
+    setMajorModal: (value) => {
         setMajorModal(value);
         if (value) {
           returnToEditorAfterSettingsRef.current = true;
           setEditorPanelOpen(true);
         }
-      }}
-      setMajorError={setMajorError}
-      hasScopedMajor={hasScopedMajor}
-      canDeleteActiveMajor={canDeleteActiveMajor}
-      majors={majors}
-      setDeleteMajorOpen={setDeleteMajorOpen}
-      activeMajorTrackSubjects={activeMajorTrackSubjects}
-      subjectTrackModeEnabled={subjectTrackModeEnabled}
-      activeMajorTrackScopedCount={activeMajorTrackScopedCount}
-      activeMajorUnsetTrackClassCount={activeMajorUnsetTrackClassCount}
-      quickScopedMajors={quickScopedMajors}
-      adminNow={adminNow}
-      visibleClasses={visibleClasses}
-      canEndQuickTemporaryMajorInScope={canEndQuickTemporaryMajorInScope}
-      extendQuickMajor={extendQuickMajor}
-      endQuickMajor={endQuickMajor}
-      promoteQuickMajor={promoteQuickMajor}
-      setQuickMajorDeleteTarget={setQuickMajorDeleteTarget}
-      canEditActiveMajor={canEditActiveMajor}
-      editing={editing}
-      editError={editError}
-      customSubjectActive={customSubjectActive}
-      setCustomSubjectActive={setCustomSubjectActive}
-      setEditing={setEditing}
-      setEditError={setEditError}
-      majorTimeFlowAnchorRef={majorTimeFlowAnchorRef}
-      openMajorStartTimeFlow={openMajorStartTimeFlow}
-      isLongEdit={isLongEdit}
-      longDurationConfirmed={longDurationConfirmed}
-      setLongDurationConfirmed={setLongDurationConfirmed}
-      commitEdit={commitEdit}
-      setMajorTimeFlowOpen={setMajorTimeFlowOpen}
-      setMajorTimeFlowInitialEnd={setMajorTimeFlowInitialEnd}
-      setMajorBatchAddOpen={setMajorBatchAddOpen}
-      majorConflictLabels={majorConflictLabels}
-      selectedItemIds={selectedItemIds}
-      collapsedList={collapsedList}
-      setDeleteSelectedOpen={setDeleteSelectedOpen}
-      openMajorImport={openMajorImport}
-      setMajorPrintOpen={setMajorPrintOpen}
-      setCollapsedList={setCollapsedList}
-      lastDeletedExam={lastDeletedExam}
-      restoreExam={restoreExam}
-      majorConflictItemKeys={majorConflictItemKeys}
-      setSelectedItemIds={setSelectedItemIds}
-      setExamEnabled={setExamEnabled}
-      setDeleteTarget={setDeleteTarget}
-      workspaceLayout={Boolean(editorPanelOpen || wizardDraftCreated)}
-    />
+    },
+    setMajorError,
+    setDeleteMajorOpen,
+    extendQuickMajor,
+    endQuickMajor,
+    promoteQuickMajor,
+    setQuickMajorDeleteTarget,
+    setCustomSubjectActive,
+    setEditing,
+    setEditError,
+    majorTimeFlowAnchorRef,
+    openMajorStartTimeFlow,
+    setLongDurationConfirmed,
+    commitEdit,
+    setMajorTimeFlowOpen,
+    setMajorTimeFlowInitialEnd,
+    setMajorBatchAddOpen,
+    setDeleteSelectedOpen,
+    openMajorImport,
+    setMajorPrintOpen,
+    setCollapsedList,
+    restoreExam,
+    setSelectedItemIds,
+    setExamEnabled,
+    setDeleteTarget,
+  };
+  const majorTabPanelElement = (
+    <Suspense fallback={<LoadingState kind="loading" layout="panel" />}>
+      <MajorTabPanel
+        model={majorTabPanelModel}
+        actions={majorTabPanelActions}
+        workspaceLayout={Boolean(editorPanelOpen || wizardDraftCreated)}
+      />
+    </Suspense>
   );
   const editorPageMajor = wizardDraftCreated && wizardTargetMajor ? wizardTargetMajor : activeMajor;
   const majorWizardElement = majorModal && (
@@ -1492,8 +1500,9 @@ export default function AdminPage() {
           setAdminTab={setAdminTab}
         />
       )}
-      {majorWizardElement}
-      {editorPanelOpen && !majorModal && (
+      <Suspense fallback={<LoadingState kind="loading" layout="panel" />}>
+        {majorWizardElement}
+        {editorPanelOpen && !majorModal && (
         <MajorEditorModal
           title={`编辑考试 · ${editorPageMajor?.name || '未命名考试'}`}
           hint="修改会自动保存并同步到云"
@@ -1502,8 +1511,8 @@ export default function AdminPage() {
         >
           {majorTabPanelElement}
         </MajorEditorModal>
-      )}
-      {quickMajorOpen && (
+        )}
+        {quickMajorOpen && (
         <QuickMajorPublishModal
           grades={visibleGrades}
           classes={visibleClasses}
@@ -1519,8 +1528,8 @@ export default function AdminPage() {
           onClose={() => setQuickMajorOpen(false)}
           onPublish={publishQuickMajor}
         />
-      )}
-      {majorBatchAddOpen && hasScopedMajor && (
+        )}
+        {majorBatchAddOpen && hasScopedMajor && (
         <MajorBatchAddModal
           major={activeMajor}
           existingItems={items}
@@ -1528,8 +1537,8 @@ export default function AdminPage() {
           onClose={() => setMajorBatchAddOpen(false)}
           onCommit={commitBatchMajorItems}
         />
-      )}
-      {majorPrintOpen && (
+        )}
+        {majorPrintOpen && (
         <SchedulePrintPreview
           mode="major"
           title={activeMajor.name}
@@ -1541,14 +1550,14 @@ export default function AdminPage() {
               name: item.name,
               startTime: item.startTime.slice(11, 16),
               endTime: item.endTime.slice(11, 16),
-              note: STATUS[phase(item)].label,
+              note: MAJOR_ITEM_STATUS[phase(item)].label,
             }))}
           gradeName={grades.find((grade) => grade.id === selectedGradeId)?.name || activeMajorScopeLabel}
           className={majorPrintClass ? majorPrintClass.name : '全年级'}
           onClose={() => setMajorPrintOpen(false)}
         />
-      )}
-      {deleteMajorOpen && (
+        )}
+        {deleteMajorOpen && (
         <DeleteMajorConfirm
           activeMajor={activeMajor}
           items={items}
@@ -1556,32 +1565,32 @@ export default function AdminPage() {
           setDeleteMajorOpen={setDeleteMajorOpen}
           backdropProps={backdropProps}
         />
-      )}
-      {quickMajorDeleteTarget && (
+        )}
+        {quickMajorDeleteTarget && (
         <DeleteQuickMajorConfirm
           quickMajorDeleteTarget={quickMajorDeleteTarget}
           removeQuickMajor={removeQuickMajor}
           setQuickMajorDeleteTarget={setQuickMajorDeleteTarget}
           backdropProps={backdropProps}
         />
-      )}
-      {deleteSelectedOpen && (
+        )}
+        {deleteSelectedOpen && (
         <DeleteSelectedConfirm
           selectedItemIds={selectedItemIds}
           removeItems={removeItems}
           setDeleteSelectedOpen={setDeleteSelectedOpen}
           backdropProps={backdropProps}
         />
-      )}
-      {deleteTarget && (
+        )}
+        {deleteTarget && (
         <DeleteItemConfirm
           deleteTarget={deleteTarget}
           remove={remove}
           setDeleteTarget={setDeleteTarget}
           backdropProps={backdropProps}
         />
-      )}
-      {alertsOpen && can('alerts.read') && (
+        )}
+        {alertsOpen && can('alerts.read') && (
         <AlertsSettingsModal
           alerts={alerts}
           setAlertsOpen={setAlertsOpen}
@@ -1597,7 +1606,7 @@ export default function AdminPage() {
           can={can}
           backdropProps={backdropProps}
         />
-      )}
+        )}
       {announceOpen && (
         <AdminAnnounceDialog
           anns={anns}
@@ -1608,7 +1617,7 @@ export default function AdminPage() {
           setAnnounceOpen={setAnnounceOpen}
         />
       )}
-      {importOpen && hasScopedMajor && (
+        {importOpen && hasScopedMajor && (
         <AiImportModal
           importError={importError}
           importText={importText}
@@ -1628,8 +1637,8 @@ export default function AdminPage() {
           validateMajorImportJson={validateMajorImportJson}
           importJson={importJson}
         />
-      )}
-      {editing && (
+        )}
+        {editing && (
         <TimeRangePickerModal
           open={majorTimeFlowOpen}
           mode="datetime"
@@ -1652,15 +1661,16 @@ export default function AdminPage() {
             setMajorTimeFlowOpen(false);
           }}
         />
-      )}
-      {can('initialization.run') && (
+        )}
+        {can('initialization.run') && (
         <InitializationWizard
           open={wizardOpen}
           onClose={() => setWizardOpen(false)}
           onComplete={completeInitialization}
           onFinalized={finalizeInitialization}
         />
-      )}
+        )}
+      </Suspense>
       {new URLSearchParams(location.search).get('allowIncomplete') === '1' &&
         cloudReadConfirmed &&
         can('initialization.run') &&

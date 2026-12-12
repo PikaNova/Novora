@@ -9,7 +9,7 @@ import { fmtLocal } from '../../hooks/admin/adminPageUtils';
 import { formatDateTimeInZone } from '../../utils/zonedTime';
 import type { ExamItem } from '../../types';
 import type { SchoolGrade } from '../../types/school';
-import type { MajorModal } from '../../hooks/admin/useMajorScheduleActions';
+import type { MajorModalState as MajorModal } from '../../types/admin';
 import { fetchExamRecordPrecheck } from '../../services/examRecords';
 
 export type BackdropProps = (

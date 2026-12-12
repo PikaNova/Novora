@@ -4,7 +4,7 @@ import { normalizeExamItems } from '../../utils/examSchedule';
 import { adminCan, type AdminUserContext } from '../../services/examService';
 import { notify } from '../../services/notify';
 import { makeId } from './adminPageUtils';
-import type { MajorModal } from './useMajorScheduleActions';
+import type { MajorModalState } from '../../types/admin';
 
 type ImportPreviewItem = ExamItem & { include: boolean };
 
@@ -23,7 +23,7 @@ export function useMajorImportExport(params: {
   commit: (ms: MajorExam[], activeId: string, immediate?: boolean, syncLabel?: string) => void;
   setMoreOpen: (open: boolean) => void;
   setMajorError: (error: string) => void;
-  setMajorModal: (modal: MajorModal) => void;
+  setMajorModal: (modal: MajorModalState) => void;
 }) {
   const {
     adminUser,

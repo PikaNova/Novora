@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { database } from './_exams/db.js';
+import { database } from './_db/client.js';
 
 type RateLimitRow = { request_count: number | string; window_started_at: number | string };
 

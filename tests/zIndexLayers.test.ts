@@ -106,7 +106,7 @@ test('提醒层：toast / 更新提示 / 未完成提示用同一档，且高于
   }
 });
 
-test('考试编辑：保持考试中心路由并由右侧面板承载分步流程', () => {
+test('考试编辑：保持考试中心路由并由居中弹窗承载分步流程', () => {
   const portal = readFile(...srcUrl('components/NoticePortal.tsx'));
   assert.match(portal, /createPortal\(children, document\.body\)/, 'NoticePortal 必须 portal 到 document.body');
 
@@ -123,8 +123,8 @@ test('考试编辑：保持考试中心路由并由右侧面板承载分步流�
     /editorContent=\{majorModal\.mode === 'add' && wizardDraftCreated \? majorTabPanelElement : undefined\}/,
     '新建草稿后应在向导第 2 步直接承载 MajorTabPanel',
   );
-  assert.match(editorModal, /className="admin-modal-overlay admin-side-panel-overlay"/, '面板应使用背景遮罩');
-  assert.match(editorModal, /className="admin-modal admin-modal--editor admin-side-panel"/, '编辑器应使用右侧面板壳');
+  assert.match(editorModal, /className="admin-modal-overlay"/, '编辑器应使用基础弹窗遮罩');
+  assert.match(editorModal, /className="admin-modal admin-modal--editor admin-editor-dialog"/, '编辑器应使用统一居中弹窗壳');
   assert.doesNotMatch(adminPage, /admin-draft-hint/, '流程不再依赖草稿提示条返回确认');
   assert.match(adminPage, /<NoticePortal>[\s\S]{0,300}AdminIncompletePrompt/, '未完成提示要包在 NoticePortal 里');
 });

@@ -6,14 +6,10 @@ import { confirmDialog } from '../../services/appDialog';
 import { notify } from '../../services/notify';
 import { nowMs } from '../../utils/timeSource';
 import { makeId, toISO, toLocalInput } from './adminPageUtils';
+import type { ExamItemDraft } from '../../types/admin';
 
-export type EditItem = {
-  id?: string;
-  name: string;
-  startTime: string;
-  endTime: string;
-  enabled: boolean;
-};
+export type { ExamItemDraft } from '../../types/admin';
+export type EditItem = ExamItemDraft;
 
 // Owns the single-exam-item editor (add/edit form, overlap + long-duration
 // confirmation, start-time-flow wizard) plus item deletion/undo/multi-select,
@@ -23,10 +19,9 @@ export function useExamItemActions(params: {
   activeMajor: MajorExam;
   commitItems: (nextItems: ExamItem[], syncLabel?: string) => void;
   editingMajorId: string;
-  adminNow?: number;
   autoTrackClassIdsForMajorItem: (major: MajorExam, subject: string) => string[] | undefined;
 }) {
-  const { items, activeMajor, commitItems, editingMajorId, adminNow = nowMs(), autoTrackClassIdsForMajorItem } = params;
+  const { items, activeMajor, commitItems, editingMajorId, autoTrackClassIdsForMajorItem } = params;
 
   const [editing, setEditing] = useState<EditItem | null>(null);
   const [customSubjectActive, setCustomSubjectActive] = useState(false);
@@ -87,7 +82,8 @@ export function useExamItemActions(params: {
     const nextStart = new Date(draft.startTime).getTime();
     const nextEnd = new Date(draft.endTime).getTime();
     const changesTime = original && (originalStart !== nextStart || originalEnd !== nextEnd);
-    const isOngoing = Boolean(original?.enabled && originalStart <= adminNow && originalEnd > adminNow);
+    const saveTime = nowMs();
+    const isOngoing = Boolean(original?.enabled && originalStart <= saveTime && originalEnd > saveTime);
     if (changesTime && isOngoing) {
       const deltaMinutes = Math.round((nextEnd - originalEnd) / 60_000);
       const impact = deltaMinutes > 0

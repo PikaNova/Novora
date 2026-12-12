@@ -3,21 +3,15 @@
 // “关系/列缺失”“INTEGER 溢出”等错误识别，保持单一职责。
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createDbClient, type DbClient } from '../_dbAdapter.js';
+import { database } from '../_db/client.js';
 import { SCHEMA_MIGRATION_LOCK_ID } from '../_auth.js';
 import { sendRateLimited } from '../_apiError.js';
 import { ensureSchemaMigrationTables, recordSchemaMigration } from '../_schemaMigration.js';
 import { projectCurrentExamRecords } from './examRecordProjection.js';
 
-// 性能：缓存 neon 客户端（同一 warm 实例复用）。
-let _sql: DbClient | null = null;
-export function database() {
-  if (_sql) return _sql;
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is not set');
-  _sql = createDbClient(connectionString);
-  return _sql;
-}
+// Compatibility export: exam routes historically imported `database` from this
+// module. New non-exam infrastructure should import `../_db/client.js`.
+export { database } from '../_db/client.js';
 
 // 建表/迁移只需执行一次：用模块级 Promise 缓存，避免每个请求都跑 6 条 DDL。
 // （数据库在新加坡、Vercel 在美国，每条 SQL 都是一次跨洲 HTTP 往返，

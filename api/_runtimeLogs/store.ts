@@ -1,4 +1,4 @@
-import { database } from '../_exams/db.js';
+import { database } from '../_db/client.js';
 import type { RuntimeEvent } from '../../src/shared/runtimeLog.js';
 
 let ready: Promise<void> | null = null;

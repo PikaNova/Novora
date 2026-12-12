@@ -10,7 +10,14 @@ import type { DesignPolicy, ScheduleMode, WeeklyPlan, WeeklyConflictPolicy } fro
 import { DEFAULT_WEEKLY_CONFLICT_POLICY, ALL_SCHEDULE_MODES } from '../types/exam.js';
 import { logger } from './logger.js';
 import { normalizeExamItems } from './examSchedule.js';
-import { mirrorAppSettings } from '../services/offlineStore.js';
+import {
+  APP_SETTINGS_CHANGED_EVENT,
+  APP_SETTINGS_KEY,
+  mirrorAppSettings,
+  notifyAppSettingsChanged,
+  readAppSettingsRaw,
+  writeAppSettingsRaw,
+} from '../services/settingsStore.js';
 import type { SchoolClass, SchoolGrade } from '../types/school.js';
 import type { TimeSyncSettings } from './settings/timeSync.js';
 import { DEFAULT_TIME_SYNC_SETTINGS } from './settings/timeSync.js';
@@ -183,9 +190,8 @@ export function normalizeAlerts(raw: unknown): AlertsSettings {
   };
 }
 
-export const APP_SETTINGS_KEY = 'AppSettings';
-/** 同一页面内 localStorage 写入不会触发 storage 事件，使用此事件通知正在运行的页面。 */
-export const APP_SETTINGS_CHANGED_EVENT = 'exam-board:settings-changed';
+/** 持久化标识由 settingsStore 拥有；在此重导出保持现有调用方兼容。 */
+export { APP_SETTINGS_CHANGED_EVENT, APP_SETTINGS_KEY };
 
 export function genMajorId(): string {
   return `major_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -365,7 +371,7 @@ export function normalizeExam(raw: unknown): ExamSettings {
 
 export function getAppSettings(): AppSettings {
   try {
-    const raw = localStorage.getItem(APP_SETTINGS_KEY);
+    const raw = readAppSettingsRaw();
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw);
     // Old page-relative anchors have no meaning in a new page session.
@@ -418,10 +424,10 @@ export function updateAppSettings(partial: Partial<AppSettings> | ((c: AppSettin
         : current.majorBatch,
       alerts: updates.alerts ? normalizeAlerts({ ...current.alerts, ...updates.alerts }) : current.alerts,
     };
-    localStorage.setItem(APP_SETTINGS_KEY, JSON.stringify(next));
+    writeAppSettingsRaw(JSON.stringify(next));
     void mirrorAppSettings(next);
     // storage 事件只会通知其他同源窗口；当前窗口也必须立即收到本地数据变更。
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event(APP_SETTINGS_CHANGED_EVENT));
+    notifyAppSettingsChanged();
   } catch (e) {
     logger.error('Failed to save AppSettings', e);
   }
