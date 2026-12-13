@@ -611,8 +611,24 @@
   max-height: none;
   overflow: visible;
 }
+.device-pairing--class .class-picker,
+.device-pairing--class .class-picker__groups,
+.device-pairing--class .class-picker__groups section {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.device-pairing--class .class-picker__toolbar label {
+  min-width: 0;
+}
 .device-pairing--class .class-picker__groups section > div {
-  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
+}
+.device-pairing--class .class-picker__groups section > div > button {
+  box-sizing: border-box;
+}
+.device-pairing--class .class-picker__groups section > div > button .class-picker__option-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .device-pairing--code {
