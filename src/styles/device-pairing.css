@@ -750,6 +750,22 @@
   gap: 10px;
   min-width: 0;
 }
+.device-pairing--settings .device-pairing__selection {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.device-pairing--settings .device-pairing__grades {
+  grid-template-columns: max-content minmax(0, 220px);
+  align-items: center;
+  gap: 12px;
+}
+.device-pairing__grades .inline-select.set-input,
+.device-pairing__grades .inline-select__trigger {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
 .device-pairing__step-label {
   font-size: 12px;
   font-weight: 700;
