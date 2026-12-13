@@ -27,6 +27,45 @@ type DeviceHeartbeatRow = {
   time_sync_request_id?: string;
 };
 
+export async function handleDeviceBindingStatus(req: VercelRequest, res: VercelResponse): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  const instanceId = req.query?.instanceId;
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (typeof instanceId !== 'string' || !instanceId.trim() || instanceId.length > 128 || !credential) {
+    res.status(401).json({ ok: false, code: 'DEVICE_IDENTITY_INVALID', error: '无法验证此设备身份' });
+    return;
+  }
+  const sql = database();
+  await ensureTableOnce();
+  const rows = await sql`SELECT d.grade_id, d.class_id, d.revoked, d.is_management, d.device_credential_hash,
+    e.grades, e.classes FROM device_instances d LEFT JOIN exam_data e ON e.id=1
+    WHERE d.instance_id=${instanceId}`;
+  const row = rows[0];
+  if (!row || !matchesDeviceSecret(credential, String(row.device_credential_hash))) {
+    res
+      .status(403)
+      .json({ ok: false, code: 'DEVICE_IDENTITY_INVALID', error: '设备身份已失效，请使用新设备身份或联系管理员' });
+    return;
+  }
+  const grades = Array.isArray(row.grades) ? (row.grades as Array<Record<string, unknown>>) : [];
+  const classes = Array.isArray(row.classes) ? (row.classes as Array<Record<string, unknown>>) : [];
+  res.status(200).json({
+    ok: true,
+    binding: {
+      gradeId: row.grade_id || '',
+      classId: row.class_id || '',
+      revoked: row.revoked === true,
+      isManagement: row.is_management === true,
+    },
+    gradeName: grades.find((grade) => grade.id === row.grade_id)?.name || '',
+    className: classes.find((item) => item.id === row.class_id)?.name || '',
+  });
+}
+
 export async function handleDeviceBinding(req: VercelRequest, res: VercelResponse): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') {

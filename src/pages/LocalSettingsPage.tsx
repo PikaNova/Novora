@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ArrowLeft, MonitorCog, Palette, School, Type } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { DESIGNS } from '../designs/registry';
-import { getCachedDeviceBinding } from '../services/classBinding';
 import { useExamSync } from '../hooks/useExamSync';
 import { notify } from '../services/notify';
 import {
@@ -34,19 +33,14 @@ const selectFontOptions = (includeDesign = false) => [
 export default function LocalSettingsPage() {
   const navigate = useNavigate();
   const initial = getAppSettings();
-  const [dataVersion, setDataVersion] = useState(0);
+  const [, setDataVersion] = useState(0);
   const { syncState, refresh } = useExamSync({ onUpdate: () => setDataVersion((value) => value + 1) });
   const exam = getAppSettings().exam;
   const schoolDesignRule = exam.designPolicy.rules.find((rule) => rule.scope === 'school');
-  const [classId, setClassId] = useState(initial.exam.selectedClassId);
   const [pairingMode, setPairingMode] = useState<'code' | 'class' | null>(null);
   const [design, setDesign] = useState(getDesignId());
   const [motion, setMotion] = useState<MotionMode>(initial.general.motionMode);
   const [fonts, setFonts] = useState<TypographySettings>(initial.general.typography);
-  useEffect(() => {
-    const latest = getAppSettings().exam;
-    setClassId((value) => (latest.classes.some((item) => item.id === value) ? value : latest.selectedClassId));
-  }, [dataVersion]);
   const patchFont = (key: keyof TypographySettings, value: TypographyFontId) => {
     const next = { ...fonts, [key]: value };
     setFonts(next);
@@ -88,21 +82,12 @@ export default function LocalSettingsPage() {
                 : '暂时没有可选择的班级，请检查网络或由管理员完成初始化。'}
             </p>
           )}
-          {pairingMode === 'code' && (
-            <p className="set-card__lead">
-              当前班级：
-              {getCachedDeviceBinding()?.classId
-                ? exam.classes.find((item) => item.id === classId)?.name || '已绑定'
-                : '未配对'}
-            </p>
-          )}
           <DevicePairingForm
             initialGrades={exam.grades}
             initialClasses={exam.classes}
             variant="settings"
             onModeChange={setPairingMode}
             onPaired={(binding) => {
-              setClassId(binding.classId);
               updateExamSettings({ selectedGradeId: binding.gradeId, selectedClassId: binding.classId });
               notify('success', pairingMode === 'class' ? '本机已切换为该班级考试端。' : '本机已完成设备配对。');
             }}

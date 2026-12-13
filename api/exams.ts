@@ -32,7 +32,12 @@ import {
   handleDeviceCommand,
   handleDeviceRevoke,
 } from './_exams/routes/deviceAdminRoutes.js';
-import { handleDeviceBinding, handleDeviceHeartbeat, handleDevicePair } from './_exams/routes/deviceSelfRoutes.js';
+import {
+  handleDeviceBinding,
+  handleDeviceBindingStatus,
+  handleDeviceHeartbeat,
+  handleDevicePair,
+} from './_exams/routes/deviceSelfRoutes.js';
 import {
   handleDesignPolicy,
   handleMajorBatchPresets,
@@ -67,6 +72,7 @@ const ACTION_ONLY_ROUTES: Record<string, RouteHandler> = {
   'device-pairing-code': (req, res) => handleDevicePairingCode(req, res),
   'device-pairing-settings': (req, res) => handleDevicePairingSettings(req, res),
   'device-pairing-codes': (req, res) => handleDevicePairingCodes(req, res),
+  'device-binding-status': (req, res) => handleDeviceBindingStatus(req, res),
   'device-binding': (req, res) => handleDeviceBinding(req, res),
   'device-pair': (req, res) => handleDevicePair(req, res),
   'time-control': (req, res) => handleTimeControl(req, res),
@@ -130,7 +136,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   ]);
   const publicRequest =
     req.method === 'OPTIONS' ||
-    (req.method === 'GET' && !['device-bindings', 'device-binding-options'].includes(action)) ||
+    (req.method === 'GET' &&
+      !['device-bindings', 'device-binding-options', 'device-binding-status'].includes(action)) ||
     (req.method === 'POST' && publicPostActions.has(action));
   // 只做“协商缓存”（ETag/If-None-Match），不再声明 public 共享缓存：
   // 之前的 `public, s-maxage=3` 允许 Vercel 边缘节点在写入后的几秒内，把旧数据返回给

@@ -8,6 +8,7 @@ export type ClassPickerOption = {
   gradeName: string;
   className: string;
   statusLabel?: string;
+  statusTone?: 'current' | 'occupied' | 'available';
 };
 
 type Props = {
@@ -146,6 +147,7 @@ export default function ClassMultiPicker({
                       disabled={disabled}
                       className={`${checked ? 'is-selected' : ''}${item.statusLabel ? ' has-status' : ''}`}
                       aria-pressed={checked}
+                      data-status={item.statusTone}
                       onClick={() => toggle(item.id)}
                     >
                       <span className="class-picker__option-label">{item.className}</span>

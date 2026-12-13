@@ -1066,3 +1066,22 @@
     display: none;
   }
 }
+
+.welcome-class-dialog:has(.device-pairing--code) {
+  overflow-y: auto;
+}
+.welcome-class-options .welcome-class-management {
+  justify-content: center;
+  padding-top: 14px;
+}
+.welcome-class-options .welcome-class-management > button {
+  min-height: 32px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #88c7ec;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

@@ -23,6 +23,7 @@ import {
 } from '../../api/_exams/routes/deviceAdminRoutes.js';
 import {
   handleDeviceBinding,
+  handleDeviceBindingStatus,
   handleDeviceHeartbeat,
   handleDevicePair,
 } from '../../api/_exams/routes/deviceSelfRoutes.js';
@@ -1920,6 +1921,32 @@ test('legacy class selection: occupied markers and authenticated class switches 
     first.res,
   );
   assert.equal(first.calls.statusCode, 200);
+  const verified = makeRes();
+  await handleDeviceBindingStatus(
+    makeTopLevelReq(
+      'GET',
+      {},
+      { authorization: `Bearer ${first.calls.body.deviceCredential}` },
+      { instanceId: 'legacy-classroom' },
+    ),
+    verified.res,
+  );
+  assert.equal(verified.calls.statusCode, 200);
+  assert.deepEqual(verified.calls.body.binding, { gradeId: 'g1', classId: 'c1', revoked: false, isManagement: false });
+  assert.equal(verified.calls.body.gradeName, '一年级');
+  assert.equal(verified.calls.body.className, '一班');
+  const forged = makeRes();
+  await handleDeviceBindingStatus(
+    makeTopLevelReq(
+      'GET',
+      {},
+      { authorization: `Bearer ${createDeviceCredential()}` },
+      { instanceId: 'legacy-classroom' },
+    ),
+    forged.res,
+  );
+  assert.equal(forged.calls.statusCode, 403, 'knowing an instance ID cannot disclose its binding');
+  assert.equal('binding' in forged.calls.body, false);
   const options = makeRes();
   await handleDeviceBindingOptions(makeTopLevelReq('GET', {}, {}, { instanceId: 'another-classroom' }), options.res);
   assert.deepEqual(options.calls.body.occupiedClassIds, ['c1']);

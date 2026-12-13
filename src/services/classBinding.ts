@@ -197,6 +197,34 @@ export async function updateDevicePairingSettings(
   };
 }
 
+export type DeviceBindingStatus =
+  | { state: 'confirmed'; binding: DeviceBinding; gradeName: string; className: string }
+  | { state: 'unbound' | 'identity-invalid'; binding: null };
+
+// This read does not mutate the cache: the caller must discard stale responses before applying them.
+export async function fetchCurrentDeviceBinding(): Promise<DeviceBindingStatus> {
+  const credential = getDeviceCredential();
+  if (!credential) return { state: 'unbound', binding: null };
+  const response = await fetchWithTimeout(
+    `${API_URL}?action=device-binding-status&instanceId=${encodeURIComponent(getInstanceId())}`,
+    { cache: 'no-store', headers: deviceAuthHeaders(credential) },
+    12_000,
+  );
+  const source = asRecord(await response.json().catch(() => null));
+  if (credential !== getDeviceCredential()) throw new Error('设备身份已变化，请重新刷新状态');
+  if ((response.status === 401 || response.status === 403) && source.code === 'DEVICE_IDENTITY_INVALID')
+    return { state: 'identity-invalid', binding: null };
+  if (!response.ok) throw new Error(errorMessage(source, '无法同步本机绑定状态'));
+  const binding = parseDeviceBinding(source.binding);
+  if (!binding) throw new Error('服务器返回了无效的绑定状态');
+  return {
+    state: 'confirmed',
+    binding,
+    gradeName: typeof source.gradeName === 'string' ? source.gradeName : '',
+    className: typeof source.className === 'string' ? source.className : '',
+  };
+}
+
 export async function fetchDeviceBindingOptions(): Promise<{
   grades: SchoolGrade[];
   classes: SchoolClass[];
@@ -231,7 +259,8 @@ async function sendWithRateLimitRetry(send: () => Promise<Response>): Promise<{ 
 }
 
 export type DeviceBindingSaveResult =
-  { ok: true; replaced: boolean } | { ok: false; code?: string; conflict?: DeviceSetupConflict; error: string };
+  | { ok: true; binding: DeviceBinding; replaced: boolean }
+  | { ok: false; code?: string; uncertain?: boolean; conflict?: DeviceSetupConflict; error: string };
 export type DeviceRoleUpdateResult =
   | { ok: true; binding: DeviceBinding; replaced: boolean }
   | { ok: false; conflict?: DeviceSetupConflict; error: string };
@@ -345,6 +374,7 @@ export async function updateDeviceRole(input: {
       return {
         ok: false,
         conflict,
+        code: 'CLASS_DEVICE_EXISTS',
         error: errorMessage(source, '该班级已有考试端'),
       };
     if (!response.ok) return { ok: false, error: errorMessage(source, '设备角色转换失败') };
@@ -485,6 +515,7 @@ export async function saveDeviceBinding(gradeId: string, classId: string): Promi
       return {
         ok: false,
         conflict,
+        code: 'CLASS_DEVICE_EXISTS',
         error: errorMessage(source, '该班级已绑定其他考试端'),
       };
     if (!response.ok)
@@ -494,13 +525,20 @@ export async function saveDeviceBinding(gradeId: string, classId: string): Promi
         error: errorMessage(source, '班级绑定失败'),
       };
     storeDeviceCredential(source.deviceCredential);
-    cacheDeviceBinding({ gradeId, classId, revoked: false, isManagement: false });
+    const binding = parseDeviceBinding(source.binding);
+    if (!binding || binding.revoked || binding.isManagement || !binding.classId)
+      throw new Error('服务器返回了无效的班级绑定信息');
+    cacheDeviceBinding(binding);
     clearPendingManagementSetup();
     markClassChoiceConfirmed();
     markDevicePurposeConfirmed();
-    return { ok: true, replaced: source.replaced === true };
+    return { ok: true, binding, replaced: source.replaced === true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : '班级绑定失败，请检查网络后重试' };
+    return {
+      ok: false,
+      uncertain: true,
+      error: error instanceof Error ? error.message : '班级绑定失败，请检查网络后重试',
+    };
   }
 }
 
