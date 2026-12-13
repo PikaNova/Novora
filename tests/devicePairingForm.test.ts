@@ -17,8 +17,7 @@ const state = {
   enabled: false,
   occupiedClassIds: [] as string[],
   binding: null as null | { gradeId: string; classId: string },
-  confirmed: false,
-  managedError: '',
+  directResult: null as null | { ok: false; code?: string; error: string },
   calls: [] as string[],
   settingsUpdates: [] as Array<{ selectedGradeId: string; selectedClassId: string }>,
 };
@@ -31,8 +30,8 @@ registerHooks({
          export const getCachedDeviceBinding=()=>s.binding;
          export const fetchDevicePairingSettings=async()=>({enabled:s.enabled});
          export const fetchDeviceBindingOptions=async()=>({grades:${JSON.stringify(grades)},classes:${JSON.stringify(classes)},occupiedClassIds:s.occupiedClassIds});
-         export const saveDeviceBinding=async()=>{s.calls.push('direct');return {ok:true}};
-         export const setupManagedDevice=async()=>{s.calls.push('managed');if(s.managedError)throw new Error(s.managedError);return {}};
+         export const saveDeviceBinding=async()=>{s.calls.push('direct');return s.directResult ?? {ok:true}};
+         export const resetDeviceIdentity=()=>{s.calls.push('reset')};
          export const pairDeviceWithCode=async()=>{s.calls.push('code');return {binding:{gradeId:'g1',classId:'c1'}}};`
         : specifier.endsWith('/utils/appSettings') || specifier.endsWith('/utils/appSettings.js')
           ? `const s=globalThis.__legacyPairingTest; export const getAppSettings=()=>({exam:{selectedGradeId:'g2',selectedClassId:'c2'}}); export const updateExamSettings=(value)=>s.settingsUpdates.push(value);`
@@ -94,14 +93,34 @@ test('legacy pairing UI: welcome grade buttons, search, occupancy, and settings 
     );
     assert.deepEqual(state.settingsUpdates.at(-1), { selectedGradeId: 'g1', selectedClassId: '' });
     assert.equal(root.findByType(ClassMultiPicker).props.options[0].statusLabel, '已绑定');
+    state.directResult = {
+      ok: false,
+      code: 'CLASS_DEVICE_EXISTS',
+      error: '该班级已有考试端，请管理员先在设备管理中撤销或重新绑定。',
+    };
     await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
-    assert.equal(state.calls.length, 1, 'cancelled replacement sends no write');
-    state.confirmed = true;
-    state.managedError = '需要管理员授权';
-    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
-    assert.equal(root.findByProps({ role: 'alert' }).children.join(''), '需要管理员授权');
+    assert.equal(state.calls.length, 2, 'direct class selection always uses the direct binding endpoint');
+    assert.equal(
+      root.findByProps({ role: 'alert' }).children.join(''),
+      '该班级已有考试端，请管理员先在设备管理中撤销或重新绑定。',
+    );
+    assert.deepEqual(
+      root.findByType(ClassMultiPicker).props.selectedIds,
+      ['c1'],
+      'binding failure keeps the selected class',
+    );
     assert.equal(paired, 1, 'authorization failure must not report successful pairing');
-    state.managedError = '';
+    state.directResult = {
+      ok: false,
+      code: 'DEVICE_IDENTITY_INVALID',
+      error: '无法验证此设备身份，请使用新设备身份或由管理员重新绑定',
+    };
+    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
+    assert.ok(root.findByProps({ className: 'device-pairing__reset' }));
+    await act(async () => root.findByProps({ className: 'device-pairing__reset' }).props.onClick());
+    assert.equal(state.calls.at(-1), 'reset');
+    assert.deepEqual(root.findByType(ClassMultiPicker).props.selectedIds, []);
+    state.directResult = null;
     await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
     assert.equal(paired, 2);
 

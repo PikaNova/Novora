@@ -64,6 +64,14 @@ export function getInstanceId(): string {
   return id;
 }
 
+export function resetInstanceId(): void {
+  try {
+    ls()?.removeItem(INSTANCE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 export const APP_VERSION: string = __APP_VERSION__;
 export const COMMIT_SHA: string = __COMMIT_SHA__;
 
