@@ -152,7 +152,9 @@ test('binding drafts require confirmation, preserve actual binding on rejection,
     state.directResult = null;
 
     state.statusFails = true;
-    await act(async () => events.dispatchEvent(new Event('focus')));
+    await act(async () => {
+      events.dispatchEvent(new Event('focus'));
+    });
     assert.ok(root.findAllByType('strong').some((node) => node.children.join('') === '上次确认：二年级 · 二班'));
     state.statusFails = false;
 
