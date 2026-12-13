@@ -43,7 +43,8 @@ export async function handleDeviceBinding(req: VercelRequest, res: VercelRespons
   const sql = database();
   await ensureTableOnce();
   const school = await sql`SELECT classes, exam_metadata FROM exam_data WHERE id=1`;
-  if (readPairingSettings(school[0]?.exam_metadata).enabled) {
+  const pairing = readPairingSettings(school[0]?.exam_metadata);
+  if (pairing.enabled) {
     res.status(403).json({ ok: false, code: 'PAIRING_REQUIRED', error: '请使用管理员提供的配对码' });
     return;
   }
@@ -61,18 +62,24 @@ export async function handleDeviceBinding(req: VercelRequest, res: VercelRespons
       existing[0].is_management === true ||
       !matchesDeviceSecret(credential, String(existing[0].device_credential_hash)))
   ) {
-    res.status(403).json({ ok: false, error: '无法验证此设备身份，请使用新设备身份或由管理员重新绑定' });
+    res.status(403).json({
+      ok: false,
+      code: 'DEVICE_IDENTITY_INVALID',
+      error: '无法验证此设备身份，请使用新设备身份或由管理员重新绑定',
+    });
     return;
   }
   const occupied =
     await sql`SELECT 1 FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId} LIMIT 1`;
   if (occupied.length) {
-    res.status(409).json({
-      ok: false,
-      code: 'CLASS_DEVICE_EXISTS',
-      error: '该班级已有考试端，请联系管理员在设备管理中撤销或重新绑定。',
-    });
-    return;
+    if (!pairing.allowDirectBindingReplacement) {
+      res.status(409).json({
+        ok: false,
+        code: 'CLASS_DEVICE_EXISTS',
+        error: '该班级已有考试端，请管理员先在设备管理中撤销或重新绑定。',
+      });
+      return;
+    }
   }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
   const now = Date.now();
@@ -84,25 +91,44 @@ export async function handleDeviceBinding(req: VercelRequest, res: VercelRespons
       SELECT ${instanceId}, ${gradeId}, ${classId}, FALSE, FALSE, ${hashDeviceSecret(deviceCredential)}, ${now}
       FROM exam_data WHERE id=1 AND COALESCE(exam_metadata->>'devicePairingCodesEnabled', 'false')<>'true'
         AND classes @> ${JSON.stringify([{ id: classId, gradeId }])}::jsonb
-        AND NOT EXISTS (SELECT 1 FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId})
+        AND (${pairing.allowDirectBindingReplacement} OR NOT EXISTS (
+          SELECT 1 FROM device_instances WHERE class_id=${classId} AND revoked=FALSE AND instance_id<>${instanceId}
+        ))
       ON CONFLICT(instance_id) DO UPDATE SET grade_id=EXCLUDED.grade_id, class_id=EXCLUDED.class_id,
         guest_token_version=device_instances.guest_token_version+1,
         revoked=FALSE, device_credential_hash=EXCLUDED.device_credential_hash, updated_at=EXCLUDED.updated_at
       WHERE device_instances.is_management=FALSE AND device_instances.device_credential_hash=${credential ? hashDeviceSecret(credential) : ''}
       RETURNING instance_id
+     ), replaced AS (
+       UPDATE device_instances SET revoked=TRUE, device_credential_hash='', guest_token_version=guest_token_version+1,
+         temporary_command=NULL, updated_at=${now}
+       WHERE instance_id<>${instanceId} AND revoked=FALSE AND class_id=${classId} AND EXISTS (SELECT 1 FROM bound)
+       RETURNING instance_id
     ), plugins AS (
-      UPDATE classisland_plugin_instances SET grade_id=${gradeId}, class_id=${classId}, updated_at=${now}
-      WHERE viewer_instance_id=${instanceId} AND paired=TRUE AND EXISTS(SELECT 1 FROM bound)
+       UPDATE classisland_plugin_instances SET paired=FALSE, grade_id='', class_id='', pair_token_hash=NULL, pair_expires_at=NULL, updated_at=${now}
+       WHERE viewer_instance_id IN (SELECT instance_id FROM replaced)
       RETURNING plugin_instance_id
+     ), linked AS (
+       UPDATE classisland_plugin_instances SET paired=TRUE, grade_id=${gradeId}, class_id=${classId}, updated_at=${now}
+       WHERE viewer_instance_id=${instanceId} AND paired=TRUE AND EXISTS(SELECT 1 FROM bound)
+       RETURNING plugin_instance_id
+     ), commands AS (
+       UPDATE device_commands SET status='expired', failure_reason='设备重新绑定，原指令已失效'
+       WHERE status IN ('pending','claimed') AND (instance_id IN (SELECT instance_id FROM replaced)
+         OR (instance_id=${instanceId} AND EXISTS(SELECT 1 FROM bound)))
+       RETURNING id
     ) SELECT instance_id FROM bound`,
   ]);
   if (!results[1].length) {
     res.status(409).json({ ok: false, error: '班级已绑定其他设备或配对设置已变化，请刷新后重试' });
     return;
   }
-  res
-    .status(200)
-    .json({ ok: true, deviceCredential, binding: { gradeId, classId, revoked: false, isManagement: false } });
+  res.status(200).json({
+    ok: true,
+    deviceCredential,
+    binding: { gradeId, classId, revoked: false, isManagement: false },
+    replaced: occupied.length > 0,
+  });
 }
 
 export async function handleDevicePair(req: VercelRequest, res: VercelResponse): Promise<void> {

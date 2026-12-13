@@ -64,6 +64,9 @@ function createPgClient(connectionString: string): DbClient {
     connectionTimeoutMillis: 5_000,
     idleTimeoutMillis: 30_000,
   });
+  pool.on('error', (error: Error & { code?: string }) => {
+    console.error('[database] discarded idle PostgreSQL client after error', error.code || error.name);
+  });
   const poolExecutor = pool as unknown as QueryExecutor;
 
   const sql = ((strings: TemplateStringsArray, ...values: unknown[]) =>
@@ -74,9 +77,16 @@ function createPgClient(connectionString: string): DbClient {
     const connectionExecutor = connection as unknown as QueryExecutor;
     try {
       await connection.query('BEGIN');
-      const tx: SqlTx = (strings, ...values) => runQuery(connectionExecutor, strings, values);
+      let transactionTail = Promise.resolve();
+      const tx: SqlTx = (strings, ...values) => {
+        const query = transactionTail.then(() => runQuery(connectionExecutor, strings, values));
+        transactionTail = query.then(() => undefined);
+        return query;
+      };
       const listed = await callback(tx);
-      const results = await Promise.all(listed.map((item) => Promise.resolve(item)));
+      const results: Row[][] = [];
+      for (const item of listed) results.push(await Promise.resolve(item));
+      await transactionTail;
       await connection.query('COMMIT');
       return results;
     } catch (error) {

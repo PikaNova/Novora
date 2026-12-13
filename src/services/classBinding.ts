@@ -1,4 +1,4 @@
-import { getInstanceId } from './telemetry';
+import { getInstanceId, resetInstanceId } from './telemetry';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { runQueued } from './syncQueue';
 import { authHeaders, deviceAuthHeaders } from './auth/session';
@@ -137,6 +137,7 @@ export async function fetchDevicePairingCodes(): Promise<DevicePairingSettings &
   return {
     enabled: source.enabled === true,
     allowDeviceReplacement: source.allowDeviceReplacement === true,
+    allowDirectBindingReplacement: source.allowDirectBindingReplacement === true,
     expiresInMinutes: Number(source.expiresInMinutes) || 10,
     codes: Array.isArray(source.codes) ? (source.codes as DevicePairingCodeInfo[]) : [],
   };
@@ -167,11 +168,15 @@ export async function fetchDevicePairingSettings(): Promise<DevicePairingSetting
     enabled: source.enabled === true,
     expiresInMinutes: Number(source.expiresInMinutes) || 10,
     allowDeviceReplacement: source.allowDeviceReplacement === true,
+    allowDirectBindingReplacement: source.allowDirectBindingReplacement === true,
   };
 }
 
 export async function updateDevicePairingSettings(
-  settings: Omit<DevicePairingSettings, 'allowDeviceReplacement'> & { allowDeviceReplacement?: boolean },
+  settings: Omit<DevicePairingSettings, 'allowDeviceReplacement' | 'allowDirectBindingReplacement'> & {
+    allowDeviceReplacement?: boolean;
+    allowDirectBindingReplacement?: boolean;
+  },
 ): Promise<DevicePairingSettings> {
   const response = await fetchWithTimeout(
     API_URL,
@@ -187,6 +192,7 @@ export async function updateDevicePairingSettings(
   return {
     enabled: source.enabled === true,
     allowDeviceReplacement: source.allowDeviceReplacement === true,
+    allowDirectBindingReplacement: source.allowDirectBindingReplacement === true,
     expiresInMinutes: Number(source.expiresInMinutes) || settings.expiresInMinutes,
   };
 }
@@ -225,7 +231,7 @@ async function sendWithRateLimitRetry(send: () => Promise<Response>): Promise<{ 
 }
 
 export type DeviceBindingSaveResult =
-  { ok: true; replaced: boolean } | { ok: false; conflict?: DeviceSetupConflict; error: string };
+  { ok: true; replaced: boolean } | { ok: false; code?: string; conflict?: DeviceSetupConflict; error: string };
 export type DeviceRoleUpdateResult =
   | { ok: true; binding: DeviceBinding; replaced: boolean }
   | { ok: false; conflict?: DeviceSetupConflict; error: string };
@@ -409,6 +415,19 @@ export function getClassBindingInstanceId(): string {
   return getInstanceId();
 }
 
+export function resetDeviceIdentity(): void {
+  try {
+    localStorage.removeItem(DEVICE_CREDENTIAL_KEY);
+    localStorage.removeItem(BINDING_CACHE_KEY);
+    localStorage.removeItem(CLASS_CHOICE_KEY);
+    localStorage.removeItem(DEVICE_PURPOSE_KEY);
+  } catch {
+    /* cache may be unavailable */
+  }
+  clearPendingManagementSetup();
+  resetInstanceId();
+}
+
 export function getCachedDeviceBinding(): DeviceBinding | null | undefined {
   try {
     if (!getDeviceCredential()) return null;
@@ -468,13 +487,18 @@ export async function saveDeviceBinding(gradeId: string, classId: string): Promi
         conflict,
         error: errorMessage(source, '该班级已绑定其他考试端'),
       };
-    if (!response.ok) return { ok: false, error: errorMessage(source, '班级绑定失败') };
+    if (!response.ok)
+      return {
+        ok: false,
+        code: typeof source.code === 'string' ? source.code : undefined,
+        error: errorMessage(source, '班级绑定失败'),
+      };
     storeDeviceCredential(source.deviceCredential);
     cacheDeviceBinding({ gradeId, classId, revoked: false, isManagement: false });
     clearPendingManagementSetup();
     markClassChoiceConfirmed();
     markDevicePurposeConfirmed();
-    return { ok: true, replaced: false };
+    return { ok: true, replaced: source.replaced === true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : '班级绑定失败，请检查网络后重试' };
   }

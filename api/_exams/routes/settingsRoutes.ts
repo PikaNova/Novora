@@ -38,16 +38,18 @@ export async function handleDevicePairingSettings(req: VercelRequest, res: Verce
   const enabled = req.body?.enabled;
   const minutes = req.body?.expiresInMinutes;
   const allowReplacement = req.body?.allowDeviceReplacement;
+  const allowDirectBindingReplacement = req.body?.allowDirectBindingReplacement;
   if (
     typeof enabled !== 'boolean' ||
     (allowReplacement !== undefined && typeof allowReplacement !== 'boolean') ||
+    (allowDirectBindingReplacement !== undefined && typeof allowDirectBindingReplacement !== 'boolean') ||
     (minutes !== undefined &&
       (typeof minutes !== 'number' ||
         !Number.isInteger(minutes) ||
         minutes < MIN_PAIRING_MINUTES ||
         minutes > MAX_PAIRING_MINUTES))
   ) {
-    res.status(400).json({ ok: false, error: '配对开关必须为布尔值，有效期需为 1–1440 分钟的整数' });
+    res.status(400).json({ ok: false, error: '配对开关和替换设置必须为布尔值，有效期需为 1–1440 分钟的整数' });
     return;
   }
   if (!(await acquireWriteSlotOrReject(req, res))) return;
@@ -58,7 +60,8 @@ export async function handleDevicePairingSettings(req: VercelRequest, res: Verce
       UPDATE exam_data
       SET exam_metadata=COALESCE(exam_metadata, '{}'::jsonb) || jsonb_build_object('devicePairingCodesEnabled', ${enabled}::boolean)
             || CASE WHEN ${minutes !== undefined} THEN jsonb_build_object('devicePairingCodeMinutes', ${minutes ?? 10}::integer) ELSE '{}'::jsonb END
-            || CASE WHEN ${allowReplacement !== undefined} THEN jsonb_build_object('devicePairingAllowReplacement', ${allowReplacement ?? false}::boolean) ELSE '{}'::jsonb END,
+            || CASE WHEN ${allowReplacement !== undefined} THEN jsonb_build_object('devicePairingAllowReplacement', ${allowReplacement ?? false}::boolean) ELSE '{}'::jsonb END
+            || CASE WHEN ${allowDirectBindingReplacement !== undefined} THEN jsonb_build_object('deviceBindingAllowReplacement', ${allowDirectBindingReplacement ?? false}::boolean) ELSE '{}'::jsonb END,
           updated_at=GREATEST(${now}::BIGINT, updated_at + 1)
       WHERE id=1
       RETURNING exam_metadata
@@ -75,6 +78,7 @@ export async function handleDevicePairingSettings(req: VercelRequest, res: Verce
     enabled,
     expiresInMinutes: minutes,
     allowDeviceReplacement: allowReplacement,
+    allowDirectBindingReplacement,
   });
   res.status(200).json({ ok: true, ...readPairingSettings(rows[0].exam_metadata) });
 }

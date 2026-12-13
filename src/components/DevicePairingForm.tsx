@@ -5,16 +5,16 @@ import {
   fetchDeviceBindingOptions,
   fetchDevicePairingSettings,
   getCachedDeviceBinding,
-  setupManagedDevice,
+  resetDeviceIdentity,
   type DeviceBinding,
 } from '../services/classBinding';
 import ClassMultiPicker from './ClassMultiPicker';
 import InlineSelect from './InlineSelect';
-import { confirmDialog } from '../services/appDialog';
 import { getAppSettings, updateExamSettings } from '../utils/appSettings';
 import type { SchoolClass, SchoolGrade } from '../types/school';
 import { sortedClasses, sortedGrades } from '../utils/classSettings';
 import '../styles/device-pairing.css';
+import { RefreshCw } from 'lucide-react';
 const EMPTY_GRADES: SchoolGrade[] = [];
 const EMPTY_CLASSES: SchoolClass[] = [];
 
@@ -49,6 +49,7 @@ export default function DevicePairingForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [choiceBusy, setChoiceBusy] = useState(false);
+  const [identityResetRequired, setIdentityResetRequired] = useState(false);
 
   useEffect(() => {
     if (mode !== 'loading') onModeChange?.(mode);
@@ -127,49 +128,32 @@ export default function DevicePairingForm({
     setChoiceBusy(true);
     setBindingClassId(classId);
     setError('');
-    const replace = async () => {
-      if (
-        !(await confirmDialog({
-          title: '该班级已绑定其他设备',
-          message:
-            '继续后将解除原考试端及其 ClassIsland 配对，并将当前设备设为该班级的新考试端。此操作需要登录有该班级设备绑定权限的管理员账号。',
-          tone: 'warning',
-          confirmLabel: '解除旧设备并绑定本机',
-        }))
-      )
-        return false;
-      const result = await setupManagedDevice({
-        bindManagement: false,
-        gradeId: target.gradeId,
-        classId: target.id,
-        replaceExisting: true,
-      });
-      if (result.conflict) throw new Error('班级绑定状态已变化，请刷新后重试');
-      return true;
-    };
+    setIdentityResetRequired(false);
+    let paired = false;
     try {
-      if (occupiedClassIds.includes(classId)) {
-        if (!(await replace())) return;
-      } else {
-        const result = await saveDeviceBinding(target.gradeId, target.id);
-        if (!result.ok) {
-          const options = await fetchDeviceBindingOptions().catch(() => {
-            throw new Error(result.error);
-          });
-          setOccupiedClassIds(options.occupiedClassIds);
-          if (!options.occupiedClassIds.includes(classId)) throw new Error(result.error);
-          if (!(await replace())) return;
-        }
+      const result = await saveDeviceBinding(target.gradeId, target.id);
+      if (!result.ok) {
+        if (result.code === 'DEVICE_IDENTITY_INVALID') setIdentityResetRequired(true);
+        throw new Error(result.error);
       }
       setClassId(target.id);
       setOccupiedClassIds((current) => current.filter((id) => id !== target.id));
+      paired = true;
       onPaired({ gradeId: target.gradeId, classId: target.id, revoked: false, isManagement: false });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '班级绑定失败');
     } finally {
       setChoiceBusy(false);
-      setBindingClassId('');
+      if (paired) setBindingClassId('');
     }
+  };
+
+  const handleIdentityReset = () => {
+    resetDeviceIdentity();
+    setIdentityResetRequired(false);
+    setBindingClassId('');
+    setClassId('');
+    setError('设备身份已重置，请重新选择班级。');
   };
 
   if (mode === 'loading')
@@ -206,6 +190,7 @@ export default function DevicePairingForm({
               disabled={choiceBusy}
               onChange={(value) => {
                 setGradeId(value);
+                setBindingClassId('');
                 setClassId('');
                 updateExamSettings({ selectedGradeId: value, selectedClassId: '' });
               }}
@@ -224,7 +209,10 @@ export default function DevicePairingForm({
                   className={gradeId === grade.id ? 'is-selected' : ''}
                   key={grade.id}
                   disabled={choiceBusy}
-                  onClick={() => setGradeId(grade.id)}
+                  onClick={() => {
+                    setGradeId(grade.id);
+                    setBindingClassId('');
+                  }}
                 >
                   {grade.name}
                 </button>
@@ -253,6 +241,12 @@ export default function DevicePairingForm({
           <p role="alert" className="device-pairing__error">
             {error}
           </p>
+        )}
+        {identityResetRequired && (
+          <button type="button" className="device-pairing__reset" onClick={handleIdentityReset} disabled={choiceBusy}>
+            <RefreshCw size={15} aria-hidden="true" />
+            使用新设备身份重试
+          </button>
         )}
       </div>
     );

@@ -161,6 +161,38 @@
   color: #ff9f9a;
   font-size: 13px;
 }
+.device-pairing__reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: fit-content;
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid rgba(89, 159, 217, 0.62);
+  border-radius: 7px;
+  background: rgba(38, 93, 133, 0.2);
+  color: #bfe4ff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+.device-pairing__reset:hover:not(:disabled) {
+  border-color: #70b7ee;
+  background: rgba(48, 117, 166, 0.34);
+}
+.device-pairing__reset:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.device-pairing__reset:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .device-pairing--legacy .class-picker {
   max-height: min(360px, 45dvh);
   overflow-y: auto;
