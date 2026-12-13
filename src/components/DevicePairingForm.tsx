@@ -173,7 +173,11 @@ export default function DevicePairingForm({
       statusLabel: occupiedClassIds.includes(item.id) ? '已绑定' : undefined,
     }));
     return (
-      <div className={variant === 'settings' ? 'set-fieldset' : 'welcome-class-options'}>
+      <div
+        className={
+          variant === 'settings' ? 'set-fieldset device-pairing--class' : 'welcome-class-options device-pairing--class'
+        }
+      >
         <div className={variant === 'settings' ? 'set-row' : 'welcome-class-step'}>
           <span className={variant === 'settings' ? 'set-label' : undefined}>
             {variant === 'settings' ? '年级' : '1. 选择年级'}
@@ -272,20 +276,22 @@ export default function DevicePairingForm({
     >
       <p>输入管理员提供的 6 位数字配对码，也可直接粘贴。</p>
       <div className="device-pairing__entry">
-        <div className="device-pairing__entry-head">
-          <label htmlFor={`${id}-paste`}>设备配对码</label>
-          <span aria-live="polite">{busy ? '正在验证…' : `${code.length}/6`}</span>
-        </div>
-        <div
-          className={`device-pairing__slots${busy ? ' is-validating' : ''}`}
-          aria-hidden="true"
-          onClick={() => inputRef.current?.focus()}
-        >
-          {Array.from({ length: 6 }, (_, index) => (
-            <span key={index} className={index === code.length && !busy ? 'is-current' : ''}>
-              {code[index] ?? ''}
-            </span>
-          ))}
+        <div className="device-pairing__entry-copy">
+          <div className="device-pairing__entry-head">
+            <label htmlFor={`${id}-paste`}>设备配对码</label>
+            <span aria-live="polite">{busy ? '正在验证…' : `${code.length}/6`}</span>
+          </div>
+          <div
+            className={`device-pairing__slots${busy ? ' is-validating' : ''}`}
+            aria-hidden="true"
+            onClick={() => inputRef.current?.focus()}
+          >
+            {Array.from({ length: 6 }, (_, index) => (
+              <span key={index} className={index === code.length && !busy ? 'is-current' : ''}>
+                {code[index] ?? ''}
+              </span>
+            ))}
+          </div>
         </div>
         <input
           ref={inputRef}

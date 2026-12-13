@@ -55,6 +55,7 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
   }, []);
 
   useEffect(() => {
+    if (enabled === false) return undefined;
     mounted.current = true;
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
@@ -65,7 +66,7 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
     };
-  }, [refresh]);
+  }, [enabled, refresh]);
 
   const visibleClasses = sortedClasses(classes, gradeId);
   const options = visibleClasses.map((item) => ({
@@ -126,6 +127,8 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
     selectedCodes.length > 0 &&
     selectedCodes.every((item) => !item.disabled && !item.consumedAt && item.expiresAt > now);
 
+  if (enabled !== true) return null;
+
   return (
     <section className="device-code-manager" aria-labelledby="device-code-manager-title">
       <header className="device-code-manager__heading">
@@ -144,7 +147,6 @@ export default function DevicePairingCodePanel({ grades, classes }: { grades: Sc
           <RefreshCw size={15} />
         </button>
       </header>
-      {enabled === false && <p>配对码已关闭，教室端可直接选择班级绑定。在系统设置中开启后，可在此批量生成。</p>}
       <fieldset disabled={!enabled || busy} className="device-code-manager__fieldset">
         <div className="device-code-manager__selector">
           <label>
