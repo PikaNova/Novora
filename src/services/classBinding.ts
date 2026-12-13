@@ -374,7 +374,6 @@ export async function updateDeviceRole(input: {
       return {
         ok: false,
         conflict,
-        code: 'CLASS_DEVICE_EXISTS',
         error: errorMessage(source, '该班级已有考试端'),
       };
     if (!response.ok) return { ok: false, error: errorMessage(source, '设备角色转换失败') };
