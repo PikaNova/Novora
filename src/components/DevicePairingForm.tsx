@@ -7,6 +7,7 @@ import {
   fetchCurrentDeviceBinding,
   cacheDeviceBinding,
   getCachedDeviceBinding,
+  resetStaleDeviceIdentity,
   type DeviceBinding,
   type DeviceBindingStatus,
 } from '../services/classBinding';
@@ -239,7 +240,16 @@ export default function DevicePairingForm({
     setChoiceBusy(true);
     setError('');
     try {
-      const result = await saveDeviceBinding(target.gradeId, target.id);
+      let result = await saveDeviceBinding(target.gradeId, target.id);
+      if (!result.ok && result.code === 'DEVICE_IDENTITY_INVALID') {
+        resetStaleDeviceIdentity();
+        updateExamSettings({ selectedGradeId: '', selectedClassId: '' });
+        confirmedRef.current = null;
+        setConfirmedBinding(null);
+        setConfirmedNames({ gradeName: '', className: '' });
+        setSyncState('confirmed');
+        result = await saveDeviceBinding(target.gradeId, target.id);
+      }
       if (!active.current) return;
       if (result.ok) {
         completeBinding(result.binding);
@@ -256,7 +266,7 @@ export default function DevicePairingForm({
       ) {
         completeBinding(status.binding);
       } else if (result.code === 'DEVICE_IDENTITY_INVALID') {
-        setError('无法验证此设备身份，请由管理员处理旧绑定后重试。');
+        setError('设备登记未完成，请刷新页面后重试。');
       } else if (result.uncertain && !status) {
         setError('绑定结果暂时无法确认，请刷新状态后再试。');
       } else {
@@ -280,7 +290,7 @@ export default function DevicePairingForm({
         <small>本机当前绑定</small>
         <strong>
           {syncState === 'identity-invalid'
-            ? '设备身份无法验证'
+            ? '需要重新登记本机'
             : confirmedBinding?.revoked
               ? '原绑定已被撤销'
               : bindingLabel
@@ -293,7 +303,7 @@ export default function DevicePairingForm({
         </strong>
         <span>
           {syncState === 'identity-invalid'
-            ? '请由管理员处理旧绑定后重试。'
+            ? '选择班级或输入配对码即可完成登记。'
             : syncState === 'stale'
               ? '暂未同步，请刷新后确认。'
               : refreshing

@@ -526,7 +526,7 @@ export default function WelcomePage() {
               {remoteBinding?.revoked
                 ? '此设备已被管理员删除，请重新选择设备用途。'
                 : pairingMode === 'class'
-                  ? '选择年级和班级，再确认绑定。当前绑定与待绑定班级会分别显示。'
+                  ? '选择年级和班级即可绑定；空白班级可直接绑定。'
                   : pairingMode === 'code'
                     ? '请输入管理员提供的配对码完成绑定。'
                     : '正在读取绑定方式…'}

@@ -97,9 +97,8 @@ export async function handleDeviceBinding(req: VercelRequest, res: VercelRespons
     await sql`SELECT is_management, device_credential_hash, revoked FROM device_instances WHERE instance_id=${instanceId}`;
   if (
     existing[0] &&
-    (existing[0].revoked === true ||
-      existing[0].is_management === true ||
-      !matchesDeviceSecret(credential, String(existing[0].device_credential_hash)))
+    (existing[0].is_management === true ||
+      (existing[0].revoked !== true && !matchesDeviceSecret(credential, String(existing[0].device_credential_hash))))
   ) {
     res.status(403).json({
       ok: false,
@@ -136,7 +135,8 @@ export async function handleDeviceBinding(req: VercelRequest, res: VercelRespons
       ON CONFLICT(instance_id) DO UPDATE SET grade_id=EXCLUDED.grade_id, class_id=EXCLUDED.class_id,
         guest_token_version=device_instances.guest_token_version+1,
         revoked=FALSE, device_credential_hash=EXCLUDED.device_credential_hash, updated_at=EXCLUDED.updated_at
-      WHERE device_instances.is_management=FALSE AND device_instances.device_credential_hash=${credential ? hashDeviceSecret(credential) : ''}
+      WHERE device_instances.is_management=FALSE
+        AND (device_instances.revoked=TRUE OR device_instances.device_credential_hash=${credential ? hashDeviceSecret(credential) : ''})
       RETURNING instance_id
      ), replaced AS (
        UPDATE device_instances SET revoked=TRUE, device_credential_hash='', guest_token_version=guest_token_version+1,

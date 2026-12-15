@@ -1974,12 +1974,18 @@ test('legacy class selection: occupied markers and authenticated class switches 
 test('direct class selection: public names only, credential protection, independent replacement policy and enabled guard', async () => {
   await seedExam({
     grades: [{ id: 'g1', name: '一年级' }],
-    classes: [{ id: 'c1', gradeId: 'g1', name: '一班', secret: 'private' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1', name: '一班', secret: 'private' },
+      { id: 'c2', gradeId: 'g1', name: '二班' },
+    ],
   });
   const options = makeRes();
   await handleDeviceBindingOptions(makeTopLevelReq('GET', {}, {}, { instanceId: 'new-classroom' }), options.res);
   assert.equal(options.calls.statusCode, 200);
-  assert.deepEqual(options.calls.body.classes, [{ id: 'c1', gradeId: 'g1', name: '一班' }]);
+  assert.deepEqual(options.calls.body.classes, [
+    { id: 'c1', gradeId: 'g1', name: '一班' },
+    { id: 'c2', gradeId: 'g1', name: '二班' },
+  ]);
   assert.deepEqual(options.calls.body.occupiedClassIds, []);
   const first = makeRes();
   await releaseWriteSlot();
@@ -2034,6 +2040,19 @@ test('direct class selection: public names only, credential protection, independ
     [{ paired: false, grade_id: '', class_id: '', pair_token_hash: null }],
   );
   assert.equal((await database()`SELECT status FROM device_commands WHERE id='direct-command'`)[0].status, 'expired');
+  await releaseWriteSlot();
+  const revokedRebind = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-one', gradeId: 'g1', classId: 'c2' }),
+    revokedRebind.res,
+  );
+  assert.equal(revokedRebind.calls.statusCode, 200, 'a revoked old device can enroll into a blank class');
+  assert.ok(revokedRebind.calls.body.deviceCredential);
+  assert.notEqual(revokedRebind.calls.body.deviceCredential, first.calls.body.deviceCredential);
+  assert.equal(revokedRebind.calls.body.replaced, false);
+  assert.deepEqual(await database()`SELECT class_id, revoked FROM device_instances WHERE instance_id='direct-one'`, [
+    { class_id: 'c2', revoked: false },
+  ]);
   await releaseWriteSlot();
   await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), makeRes().res);
   const blocked = makeRes();

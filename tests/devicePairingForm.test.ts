@@ -23,6 +23,7 @@ const state = {
   },
   statusAfterSave: null as null | { gradeId: string; classId: string; revoked: boolean },
   statusFails: false,
+  identityInvalid: false,
   directResult: null as null | { ok: false; code?: string; uncertain?: boolean; error: string },
   calls: [] as string[],
   settingsUpdates: [] as Array<{ selectedGradeId: string; selectedClassId: string }>,
@@ -37,8 +38,9 @@ registerHooks({
          export const fetchDevicePairingSettings=async()=>({enabled:s.enabled,allowDirectBindingReplacement:true});
          export const fetchCurrentDeviceBinding=async()=>{if(s.statusFails)throw new Error("offline");return s.binding?{state:"confirmed",binding:s.binding,gradeName:"",className:""}:{state:"unbound",binding:null}};
          export const cacheDeviceBinding=(binding)=>{s.binding=binding};
+         export const resetStaleDeviceIdentity=()=>{s.calls.push('reset')};
          export const fetchDeviceBindingOptions=async()=>({grades:${JSON.stringify(grades)},classes:${JSON.stringify(classes)},occupiedClassIds:s.occupiedClassIds});
-         export const saveDeviceBinding=async(gradeId,classId)=>{s.calls.push('direct');if(s.statusAfterSave)s.binding=s.statusAfterSave;return s.directResult ?? {ok:true,binding:{gradeId,classId,revoked:false}}};
+         export const saveDeviceBinding=async(gradeId,classId)=>{s.calls.push('direct');if(s.identityInvalid){s.identityInvalid=false;return {ok:false,code:'DEVICE_IDENTITY_INVALID',error:'无法验证此设备身份'}};if(s.statusAfterSave)s.binding=s.statusAfterSave;return s.directResult ?? {ok:true,binding:{gradeId,classId,revoked:false}}};
          export const pairDeviceWithCode=async()=>{s.calls.push('code');return {binding:{gradeId:'g1',classId:'c1',revoked:false}}};`
         : specifier.endsWith('/utils/appSettings') || specifier.endsWith('/utils/appSettings.js')
           ? `const s=globalThis.__legacyPairingTest; export const getAppSettings=()=>({exam:{selectedGradeId:'g2',selectedClassId:'c2'}}); export const updateExamSettings=(value)=>s.settingsUpdates.push(value);`
@@ -117,22 +119,16 @@ test('class selection binds immediately, shows the confirmed binding on failure,
     assert.equal(paired, 1, 'authorization failure must not report successful pairing');
     assert.equal(root.findByProps({ role: 'alert' }).findByType('span').children.join(''), '当前绑定：二年级 · 二班');
     assert.deepEqual(state.settingsUpdates, [], 'failed binding must preserve the previous exam settings');
-    state.directResult = {
-      ok: false,
-      code: 'DEVICE_IDENTITY_INVALID',
-      error: '无法验证此设备身份，请使用新设备身份或由管理员重新绑定',
-    };
-    state.binding = null;
-    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
-    assert.equal(
-      root.findByProps({ role: 'alert' }).findByType('p').children.join(''),
-      '无法验证此设备身份，请由管理员处理旧绑定后重试。',
-    );
-    assert.equal(root.findAllByProps({ className: 'device-pairing__reset' }).length, 0);
-    assert.equal(root.findByType(ClassMultiPicker).props.selectedIds.length, 0);
     state.directResult = null;
+    state.identityInvalid = true;
+    state.binding = null;
+    const callsBeforeReset = state.calls.length;
     await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
-    assert.equal(paired, 2);
+    assert.deepEqual(state.calls.slice(callsBeforeReset), ['direct', 'reset', 'direct']);
+    assert.equal(paired, 2, 'a stale identity is replaced automatically and binding succeeds');
+    assert.equal(root.findAllByProps({ role: 'alert' }).length, 0);
+    assert.equal(root.findAllByProps({ className: 'device-pairing__reset' }).length, 0);
+    assert.deepEqual(root.findByType(ClassMultiPicker).props.selectedIds, ['c1']);
 
     await act(async () => root.findByType(InlineSelect).props.onChange('g2'));
     state.directResult = { ok: false, uncertain: true, error: 'timeout' };
