@@ -577,7 +577,10 @@
   box-shadow: 0 24px 72px rgba(0, 0, 0, 0.48);
 }
 .welcome-class-dialog:has(.device-pairing--class) {
-  width: min(760px, 100%);
+  width: min(820px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow: clip;
+  touch-action: pan-x;
 }
 .welcome-class-dialog:has(.device-pairing--code) {
   width: min(900px, calc(100vw - 40px));
@@ -1084,4 +1087,25 @@
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+@media (max-height: 640px) {
+  .welcome-class-dialog:has(.device-pairing--class) {
+    padding: 14px 18px;
+  }
+  .welcome-class-dialog:has(.device-pairing--class) > p {
+    margin: 5px 0 10px;
+  }
+  .welcome-class-dialog:has(.device-pairing--class) .device-pairing--class {
+    gap: 10px;
+  }
+  .welcome-class-dialog:has(.device-pairing--class) .device-pairing__binding-status {
+    padding: 8px 12px;
+  }
+  .welcome-class-dialog:has(.device-pairing--class) .device-pairing__selection {
+    gap: 10px;
+  }
+  .welcome-class-dialog:has(.device-pairing--class) .class-picker__groups section > div {
+    grid-template-rows: repeat(2, 56px);
+  }
 }

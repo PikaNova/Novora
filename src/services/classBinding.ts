@@ -1,4 +1,4 @@
-import { getInstanceId, resetInstanceId } from './telemetry';
+import { getInstanceId } from './telemetry';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { runQueued } from './syncQueue';
 import { authHeaders, deviceAuthHeaders } from './auth/session';
@@ -75,7 +75,10 @@ export async function pairDeviceWithCode(code: string): Promise<{ binding: Devic
     15_000,
   );
   const source = asRecord(await response.json().catch(() => null));
-  if (!response.ok) throw new Error(errorMessage(source, '设备配对失败'));
+  if (!response.ok) {
+    if (source.code === 'DEVICE_IDENTITY_INVALID') throw new Error('无法验证此设备身份，请由管理员处理旧绑定后重试。');
+    throw new Error(errorMessage(source, '设备配对失败'));
+  }
   const binding = parseDeviceBinding(source.binding);
   if (!binding || binding.revoked || binding.isManagement || !binding.classId)
     throw new Error('服务器返回了无效的设备配对信息');
@@ -442,19 +445,6 @@ export function clearDevicePurposeConfirmation(): void {
 
 export function getClassBindingInstanceId(): string {
   return getInstanceId();
-}
-
-export function resetDeviceIdentity(): void {
-  try {
-    localStorage.removeItem(DEVICE_CREDENTIAL_KEY);
-    localStorage.removeItem(BINDING_CACHE_KEY);
-    localStorage.removeItem(CLASS_CHOICE_KEY);
-    localStorage.removeItem(DEVICE_PURPOSE_KEY);
-  } catch {
-    /* cache may be unavailable */
-  }
-  clearPendingManagementSetup();
-  resetInstanceId();
 }
 
 export function getCachedDeviceBinding(): DeviceBinding | null | undefined {

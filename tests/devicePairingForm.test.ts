@@ -39,7 +39,6 @@ registerHooks({
          export const cacheDeviceBinding=(binding)=>{s.binding=binding};
          export const fetchDeviceBindingOptions=async()=>({grades:${JSON.stringify(grades)},classes:${JSON.stringify(classes)},occupiedClassIds:s.occupiedClassIds});
          export const saveDeviceBinding=async(gradeId,classId)=>{s.calls.push('direct');if(s.statusAfterSave)s.binding=s.statusAfterSave;return s.directResult ?? {ok:true,binding:{gradeId,classId,revoked:false}}};
-         export const resetDeviceIdentity=()=>{s.calls.push('reset');s.binding=null};
          export const pairDeviceWithCode=async()=>{s.calls.push('code');return {binding:{gradeId:'g1',classId:'c1',revoked:false}}};`
         : specifier.endsWith('/utils/appSettings') || specifier.endsWith('/utils/appSettings.js')
           ? `const s=globalThis.__legacyPairingTest; export const getAppSettings=()=>({exam:{selectedGradeId:'g2',selectedClassId:'c2'}}); export const updateExamSettings=(value)=>s.settingsUpdates.push(value);`
@@ -58,7 +57,7 @@ const { default: DevicePairingForm } = await import('../src/components/DevicePai
 const { default: ClassMultiPicker } = await import('../src/components/ClassMultiPicker.js');
 const { default: InlineSelect } = await import('../src/components/InlineSelect.js');
 
-test('binding drafts require confirmation, preserve actual binding on rejection, reconcile uncertain results and retain code pairing', async () => {
+test('class selection binds immediately, shows the confirmed binding on failure, and retains code pairing', async () => {
   const originalWindow = globalThis.window;
   const originalDocument = globalThis.document;
   const events = new EventTarget();
@@ -86,9 +85,7 @@ test('binding drafts require confirmation, preserve actual binding on rejection,
     assert.ok(root.findByProps({ placeholder: '搜索年级或班级' }));
     assert.equal(root.findByType(ClassMultiPicker).props.gradeId, 'g1');
     await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
-    assert.deepEqual(state.calls, [], 'choosing a class only changes the draft');
-    await act(async () => root.findByProps({ className: 'device-pairing__submit' }).props.onClick());
-    assert.deepEqual(state.calls, ['direct']);
+    assert.deepEqual(state.calls, ['direct'], 'choosing a class binds immediately');
     assert.equal(paired, 1);
 
     state.binding = { gradeId: 'g2', classId: 'c2', revoked: false };
@@ -96,22 +93,17 @@ test('binding drafts require confirmation, preserve actual binding on rejection,
     state.occupiedClassIds = ['c1'];
     root = await render('settings');
     assert.equal(root.findByType(InlineSelect).props.value, 'g2', 'retain the previous local grade');
-    assert.deepEqual(root.findByType(ClassMultiPicker).props.selectedIds, [], 'current binding is separate from draft');
+    assert.deepEqual(root.findByType(ClassMultiPicker).props.selectedIds, ['c2'], 'show the current binding');
     await act(async () => root.findByType(InlineSelect).props.onChange('g1'));
-    assert.deepEqual(
-      root.findByType(ClassMultiPicker).props.selectedIds,
-      [],
-      'changing grades clears the previous class selection',
-    );
+    assert.deepEqual(root.findByType(ClassMultiPicker).props.selectedIds, ['c2'], 'show the confirmed binding');
     assert.deepEqual(state.settingsUpdates, [], 'changing grades must not alter confirmed exam settings');
-    assert.equal(root.findByType(ClassMultiPicker).props.options[0].statusLabel, '其他设备已绑定');
+    assert.equal(root.findByType(ClassMultiPicker).props.options[0].statusLabel, '点击后替换旧设备');
     state.directResult = {
       ok: false,
       code: 'CLASS_DEVICE_EXISTS',
       error: '该班级已有考试端，请管理员先在设备管理中撤销或重新绑定。',
     };
     await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
-    await act(async () => root.findByProps({ className: 'device-pairing__submit' }).props.onClick());
     assert.equal(state.calls.length, 2, 'direct class selection always uses the direct binding endpoint');
     assert.equal(
       root.findByProps({ role: 'alert' }).findByType('p').children.join(''),
@@ -119,11 +111,11 @@ test('binding drafts require confirmation, preserve actual binding on rejection,
     );
     assert.deepEqual(
       root.findByType(ClassMultiPicker).props.selectedIds,
-      ['c1'],
-      'binding failure keeps the selected class',
+      ['c2'],
+      'binding failure keeps the actual class selected',
     );
     assert.equal(paired, 1, 'authorization failure must not report successful pairing');
-    assert.equal(root.findByProps({ role: 'alert' }).findByType('span').children.join(''), '本机仍绑定：二年级 · 二班');
+    assert.equal(root.findByProps({ role: 'alert' }).findByType('span').children.join(''), '当前绑定：二年级 · 二班');
     assert.deepEqual(state.settingsUpdates, [], 'failed binding must preserve the previous exam settings');
     state.directResult = {
       ok: false,
@@ -131,21 +123,21 @@ test('binding drafts require confirmation, preserve actual binding on rejection,
       error: '无法验证此设备身份，请使用新设备身份或由管理员重新绑定',
     };
     state.binding = null;
-    await act(async () => root.findByProps({ className: 'device-pairing__submit' }).props.onClick());
-    assert.ok(root.findByProps({ className: 'device-pairing__reset' }));
-    await act(async () => root.findByProps({ className: 'device-pairing__reset' }).props.onClick());
-    assert.equal(state.calls.at(-1), 'reset');
-    assert.deepEqual(root.findByType(ClassMultiPicker).props.selectedIds, []);
+    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
+    assert.equal(
+      root.findByProps({ role: 'alert' }).findByType('p').children.join(''),
+      '无法验证此设备身份，请由管理员处理旧绑定后重试。',
+    );
+    assert.equal(root.findAllByProps({ className: 'device-pairing__reset' }).length, 0);
+    assert.equal(root.findByType(ClassMultiPicker).props.selectedIds.length, 0);
     state.directResult = null;
     await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
-    await act(async () => root.findByProps({ className: 'device-pairing__submit' }).props.onClick());
     assert.equal(paired, 2);
 
     await act(async () => root.findByType(InlineSelect).props.onChange('g2'));
-    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c2']));
     state.directResult = { ok: false, uncertain: true, error: 'timeout' };
     state.statusAfterSave = { gradeId: 'g2', classId: 'c2', revoked: false };
-    await act(async () => root.findByProps({ className: 'device-pairing__submit' }).props.onClick());
+    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c2']));
     assert.equal(paired, 3, 'authenticated target binding resolves a lost response as success');
     assert.equal(root.findAllByProps({ role: 'alert' }).length, 0);
     state.statusAfterSave = null;
@@ -159,15 +151,10 @@ test('binding drafts require confirmation, preserve actual binding on rejection,
     state.statusFails = false;
 
     await act(async () => root.findByType(InlineSelect).props.onChange('g1'));
-    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
     state.directResult = { ok: false, uncertain: true, error: 'timeout' };
     state.statusFails = true;
-    await act(async () => root.findByProps({ className: 'device-pairing__submit' }).props.onClick());
-    assert.equal(
-      root.findByProps({ className: 'device-pairing__submit' }).props.disabled,
-      true,
-      'an unconfirmed result must be refreshed before another submission',
-    );
+    await act(async () => root.findByType(ClassMultiPicker).props.onChange(['c1']));
+    assert.equal(root.findByProps({ role: 'alert' }).findByType('span').children.join(''), '当前绑定暂时无法确认');
     state.statusFails = false;
     state.directResult = null;
 

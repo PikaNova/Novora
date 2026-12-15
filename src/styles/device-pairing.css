@@ -161,38 +161,6 @@
   color: #ff9f9a;
   font-size: 13px;
 }
-.device-pairing__reset {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  width: fit-content;
-  min-height: 34px;
-  padding: 6px 11px;
-  border: 1px solid rgba(89, 159, 217, 0.62);
-  border-radius: 7px;
-  background: rgba(38, 93, 133, 0.2);
-  color: #bfe4ff;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  cursor: pointer;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    transform 150ms ease;
-}
-.device-pairing__reset:hover:not(:disabled) {
-  border-color: #70b7ee;
-  background: rgba(48, 117, 166, 0.34);
-}
-.device-pairing__reset:active:not(:disabled) {
-  transform: translateY(1px);
-}
-.device-pairing__reset:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 .device-pairing--legacy .class-picker {
   max-height: min(360px, 45dvh);
   overflow-y: auto;
@@ -504,10 +472,10 @@
 .device-code-manager {
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   grid-template-areas:
-    "heading heading"
-    "create list"
-    "error list"
-    "batch list";
+    'heading heading'
+    'create list'
+    'error list'
+    'batch list';
   align-items: start;
   column-gap: 18px;
   row-gap: 14px;
@@ -855,30 +823,6 @@
   background: rgba(73, 169, 232, 0.2);
   box-shadow: inset 0 0 0 1px rgba(115, 200, 255, 0.3);
 }
-.device-pairing__actions {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  padding-top: 16px;
-  border-top: 1px solid rgba(128, 155, 175, 0.2);
-}
-.device-pairing__target {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.device-pairing__target svg {
-  flex: none;
-  color: #73c8ff;
-}
-.device-pairing__actions .device-pairing__policy {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: #edbf7e;
-}
 .device-pairing__sync-warning {
   color: #edbf7e;
   font-size: 13px;
@@ -905,34 +849,6 @@
 .device-pairing__feedback .device-pairing__error > span {
   color: #bbcbd6;
   font-size: 12px;
-}
-.device-pairing__action-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.device-pairing__action-buttons > button,
-.device-pairing__reset {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 42px;
-  padding: 10px 16px;
-  border: 1px solid rgba(128, 155, 175, 0.3);
-  border-radius: 7px;
-  background: rgba(128, 155, 175, 0.08);
-  color: inherit;
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-}
-.device-pairing__action-buttons .device-pairing__submit {
-  background: #287fba;
-  border-color: #439dd9;
-  color: #fff;
-  font-weight: 700;
 }
 .device-pairing--class button:disabled,
 .device-pairing__binding-status button:disabled {
@@ -977,17 +893,6 @@
   .device-pairing__refresh > span {
     display: none;
   }
-  .device-pairing__actions {
-    position: sticky;
-    bottom: -20px;
-    z-index: 2;
-    margin: 0 -4px;
-    padding: 14px 4px 8px;
-    background: #121a25;
-  }
-  .device-pairing__action-buttons .device-pairing__submit {
-    flex: 1 1 100%;
-  }
   .device-pairing--class .class-picker__groups section > div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1000,5 +905,40 @@
 @media (prefers-reduced-motion: reduce) {
   .device-pairing__refresh .is-spinning {
     animation: none;
+  }
+}
+
+/* Browse classes sideways so the bound status and feedback stay in view. */
+.device-pairing--class .class-picker__groups section > div {
+  grid-template-columns: none;
+  grid-template-rows: repeat(2, 70px);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(130px, 1fr);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 3px 3px 8px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+.device-pairing--class .class-picker__groups section > div > button {
+  min-height: 0;
+  scroll-snap-align: start;
+}
+.device-pairing--class .device-pairing__feedback:empty {
+  display: none;
+}
+.device-pairing--settings .device-pairing__selection {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.device-pairing--settings .device-pairing__grades {
+  grid-template-columns: max-content minmax(0, 220px);
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 620px) {
+  .device-pairing--class .class-picker__groups section > div {
+    grid-template-rows: repeat(2, 62px);
+    grid-auto-columns: minmax(116px, 1fr);
   }
 }
