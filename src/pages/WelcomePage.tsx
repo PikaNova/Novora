@@ -77,7 +77,6 @@ export default function WelcomePage() {
   useEffect(() => {
     const requirePairing = () => {
       setRemoteBinding({ gradeId: '', classId: '', revoked: true, isManagement: false });
-      setClassPromptOpen(true);
       resetIdle();
     };
     window.addEventListener('exam-board:device-pair-required', requirePairing);
@@ -93,10 +92,7 @@ export default function WelcomePage() {
   const [idleLeft, setIdleLeft] = useState(10);
   const [pwaAvailable, setPwaAvailable] = useState(false);
   const [classPromptOpen, setClassPromptOpen] = useState(
-    () =>
-      !getDeviceCredential() ||
-      getCachedDeviceBinding()?.revoked === true ||
-      new URLSearchParams(location.search).get('selectClass') === '1',
+    () => new URLSearchParams(location.search).get('selectClass') === '1',
   );
   const initialExam = getAppSettings().exam;
   const [remoteBinding, setRemoteBinding] = useState<DeviceBinding | null | undefined>(() => getCachedDeviceBinding());
@@ -126,6 +122,8 @@ export default function WelcomePage() {
     deadline.current = Date.now() + IDLE_MS;
     setIdleLeft(10);
   };
+  const currentExamSettings = getAppSettings().exam;
+  const isInitialized = (grades.length > 0 && classes.length > 0) || currentExamSettings.initialization.completedAt > 0;
 
   useEffect(() => {
     const update = () => {
@@ -159,6 +157,7 @@ export default function WelcomePage() {
       : '';
     if (!remoteBinding || appliedRemoteBindingRef.current === key) return;
     if (remoteBinding.revoked) {
+      if (!isInitialized) return;
       appliedRemoteBindingRef.current = key;
       updateExamSettings({ selectedGradeId: '', selectedClassId: '' });
       setClassPromptOpen(true);
@@ -178,11 +177,10 @@ export default function WelcomePage() {
       markDevicePurposeConfirmed();
       setClassPromptOpen(false);
     }
-  }, [remoteBinding, classes]);
+  }, [remoteBinding, classes, isInitialized]);
   useEffect(() => {
     const revoked = () => {
       setRemoteBinding({ gradeId: '', classId: '', revoked: true });
-      setClassPromptOpen(true);
       resetIdle();
     };
     window.addEventListener('exam-board:device-revoked', revoked);
@@ -193,9 +191,6 @@ export default function WelcomePage() {
     window.addEventListener('exam-board:binding-updated', updated);
     return () => window.removeEventListener('exam-board:binding-updated', updated);
   }, []);
-  const currentExamSettings = getAppSettings().exam;
-  const isInitialized =
-    (grades.length > 0 && classes.length > 0) || getAppSettings().exam.initialization.completedAt > 0;
   const isManagement = remoteBinding?.isManagement === true;
   const isBound = Boolean(
     getDeviceCredential() &&

@@ -908,24 +908,65 @@
   }
 }
 
-/* Browse classes sideways so the bound status and feedback stay in view. */
+/* Keep the class chooser compact so binding stays on one screen. */
 .device-pairing--class .class-picker__groups section > div {
-  grid-template-columns: none;
-  grid-template-rows: repeat(2, 70px);
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(130px, 1fr);
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 3px 3px 8px;
-  scroll-snap-type: x proximity;
-  scrollbar-width: thin;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  overflow: hidden;
+  padding: 3px;
 }
 .device-pairing--class .class-picker__groups section > div > button {
-  min-height: 0;
-  scroll-snap-align: start;
+  min-height: 58px;
+  padding: 9px;
+}
+.device-pairing--class .class-picker__option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .device-pairing--class .device-pairing__feedback:empty {
   display: none;
+}
+.class-picker__pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  color: rgba(219, 235, 244, 0.68);
+  font-size: 11px;
+}
+.class-picker__pagination > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.class-picker__pagination > div {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.class-picker__pagination button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid rgba(128, 155, 175, 0.25);
+  border-radius: 6px;
+  background: rgba(128, 155, 175, 0.06);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.class-picker__pagination button svg {
+  width: 13px;
+  height: 13px;
+}
+.class-picker__pagination button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .device-pairing--settings .device-pairing__selection {
   grid-template-columns: minmax(0, 1fr);
@@ -938,7 +979,11 @@
 }
 @media (max-width: 620px) {
   .device-pairing--class .class-picker__groups section > div {
-    grid-template-rows: repeat(2, 62px);
-    grid-auto-columns: minmax(116px, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .device-pairing--class .class-picker__groups section > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

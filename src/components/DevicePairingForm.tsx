@@ -427,6 +427,7 @@ export default function DevicePairingForm({
                 disabled={choiceBusy}
                 single
                 emptyText="当前年级没有可选择的班级"
+                paginate
               />
             ) : (
               <div className="device-pairing__empty">先选择年级，再搜索或选择班级</div>
