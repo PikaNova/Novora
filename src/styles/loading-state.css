@@ -32,7 +32,7 @@
 }
 
 .loading-state__stage {
-  width: min(430px, 92vw);
+  width: min(430px, 100%);
   display: grid;
   justify-items: center;
   gap: 22px;
@@ -320,6 +320,6 @@
 
 @media (max-width: 520px) {
   .loading-state { padding: 18px; }
-  .loading-state__stage { width: min(96vw, 430px); gap: 15px; }
-  .loading-state__app-frame { transform: scale(0.94); margin: -7px 0; }
+  .loading-state__stage { width: 100%; gap: 15px; }
+  .loading-state__app-frame { width: 100%; transform: none; margin: 0; }
 }
