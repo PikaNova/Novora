@@ -478,6 +478,7 @@ export default function DevicePairingForm({
     >
       {bindingStatus}
       <p>输入管理员提供的 6 位数字配对码，也可直接粘贴。</p>
+      {feedback}
       <div className="device-pairing__entry">
         <div className="device-pairing__entry-copy">
           <div className="device-pairing__entry-head">
@@ -561,7 +562,6 @@ export default function DevicePairingForm({
         </div>
       </div>
       <small>按设置时长有效，成功绑定后配对码立即失效。</small>
-      {feedback}
     </form>
   );
 }

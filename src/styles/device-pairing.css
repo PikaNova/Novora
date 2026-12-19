@@ -848,6 +848,15 @@
   color: #bbcbd6;
   font-size: 12px;
 }
+.device-pairing--code .device-pairing__feedback {
+  width: min(100%, 420px);
+  margin: 0 auto;
+}
+.device-pairing--code .device-pairing__feedback .device-pairing__error {
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
 .device-pairing--class button:disabled,
 .device-pairing__binding-status button:disabled {
   opacity: 0.5;
