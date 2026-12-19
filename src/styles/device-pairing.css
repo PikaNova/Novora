@@ -564,11 +564,11 @@
   .device-code-manager {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      "heading"
-      "create"
-      "error"
-      "batch"
-      "list";
+      'heading'
+      'create'
+      'error'
+      'batch'
+      'list';
   }
   .device-code-manager__list {
     max-height: none;
@@ -606,39 +606,35 @@
 }
 .device-pairing--code .device-pairing__entry {
   display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(280px, 1.05fr);
-  align-items: start;
-  gap: 24px;
-  width: min(100%, 760px);
-  padding: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  width: min(100%, 420px);
+  margin: 0 auto;
+  padding: 12px;
   box-sizing: border-box;
 }
+.device-pairing--code .device-pairing__entry-copy,
+.device-pairing--code .device-pairing__keypad {
+  width: min(100%, 340px);
+  margin-inline: auto;
+}
 .device-pairing--code .device-pairing__entry-copy {
-  grid-column: 1;
-  width: min(100%, 330px);
-  align-self: start;
+  gap: 6px;
+}
+.device-pairing--code .device-pairing__slots {
+  width: 100%;
+}
+.device-pairing--code .device-pairing__slots span {
+  height: 42px;
+  font-size: 22px;
 }
 .device-pairing--code .device-pairing__keypad {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: stretch;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 6px;
 }
-@media (max-width: 620px), (max-height: 540px) {
-  .device-pairing--code .device-pairing__entry {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 18px;
-    padding: 18px;
-  }
-  .device-pairing--code .device-pairing__entry-copy,
-  .device-pairing--code .device-pairing__keypad {
-    grid-column: 1;
-    grid-row: auto;
-  }
-  .device-pairing--code .device-pairing__keypad {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.device-pairing--code .device-pairing__keypad button {
+  min-height: 40px;
+  padding: 2px;
 }
 
 /* Binding state, draft selection, and confirmation stay visually distinct. */

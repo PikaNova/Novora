@@ -583,18 +583,31 @@
   touch-action: pan-x;
 }
 .welcome-class-dialog:has(.device-pairing--code) {
-  width: min(900px, calc(100vw - 40px));
-  padding: 30px 30px 24px;
+  width: min(520px, calc(100vw - 40px));
+  padding: 14px 24px 12px;
   overflow-y: hidden;
   text-align: center;
 }
+.welcome-class-dialog:has(.device-pairing--code) .welcome-class-dialog__eyebrow {
+  margin-bottom: 4px;
+}
+.welcome-class-dialog:has(.device-pairing--code) > p {
+  margin: 6px 0 10px;
+}
 .welcome-class-dialog:has(.device-pairing--code) .welcome-class-options {
   width: 100%;
+  gap: 8px;
 }
 .welcome-class-dialog:has(.device-pairing--code) .device-pairing--code {
   width: min(100%, 820px);
   margin: 0 auto;
-  gap: 16px;
+  gap: 8px;
+}
+.welcome-class-dialog:has(.device-pairing--code) .device-pairing__binding-status {
+  padding: 8px 12px;
+}
+.welcome-class-dialog:has(.device-pairing--code) .device-pairing--code > p {
+  margin: 0;
 }
 .welcome-class-dialog:has(.device-pairing--code) .device-pairing--code > p {
   color: #b8c7d5;
@@ -809,9 +822,14 @@
   }
   .welcome-class-dialog:has(.device-pairing--code) {
     width: min(440px, 100%);
-    padding: 24px;
+    padding: 16px 18px;
     overflow-y: auto;
     text-align: left;
+  }
+}
+@media (min-width: 621px) and (max-height: 680px) {
+  .welcome-class-dialog:has(.device-pairing--code) {
+    overflow-y: auto;
   }
 }
 @media (max-width: 560px) {
@@ -1070,12 +1088,9 @@
   }
 }
 
-.welcome-class-dialog:has(.device-pairing--code) {
-  overflow-y: auto;
-}
 .welcome-class-options .welcome-class-management {
   justify-content: center;
-  padding-top: 14px;
+  padding-top: 6px;
 }
 .welcome-class-options .welcome-class-management > button {
   min-height: 32px;
