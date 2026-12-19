@@ -606,15 +606,17 @@
 }
 .device-pairing--code .device-pairing__entry {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr);
-  align-items: center;
-  gap: 26px;
-  width: min(100%, 780px);
+  grid-template-columns: minmax(0, 0.95fr) minmax(280px, 1.05fr);
+  align-items: start;
+  gap: 24px;
+  width: min(100%, 760px);
   padding: 24px;
   box-sizing: border-box;
 }
 .device-pairing--code .device-pairing__entry-copy {
   grid-column: 1;
+  width: min(100%, 330px);
+  align-self: start;
 }
 .device-pairing--code .device-pairing__keypad {
   grid-column: 2;
