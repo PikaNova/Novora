@@ -185,7 +185,7 @@ export default function AdminPage() {
   const [publishBusy, setPublishBusy] = useState(false);
   const [editorPanelOpen, setEditorPanelOpen] = useState(false);
   const returnToEditorAfterSettingsRef = useRef(false);
-  const wizardSettingsReturnRef = useRef<NonNullable<MajorModal> | null>(null);
+  const [wizardSettingsReturn, setWizardSettingsReturn] = useState<NonNullable<MajorModal> | null>(null);
   // 新建流程创建草稿后继续留在右侧编辑面板，直到确认保存或发布。
   const [wizardDraftCreated, setWizardDraftCreated] = useState(false);
   // 向导创建后的唯一编辑目标。不能从 selectedGradeId/列表首项反推，否则跨年级创建时会串场。
@@ -845,7 +845,7 @@ export default function AdminPage() {
       return;
     }
     returnToEditorAfterSettingsRef.current = false;
-    wizardSettingsReturnRef.current = null;
+    setWizardSettingsReturn(null);
     setEditorPanelOpen(true);
     setMajorModal({ mode: 'add', name: '', targetGradeIds: selectedGradeId ? [selectedGradeId] : [] });
     setWizardTargetMajorId('');
@@ -1008,9 +1008,8 @@ export default function AdminPage() {
    */
   const closeMajorWizard = () => {
     // 创建流程中的设置关闭后回到科目编辑，不结束原向导。
-    const wizardSettingsReturn = wizardSettingsReturnRef.current;
     if (majorModal?.mode !== 'add' && wizardSettingsReturn) {
-      wizardSettingsReturnRef.current = null;
+      setWizardSettingsReturn(null);
       setMajorModal(wizardSettingsReturn);
       setMajorModalStep(2);
       setMajorError('');
@@ -1034,7 +1033,7 @@ export default function AdminPage() {
       setMajorModal(null);
       setWizardDraftCreated(false);
       setWizardTargetMajorId('');
-      wizardSettingsReturnRef.current = null;
+      setWizardSettingsReturn(null);
       wizardDraftIdRef.current = '';
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
@@ -1102,7 +1101,7 @@ export default function AdminPage() {
       setMajorModal(null);
       setWizardDraftCreated(false);
       setWizardTargetMajorId('');
-      wizardSettingsReturnRef.current = null;
+      setWizardSettingsReturn(null);
       wizardDraftIdRef.current = '';
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
@@ -1132,7 +1131,7 @@ export default function AdminPage() {
       setMajorModal(null);
       setWizardDraftCreated(false);
       setWizardTargetMajorId('');
-      wizardSettingsReturnRef.current = null;
+      setWizardSettingsReturn(null);
       wizardDraftIdRef.current = '';
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
@@ -1210,7 +1209,6 @@ export default function AdminPage() {
     majorConflictItemKeys,
   };
   const returnToWizardAfterSettings = () => {
-    const wizardSettingsReturn = wizardSettingsReturnRef.current;
     if (!wizardSettingsReturn || majorModal?.mode !== 'rename') return;
     if (!majorModal.name.trim()) {
       setMajorError('请输入大型考试名称');
@@ -1226,7 +1224,7 @@ export default function AdminPage() {
     );
     if (!updatedMajors.some((item) => item.id === targetMajorId)) return;
     commit(updatedMajors, targetMajorId, true, `更新大型考试「${restoredWizard.name.trim()}」`);
-    wizardSettingsReturnRef.current = null;
+    setWizardSettingsReturn(null);
     returnToEditorAfterSettingsRef.current = false;
     setMajorModal(restoredWizard);
     setMajorModalStep(2);
@@ -1239,10 +1237,10 @@ export default function AdminPage() {
         if (value) {
           const returnToCreateWizard = wizardDraftCreated && majorModal?.mode === 'add';
           if (returnToCreateWizard && majorModal) {
-            wizardSettingsReturnRef.current = { ...majorModal };
+            setWizardSettingsReturn({ ...majorModal });
             returnToEditorAfterSettingsRef.current = false;
           } else {
-            wizardSettingsReturnRef.current = null;
+            setWizardSettingsReturn(null);
             returnToEditorAfterSettingsRef.current = true;
           }
           setMajorModalStep(0);
@@ -1311,8 +1309,8 @@ export default function AdminPage() {
       onClose={closeMajorWizard}
       recordId={wizardActiveMajor?.id}
       editorContent={majorModal.mode === 'add' && wizardDraftCreated ? majorTabPanelElement : undefined}
-      isEditorSettings={returnToEditorAfterSettingsRef.current || wizardSettingsReturnRef.current !== null}
-      isWizardSettings={wizardSettingsReturnRef.current !== null}
+      isEditorSettings={returnToEditorAfterSettingsRef.current || wizardSettingsReturn !== null}
+      isWizardSettings={wizardSettingsReturn !== null}
       onReturnToWizardSettings={returnToWizardAfterSettings}
       onCommitComplete={() => {
         returnToEditorAfterSettingsRef.current = false;
