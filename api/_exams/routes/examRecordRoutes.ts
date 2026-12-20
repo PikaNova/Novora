@@ -266,6 +266,7 @@ async function handleRecordList(req: VercelRequest, res: VercelResponse): Promis
   const statusFilter = requestedStatus && requestedStatus !== 'all' ? requestedStatus : '';
   const presetFilter = text(req.query?.preset).trim();
   const includeArchived = text(req.query?.includeArchived).trim() === '1';
+  const includeOngoing = text(req.query?.includeOngoing).trim() === '1';
   // 时间窗：考试安排页一次取整窗（本周/未来两周），窗口内不再分页，避免同一分组被切成两页。
   const fromRaw = text(req.query?.from).trim();
   const toRaw = text(req.query?.to).trim();
@@ -362,7 +363,9 @@ async function handleRecordList(req: VercelRequest, res: VercelResponse): Promis
             -- （系统自动开考会写它），不再按计划时间窗推断。
             WHEN status = 'published' AND actual_start_at IS NOT NULL THEN 'ongoing'
             ELSE status
-          END = ${statusFilter}))
+          END = ${statusFilter}
+          OR (${includeOngoing}::boolean AND ${statusFilter}::text = 'published'
+              AND status = 'published' AND actual_start_at IS NOT NULL)))
         AND (${search}::text = '' OR name ILIKE ${searchPattern}::text OR id ILIKE ${searchPattern}::text)
         AND (${gradeId}::text = ''
           OR (jsonb_array_length(CASE WHEN jsonb_typeof(target_grade_ids) = 'array' THEN target_grade_ids ELSE '[]'::jsonb END) = 0

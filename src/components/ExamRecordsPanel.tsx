@@ -293,6 +293,7 @@ export default function ExamRecordsPanel({
       pageSize: boardActive ? 100 : pageSize,
       preset: boardActive || tableSchedule ? undefined : preset,
       status: tableSchedule ? 'published' : undefined,
+      includeOngoing: tableSchedule,
       includeArchived: boardActive ? true : preset === 'history' && showArchived,
       q: query.trim() || undefined,
       gradeId: gradeId || undefined,
