@@ -54,6 +54,8 @@ export type MajorModalWizardProps = {
   onCommitComplete?: () => void;
   /** 侧栏考试设置：保存后回到当前科目编辑器。 */
   isEditorSettings: boolean;
+  isWizardSettings: boolean;
+  onReturnToWizardSettings: () => void;
 };
 
 export function MajorModalWizard({
@@ -83,6 +85,8 @@ export function MajorModalWizard({
   editorContent,
   onCommitComplete,
   isEditorSettings,
+  isWizardSettings,
+  onReturnToWizardSettings,
 }: MajorModalWizardProps) {
   const closeModal = onClose ?? (() => setMajorModal(null));
   // 发布前检查（T-286-01）：只提示设备在线情况，不阻断发布。
@@ -315,6 +319,10 @@ export function MajorModalWizard({
           <button
             className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
             onClick={() => {
+              if (isWizardSettings) {
+                onReturnToWizardSettings();
+                return;
+              }
               if (isEditorSettings) {
                 const committed = commitMajorModal(() => {});
                 if (committed) onCommitComplete?.();

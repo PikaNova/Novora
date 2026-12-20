@@ -185,6 +185,7 @@ export default function AdminPage() {
   const [publishBusy, setPublishBusy] = useState(false);
   const [editorPanelOpen, setEditorPanelOpen] = useState(false);
   const returnToEditorAfterSettingsRef = useRef(false);
+  const wizardSettingsReturnRef = useRef<NonNullable<MajorModal> | null>(null);
   // 新建流程创建草稿后继续留在右侧编辑面板，直到确认保存或发布。
   const [wizardDraftCreated, setWizardDraftCreated] = useState(false);
   // 向导创建后的唯一编辑目标。不能从 selectedGradeId/列表首项反推，否则跨年级创建时会串场。
@@ -844,6 +845,7 @@ export default function AdminPage() {
       return;
     }
     returnToEditorAfterSettingsRef.current = false;
+    wizardSettingsReturnRef.current = null;
     setEditorPanelOpen(true);
     setMajorModal({ mode: 'add', name: '', targetGradeIds: selectedGradeId ? [selectedGradeId] : [] });
     setWizardTargetMajorId('');
@@ -1005,6 +1007,16 @@ export default function AdminPage() {
    * 有科目的草稿不打扰用户，照旧保留。
    */
   const closeMajorWizard = () => {
+    // 创建流程中的设置关闭后回到科目编辑，不结束原向导。
+    const wizardSettingsReturn = wizardSettingsReturnRef.current;
+    if (majorModal?.mode !== 'add' && wizardSettingsReturn) {
+      wizardSettingsReturnRef.current = null;
+      setMajorModal(wizardSettingsReturn);
+      setMajorModalStep(2);
+      setMajorError('');
+      setEditorPanelOpen(true);
+      return;
+    }
     // 编辑器里的「设置」复用这个弹窗，但它只是重命名设置，不是新建向导。
     // 关闭设置应回到当前分考试编辑器，不能把正在编辑的考试当成空草稿追问。
     if (majorModal?.mode !== 'add') {
@@ -1022,6 +1034,7 @@ export default function AdminPage() {
       setMajorModal(null);
       setWizardDraftCreated(false);
       setWizardTargetMajorId('');
+      wizardSettingsReturnRef.current = null;
       wizardDraftIdRef.current = '';
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
@@ -1089,6 +1102,7 @@ export default function AdminPage() {
       setMajorModal(null);
       setWizardDraftCreated(false);
       setWizardTargetMajorId('');
+      wizardSettingsReturnRef.current = null;
       wizardDraftIdRef.current = '';
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
@@ -1118,6 +1132,7 @@ export default function AdminPage() {
       setMajorModal(null);
       setWizardDraftCreated(false);
       setWizardTargetMajorId('');
+      wizardSettingsReturnRef.current = null;
       wizardDraftIdRef.current = '';
       wizardSnapshotRef.current = null;
       writePendingWizardDraft(null);
@@ -1194,11 +1209,42 @@ export default function AdminPage() {
     lastDeletedExam,
     majorConflictItemKeys,
   };
+  const returnToWizardAfterSettings = () => {
+    const wizardSettingsReturn = wizardSettingsReturnRef.current;
+    if (!wizardSettingsReturn || majorModal?.mode !== 'rename') return;
+    if (!majorModal.name.trim()) {
+      setMajorError('请输入大型考试名称');
+      return;
+    }
+    const targetMajorId = wizardTargetMajorId;
+    if (!targetMajorId) return;
+    const restoredWizard = { ...wizardSettingsReturn, name: majorModal.name, targetGradeIds: majorModal.targetGradeIds };
+    const updatedMajors = majors.map((item) =>
+      item.id === targetMajorId
+        ? { ...item, name: restoredWizard.name.trim(), targetGradeIds: restoredWizard.targetGradeIds }
+        : item,
+    );
+    if (!updatedMajors.some((item) => item.id === targetMajorId)) return;
+    commit(updatedMajors, targetMajorId, true, `更新大型考试「${restoredWizard.name.trim()}」`);
+    wizardSettingsReturnRef.current = null;
+    returnToEditorAfterSettingsRef.current = false;
+    setMajorModal(restoredWizard);
+    setMajorModalStep(2);
+    setMajorError('');
+    setEditorPanelOpen(true);
+  };
   const majorTabPanelActions: MajorTabPanelActions = {
     setMajorModal: (value) => {
         setMajorModal(value);
         if (value) {
-          returnToEditorAfterSettingsRef.current = true;
+          const returnToCreateWizard = wizardDraftCreated && majorModal?.mode === 'add';
+          if (returnToCreateWizard && majorModal) {
+            wizardSettingsReturnRef.current = { ...majorModal };
+            returnToEditorAfterSettingsRef.current = false;
+          } else {
+            wizardSettingsReturnRef.current = null;
+            returnToEditorAfterSettingsRef.current = true;
+          }
           setMajorModalStep(0);
           setEditorPanelOpen(true);
         }
@@ -1265,7 +1311,9 @@ export default function AdminPage() {
       onClose={closeMajorWizard}
       recordId={wizardActiveMajor?.id}
       editorContent={majorModal.mode === 'add' && wizardDraftCreated ? majorTabPanelElement : undefined}
-      isEditorSettings={returnToEditorAfterSettingsRef.current}
+      isEditorSettings={returnToEditorAfterSettingsRef.current || wizardSettingsReturnRef.current !== null}
+      isWizardSettings={wizardSettingsReturnRef.current !== null}
+      onReturnToWizardSettings={returnToWizardAfterSettings}
       onCommitComplete={() => {
         returnToEditorAfterSettingsRef.current = false;
         setEditorPanelOpen(true);
