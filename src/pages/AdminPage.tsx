@@ -1199,6 +1199,7 @@ export default function AdminPage() {
         setMajorModal(value);
         if (value) {
           returnToEditorAfterSettingsRef.current = true;
+          setMajorModalStep(0);
           setEditorPanelOpen(true);
         }
     },
@@ -1264,6 +1265,7 @@ export default function AdminPage() {
       onClose={closeMajorWizard}
       recordId={wizardActiveMajor?.id}
       editorContent={majorModal.mode === 'add' && wizardDraftCreated ? majorTabPanelElement : undefined}
+      isEditorSettings={returnToEditorAfterSettingsRef.current}
       onCommitComplete={() => {
         returnToEditorAfterSettingsRef.current = false;
         setEditorPanelOpen(true);

@@ -35,7 +35,6 @@ export type MajorModalWizardProps = {
   canManageItems: boolean;
   onToggleItem: (id: string, enabled: boolean) => void;
   onRemoveItem: (item: ExamItem) => void;
-  onOpenBatchAdd: () => void;
   onOpenEditor: () => void;
   /** 第 1 步「创建并继续」：先把草稿写下来，再进入科目编辑。 */
   onCreateAndContinue: () => void;
@@ -53,6 +52,8 @@ export type MajorModalWizardProps = {
   editorContent?: ReactNode;
   /** 从编辑器打开考试设置后，保存完成时回到编辑器面板。 */
   onCommitComplete?: () => void;
+  /** 侧栏考试设置：保存后回到当前科目编辑器。 */
+  isEditorSettings: boolean;
 };
 
 export function MajorModalWizard({
@@ -73,7 +74,6 @@ export function MajorModalWizard({
   canManageItems,
   onToggleItem,
   onRemoveItem,
-  onOpenBatchAdd,
   onOpenEditor,
   onCreateAndContinue,
   publishBusy,
@@ -82,6 +82,7 @@ export function MajorModalWizard({
   recordId,
   editorContent,
   onCommitComplete,
+  isEditorSettings,
 }: MajorModalWizardProps) {
   const closeModal = onClose ?? (() => setMajorModal(null));
   // 发布前检查（T-286-01）：只提示设备在线情况，不阻断发布。
@@ -193,29 +194,8 @@ export function MajorModalWizard({
               </div>
             ) : (
               <div className="admin-workflow-pane">
-                <div className="major-wizard-actions">
-                  <button className="admin-btn" type="button" disabled={!canManageItems} onClick={onOpenEditor}>
-                    + 添加科目（打开编辑器）
-                  </button>
-                  <button className="admin-btn" type="button" onClick={onOpenBatchAdd} disabled={!canManageItems}>
-                    批量添加分考试
-                  </button>
-                  <button
-                    className="admin-btn"
-                    type="button"
-                    onClick={() => setImportOpen(true)}
-                    disabled={!canManageItems}
-                  >
-                    AI 识图 / JSON 导入
-                  </button>
-                  <button className="admin-btn admin-btn--ghost" type="button" onClick={onOpenEditor}>
-                    去编辑器逐项调整
-                  </button>
-                </div>
                 {items.length === 0 ? (
-                  <p className="admin-modal__body">
-                    还没有科目。可以「批量添加分考试」，或到编辑器里用 AI 识图 / JSON 导入一次灌入整张表。
-                  </p>
+                  <p className="admin-modal__body">还没有科目。返回科目安排编辑器后，可以添加或导入考试安排。</p>
                 ) : (
                   <ul className="major-wizard-items">
                     {items.map((item) => (
@@ -335,6 +315,11 @@ export function MajorModalWizard({
           <button
             className="admin-btn admin-btn--primary admin-workflow-actions-spacer"
             onClick={() => {
+              if (isEditorSettings) {
+                const committed = commitMajorModal(() => {});
+                if (committed) onCommitComplete?.();
+                return;
+              }
               if (!majorModal.name.trim()) {
                 setMajorError('请输入大型考试名称');
                 return;
@@ -347,7 +332,13 @@ export function MajorModalWizard({
               }
             }}
           >
-            {isAddFlow ? '创建并继续' : majorModal.next === 'import' ? '创建并继续导入' : '确认保存'}
+            {isEditorSettings
+              ? '返回'
+              : isAddFlow
+                ? '创建并继续'
+                : majorModal.next === 'import'
+                  ? '创建并继续导入'
+                  : '确认保存'}
           </button>
         ) : majorModalStep === 2 ? (
           <button
