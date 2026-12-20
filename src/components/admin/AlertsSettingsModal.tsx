@@ -5,6 +5,7 @@ import { Bell, Plus, Trash2 } from 'lucide-react';
 import Mascot from '../Mascot';
 import AdminModalPortal from '../AdminModalPortal';
 import InlineSelect from '../InlineSelect';
+import { Switch } from '../settings/Switch';
 import type { AlertsSettings, AlertState, CustomReminder } from '../../types';
 
 export type BackdropProps2 = (
@@ -168,15 +169,16 @@ export function AlertsSettingsModal({
         </p>
         <fieldset className="admin-permission-modal" disabled={!canEdit}>
           <div className="admin-alerts__bar">
-            <label className="admin-toggle-label">
-              <input type="checkbox" checked={alerts.enabled} onChange={(e) => setAlertsEnabled(e.target.checked)} />
-              启用全屏提醒浮层
-            </label>
+            <div className="admin-toggle-label">
+              <Switch checked={alerts.enabled} ariaLabel="启用全屏提醒浮层" onChange={setAlertsEnabled} />
+              <span>启用全屏提醒浮层</span>
+            </div>
             <label className="admin-alerts__dur">
               默认停留时长
               <input
-                className="admin-input"
+                className="set-input set-input--sm"
                 type="number"
+                inputMode="numeric"
                 min={4}
                 max={15}
                 value={alerts.durationSec}
@@ -283,24 +285,24 @@ export function AlertsSettingsModal({
                     </div>
                     <div className="admin-alerts__editor-actions">
                       {alertsSection === 'builtin' ? (
-                        <label className="admin-alerts__enabled">
-                          <input
-                            type="checkbox"
+                        <div className="admin-alerts__enabled">
+                          <Switch
                             checked={alerts.states[selectedState].enabled}
-                            onChange={(e) => updateStateCfg(selectedState, { enabled: e.target.checked })}
+                            ariaLabel="启用此提醒"
+                            onChange={(enabled) => updateStateCfg(selectedState, { enabled })}
                           />
-                          启用此提醒
-                        </label>
+                          <span>启用此提醒</span>
+                        </div>
                       ) : selectedCustom ? (
                         <>
-                          <label className="admin-alerts__enabled">
-                            <input
-                              type="checkbox"
+                          <div className="admin-alerts__enabled">
+                            <Switch
                               checked={selectedCustom.enabled}
-                              onChange={(e) => updateCustomReminder(selectedCustom.id, { enabled: e.target.checked })}
+                              ariaLabel="启用此提醒"
+                              onChange={(enabled) => updateCustomReminder(selectedCustom.id, { enabled })}
                             />
-                            启用此提醒
-                          </label>
+                            <span>启用此提醒</span>
+                          </div>
                           <button
                             type="button"
                             className="admin-item-btn admin-item-btn--delete"
@@ -318,7 +320,7 @@ export function AlertsSettingsModal({
                       <label>
                         提醒名称
                         <input
-                          className="admin-input"
+                          className="set-input"
                           value={selectedCustom.name}
                           onChange={(e) => updateCustomReminder(selectedCustom.id, { name: e.target.value })}
                         />
@@ -326,7 +328,7 @@ export function AlertsSettingsModal({
                       <label>
                         触发方式
                         <InlineSelect
-                          className="admin-input"
+                          className="set-input"
                           value={selectedCustom.anchor}
                           onChange={(value) =>
                             updateCustomReminder(selectedCustom.id, { anchor: value as CustomReminder['anchor'] })
@@ -337,8 +339,9 @@ export function AlertsSettingsModal({
                       <label>
                         提前 / 延后分钟
                         <input
-                          className="admin-input"
+                          className="set-input set-input--sm"
                           type="number"
+                          inputMode="numeric"
                           min={0}
                           max={600}
                           value={selectedCustom.offsetMin}
@@ -352,7 +355,7 @@ export function AlertsSettingsModal({
                       <label>
                         配色
                         <InlineSelect
-                          className="admin-input"
+                          className="set-input"
                           value={selectedCustom.tone}
                           onChange={(value) => updateCustomReminder(selectedCustom.id, { tone: value as AlertState })}
                           options={TONE_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
@@ -374,7 +377,7 @@ export function AlertsSettingsModal({
                       <label className="admin-alerts__copy-field" key={key}>
                         {label}
                         <textarea
-                          className="admin-input admin-alerts__textarea"
+                          className="set-input admin-alerts__textarea"
                           rows={key === 'subtext' ? 2 : 1}
                           value={currentCopy[key] ?? ''}
                           onFocus={() => setActiveTextField(key)}

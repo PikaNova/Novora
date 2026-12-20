@@ -2258,7 +2258,7 @@
   color: rgba(235, 242, 248, 0.78);
   font-weight: 600;
 }
-.admin-alerts__dur .admin-input {
+.admin-alerts__dur .set-input {
   width: 72px;
 }
 
@@ -2447,9 +2447,6 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.admin-alerts__enabled input {
-  accent-color: #31c77a;
-}
 .admin-alerts__editor-actions .admin-item-btn {
   display: inline-flex;
   align-items: center;
@@ -2471,7 +2468,7 @@
   font-size: 11px;
   font-weight: 600;
 }
-.admin-alerts__custom-settings .admin-input {
+.admin-alerts__custom-settings .set-input {
   min-width: 0;
   width: 100%;
 }
@@ -2496,7 +2493,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px 12px;
 }
-.admin-alerts__copy-field .admin-input {
+.admin-alerts__copy-field .set-input {
   width: 100%;
 }
 .admin-alerts__textarea {
