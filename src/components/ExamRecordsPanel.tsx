@@ -272,15 +272,27 @@ export default function ExamRecordsPanel({
 
   // 「考试安排」的时间窗：今天 / 明天 / 本周 / 未来两周 / 全部。
   const window = useMemo(() => resolveScheduleWindow(scheduleWindow, now), [scheduleWindow, now]);
-  // 日程轴与班级网格共用同一套取数与行模型（时间窗、草稿、冲突），只有呈现方式不同。
+  // 日程轴与班级网格共享完整状态；表格按同一时间窗读取已发布考试。
   const boardActive = preset === 'schedule' && viewMode !== 'exam';
   const boardTimeline = preset === 'schedule' && viewMode === 'timeline';
+  const tableSchedule = preset === 'schedule' && viewMode === 'exam';
+  const tableWindow = useMemo(
+    () =>
+      tableSchedule
+        ? {
+            from: window.from ?? parseZonedTime(`${window.dayKey}T00:00:00`),
+            to: window.to ?? parseZonedTime(`${addDaysToDateKey(window.dayKey, window.daysForward)}T00:00:00`),
+          }
+        : null,
+    [tableSchedule, window.dayKey, window.daysForward, window.from, window.to],
+  );
 
   const recordsQuery = useMemo<ExamRecordListQuery>(
     () => ({
       page: boardActive ? 1 : page,
       pageSize: boardActive ? 100 : pageSize,
-      preset: boardActive ? undefined : preset,
+      preset: boardActive || tableSchedule ? undefined : preset,
+      status: tableSchedule ? 'published' : undefined,
       includeArchived: boardActive ? true : preset === 'history' && showArchived,
       q: query.trim() || undefined,
       gradeId: gradeId || undefined,
@@ -289,10 +301,14 @@ export default function ExamRecordsPanel({
       createdBy: createdBy.trim() || undefined,
       ...(boardActive && window.from && window.to
         ? { from: window.from, to: window.to, includeUnscheduled: true }
-        : {}),
+        : tableWindow
+          ? { ...tableWindow, includeUnscheduled: true }
+          : {}),
     }),
     [
       boardActive,
+      tableSchedule,
+      tableWindow,
       classIdsByGrade,
       createdBy,
       gradeId,
