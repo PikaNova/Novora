@@ -16,7 +16,9 @@
 import { ensureTelemetryIpSalt } from './_telemetry/ipSalt.js';
 
 // ==== 作者维护区：域名变更改这里，然后发布新版本即可 ====
-const REPO_BASE_URL = 'https://telemetry.pikachu2026.space';
+const REPO_BASE_URL = 'https://telemetry.novorahub.top';
+const REPO_UPDATE_BASE_URL = 'https://update.novorahub.top';
+const REPO_CONTENT_BASE_URL = 'https://content.novorahub.top';
 const REPO_COLLECT_URL = '';
 const REPO_ANNOUNCE_URL = '';
 const REPO_ERROR_REPORT_URL = '';
@@ -32,6 +34,7 @@ function pick(envVal: string | undefined, repoVal: string): string {
 }
 
 const BASE_URL = pick(process.env.TELEMETRY_BASE_URL, REPO_BASE_URL).replace(/\/+$/, '');
+const HAS_SHARED_BASE_OVERRIDE = !!(process.env.TELEMETRY_BASE_URL ?? '').trim();
 
 export interface TelemetryUrlOverrides {
   updateBaseUrl?: string;
@@ -65,8 +68,8 @@ function serviceBase(value: string | undefined, fallback: string): string {
  */
 export function resolveTelemetryUrls(overrides: TelemetryUrlOverrides = {}) {
   const ingest = serviceBase(overrides.ingestBaseUrl, BASE_URL);
-  const content = serviceBase(overrides.contentBaseUrl, BASE_URL);
-  const update = serviceBase(overrides.updateBaseUrl, BASE_URL);
+  const content = serviceBase(overrides.contentBaseUrl, HAS_SHARED_BASE_OVERRIDE ? BASE_URL : REPO_CONTENT_BASE_URL);
+  const update = serviceBase(overrides.updateBaseUrl, HAS_SHARED_BASE_OVERRIDE ? BASE_URL : REPO_UPDATE_BASE_URL);
   return {
     baseUrl: BASE_URL,
     collectUrl: pick(process.env.TELEMETRY_COLLECT_URL, REPO_COLLECT_URL) || `${ingest}/api/collect`,
