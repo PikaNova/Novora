@@ -19,9 +19,10 @@ export function useExamItemActions(params: {
   activeMajor: MajorExam;
   commitItems: (nextItems: ExamItem[], syncLabel?: string) => void;
   editingMajorId: string;
+  adminNow?: number;
   autoTrackClassIdsForMajorItem: (major: MajorExam, subject: string) => string[] | undefined;
 }) {
-  const { items, activeMajor, commitItems, editingMajorId, autoTrackClassIdsForMajorItem } = params;
+  const { items, activeMajor, commitItems, editingMajorId, adminNow = nowMs(), autoTrackClassIdsForMajorItem } = params;
 
   const [editing, setEditing] = useState<EditItem | null>(null);
   const [customSubjectActive, setCustomSubjectActive] = useState(false);

@@ -413,6 +413,7 @@ export default function AdminPage() {
     activeMajor,
     commitItems,
     editingMajorId,
+    adminNow,
     autoTrackClassIdsForMajorItem,
   });
   const {
