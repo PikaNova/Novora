@@ -57,7 +57,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.exam-root > :is(.cd, .cf, .bb, .em, .ed, .nd, .ld) {
+.exam-root > :is(.cd, .cf, .bb, .em, .ed, .nd, .ld, .osb) {
   top: var(--exam-context-height) !important;
   height: auto !important;
   min-height: 0 !important;

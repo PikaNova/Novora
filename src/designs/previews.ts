@@ -18,6 +18,19 @@ const commandDeck = svg(
     `<rect x='24' y='74' width='32' height='18' rx='3' fill='#16223a'/><rect x='64' y='74' width='32' height='18' rx='3' fill='#16223a'/><rect x='104' y='74' width='32' height='18' rx='3' fill='#16223a'/>`,
 );
 
+const onlineSchedule = svg(
+  `<rect width='160' height='100' fill='#070b10'/>` +
+    `<path d='M0 25H160M0 50H160M0 75H160' stroke='#16212c'/>` +
+    `<rect x='10' y='9' width='88' height='5' rx='2.5' fill='#d8e5ee'/>` +
+    `<rect x='10' y='28' width='54' height='7' rx='3.5' fill='#64c49d'/>` +
+    `<text x='10' y='58' fill='#eef6fb' font-size='23' font-family='Arial' font-weight='bold'>语文</text>` +
+    `<text x='10' y='78' fill='#64c49d' font-size='15' font-family='monospace' font-weight='bold'>00:42:18</text>` +
+    `<path d='M104 20V90' stroke='#294050'/>` +
+    `<rect x='112' y='28' width='38' height='14' rx='2' fill='#111b24' stroke='#64c49d'/>` +
+    `<rect x='112' y='49' width='38' height='14' rx='2' fill='#0d141c'/>` +
+    `<rect x='112' y='70' width='38' height='14' rx='2' fill='#0d141c'/>`,
+);
+
 // 02 清爽聚焦
 const cleanFocus = svg(
   `<rect width='160' height='100' fill='#eef5fc'/>` +
@@ -80,6 +93,7 @@ const iceColumns = lightThumb('#f4f9ff', '#388bca', 'ice');
 
 export const DESIGN_THUMBS: Record<string, string> = {
   'command-deck': commandDeck,
+  'online-schedule': onlineSchedule,
   'clean-focus': cleanFocus,
   blackboard: blackboard,
   emergency: emergency,

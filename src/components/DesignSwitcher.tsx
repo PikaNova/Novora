@@ -16,6 +16,7 @@ interface Props {
 
 const tags: Record<string, string> = {
   'command-deck': '远距离',
+  'online-schedule': '日程',
   blackboard: '教室',
   emergency: '高对比',
   'clean-focus': '日常',

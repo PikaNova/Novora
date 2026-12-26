@@ -54,7 +54,7 @@ import {
   readShownAnnouncementIds,
 } from '../utils/schoolAnnouncementState';
 import type { AnnouncementSeenItem } from '../shared/examAnnouncementContracts.js';
-import type { ExamViewModel, ExamPhaseVM, Urgency } from '../designs/types';
+import type { ExamAgendaItem, ExamViewModel, ExamPhaseVM, Urgency } from '../designs/types';
 import { sortExamItemsByTime } from '../utils/examSchedule';
 import '../styles/exam.css';
 import TemporaryExamLauncher from '../components/TemporaryExamLauncher';
@@ -224,6 +224,27 @@ function fmtHM(ms: number): string {
 function fmtDateText(ms: number): string {
   const p = getZonedParts(ms, DISPLAY_TIME_ZONE);
   return `北京时间 · 星期${WEEKDAY_CN[p.weekday]} · ${p.year}.${pad2(p.month)}.${pad2(p.day)}`;
+}
+
+function buildAgenda(items: ExamItem[], currentId: string | undefined, nowTs: number): ExamAgendaItem[] {
+  return getActiveExams(items).flatMap((item) => {
+    const start = parseZonedTime(item.startTime);
+    const end = parseZonedTime(item.endTime);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return [];
+    const day = getZonedParts(start, DISPLAY_TIME_ZONE);
+    return [
+      {
+        id: item.id,
+        name: item.name,
+        startHM: fmtHM(start),
+        endHM: fmtHM(end),
+        dayKey: `${day.year}-${pad2(day.month)}-${pad2(day.day)}`,
+        dayLabel: `${day.month}月${day.day}日 · 星期${WEEKDAY_CN[day.weekday]}`,
+        state: nowTs > end ? 'done' : nowTs >= start ? 'live' : 'upcoming',
+        focused: item.id === currentId,
+      },
+    ];
+  });
 }
 
 function computeUrgency(phase: ExamPhaseVM, remainingMs: number): Urgency {
@@ -592,6 +613,7 @@ function BoundExamPage() {
     countdownText: fmtCountdown(raw.startToNowMs),
     nextName: raw.nextExam?.name ?? null,
     nextStartHM: raw.nextExam ? fmtHM(parseZonedTime(raw.nextExam.startTime)) : null,
+    agenda: buildAgenda(items, raw.currentExam?.id, nowTick),
     urgency: computeUrgency(raw.phase, raw.remainingMs),
     timeSynced: isTimeSyncReady(),
     online,
