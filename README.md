@@ -242,6 +242,11 @@ Vercel Pro 可在控制台挂 Cron 每分钟调用一次 `GET /api/diagnostic-wo
 
 ## 更新日志
 
+### V2.8.5
+
+- 审计日志、大型考试编辑、考试安排、设备绑定和 Windows 安装更新体验全面改进。
+- [v2.8.5 完整更新日志](docs/CHANGELOG-2.8.5.md)
+
 ### V2.8.3
 
 - [2.8.3 更新日志：后台考试修改与教室端同步可靠性](docs/CHANGELOG-2.8.3.md)
