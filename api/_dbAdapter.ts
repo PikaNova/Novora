@@ -81,11 +81,13 @@ function createPgClient(connectionString: string): DbClient {
       const tx: SqlTx = (strings, ...values) => {
         const query = transactionTail.then(() => runQuery(connectionExecutor, strings, values));
         transactionTail = query.then(() => undefined);
+        // Observe the queue tail here so a failed statement cannot become an
+        // unhandled rejection before the transaction rolls back.
+        void transactionTail.catch(() => undefined);
         return query;
       };
       const listed = await callback(tx);
-      const results: Row[][] = [];
-      for (const item of listed) results.push(await Promise.resolve(item));
+      const results = await Promise.all(listed.map((item) => Promise.resolve(item)));
       await transactionTail;
       await connection.query('COMMIT');
       return results;

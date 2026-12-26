@@ -62,3 +62,28 @@ test('PostgreSQL transaction queries execute serially on their single connection
     Pool.prototype.connect = originalConnect;
   }
 });
+
+test('PostgreSQL transaction rolls back queued statements after a query rejection', async () => {
+  const originalConnect = Pool.prototype.connect;
+  const calls: string[] = [];
+  const connection = {
+    query: async (text: string) => {
+      calls.push(text);
+      if (text === 'SELECT fail') throw new Error('expected query failure');
+      return { rows: [] };
+    },
+    release: () => undefined,
+  };
+
+  Pool.prototype.connect = (() => Promise.resolve(connection)) as typeof Pool.prototype.connect;
+  try {
+    const sql = createDbClient(LOCAL_URL);
+    await assert.rejects(
+      sql.transaction((tx) => [tx`SELECT fail`, tx`SELECT queued`]),
+      /expected query failure/,
+    );
+    assert.deepEqual(calls, ['BEGIN', 'SELECT fail', 'ROLLBACK']);
+  } finally {
+    Pool.prototype.connect = originalConnect;
+  }
+});

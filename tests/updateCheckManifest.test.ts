@@ -7,7 +7,7 @@ import test from 'node:test';
  * 通常也直连不通 GitHub。这里锁住顺序与错误语义。
  */
 
-const AUTHOR_MANIFEST_URL = 'https://telemetry.novorahub.top/api/releases/latest.json';
+const AUTHOR_MANIFEST_URL = 'https://update.novorahub.top/api/releases/latest.json';
 const AUTHOR_CONFIG_URL = 'https://telemetry.novorahub.top/api/public-announcements?resource=config';
 
 function jsonResponse(payload: unknown, status = 200): Response {

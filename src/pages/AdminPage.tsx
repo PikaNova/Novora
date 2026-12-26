@@ -1301,7 +1301,6 @@ export default function AdminPage() {
       canManageItems={can('major.edit')}
       onToggleItem={setExamEnabled}
       onRemoveItem={remove}
-      onOpenBatchAdd={() => setMajorBatchAddOpen(true)}
       onOpenEditor={openMajorEditor}
       onCreateAndContinue={createDraftAndContinue}
       publishBusy={publishBusy}

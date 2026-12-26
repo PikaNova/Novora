@@ -53,7 +53,7 @@ const ANCHOR_OPTIONS: Array<{ value: CustomReminder['anchor']; label: string }> 
 ];
 
 function fillPreview(text: string) {
-  return PLACEHOLDERS.reduce((result, item) => result.replaceAll(item.value, item.example), text);
+  return PLACEHOLDERS.reduce((result, item) => result.split(item.value).join(item.example), text);
 }
 
 function reminderTiming(reminder: CustomReminder) {
@@ -120,8 +120,8 @@ export function AlertsSettingsModal({
   const setCopyField = (field: CopyField, value: string) => {
     if (alertsSection === 'builtin') {
       updateStateCfg(selectedState, { [field]: value } as Partial<AlertsSettings['states'][AlertState]>);
-    } else if (selectedCustom) {
-      updateCustomReminder(selectedCustom.id, { [field]: value } as Partial<CustomReminder>);
+    } else if (selectedCustom && field !== 'hero') {
+      updateCustomReminder(selectedCustom.id, { [field]: value });
     }
   };
 
@@ -130,7 +130,11 @@ export function AlertsSettingsModal({
     const field = activeTextField;
     const input = textRefs.current[field];
     const currentValue =
-      alertsSection === 'builtin' ? (alerts.states[selectedState][field] ?? '') : (selectedCustom?.[field] ?? '');
+      alertsSection === 'builtin'
+        ? (alerts.states[selectedState][field] ?? '')
+        : field === 'hero'
+          ? ''
+          : (selectedCustom?.[field] ?? '');
     const start = input?.selectionStart ?? currentValue.length;
     const end = input?.selectionEnd ?? start;
     setCopyField(field, `${currentValue.slice(0, start)}${token}${currentValue.slice(end)}`);
@@ -141,7 +145,12 @@ export function AlertsSettingsModal({
     });
   };
 
-  const currentCopy = alertsSection === 'builtin' ? alerts.states[selectedState] : selectedCustom;
+  const currentCopy =
+    alertsSection === 'builtin'
+      ? alerts.states[selectedState]
+      : selectedCustom
+        ? { label: selectedCustom.label, title: selectedCustom.title, subtext: selectedCustom.subtext, hero: undefined }
+        : null;
   const selectedName =
     alertsSection === 'builtin' ? ALERT_STATE_META[selectedState].name : (selectedCustom?.name ?? '自定义提醒');
   const selectedTiming =
