@@ -181,7 +181,6 @@ export default function OnlineSchedule({
       <footer className="osb__footer">
         <span className="osb__clock">{vm.clock}</span>
         <span>{vm.dateText}</span>
-        <span className="osb__footer-note">NOVORA DISPLAY</span>
       </footer>
     </div>
   );
