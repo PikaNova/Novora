@@ -82,7 +82,7 @@ function collectText(renderer: TestRenderer.ReactTestRenderer): string {
   return parts.join('|');
 }
 
-test('编辑器弹窗：渲染标题与面板，点关闭按钮回调一次', () => {
+test('考试编辑弹窗：渲染标题与面板，点关闭按钮回调一次', () => {
   const { renderer, closeCount } = mountModal();
   try {
     const text = collectText(renderer);
@@ -90,8 +90,12 @@ test('编辑器弹窗：渲染标题与面板，点关闭按钮回调一次', ()
     assert.ok(text.includes('分考试面板'), '面板本体要渲染进弹窗');
     assert.ok(text.includes('改完直接关闭即可'), '说明文案要显示');
 
+    const dialog = renderer.root.findAll((instance) => instance.props.role === 'dialog')[0];
+    assert.ok(dialog, '应渲染考试编辑对话框');
+    assert.match(String(dialog.props.className), /admin-editor-dialog/);
+
     const closeButton = renderer.root.findAllByType('button')[0];
-    assert.equal(closeButton.props['aria-label'], '关闭编辑器');
+    assert.equal(closeButton.props['aria-label'], '关闭考试编辑器');
     act(() => {
       closeButton.props.onClick();
     });
@@ -101,7 +105,7 @@ test('编辑器弹窗：渲染标题与面板，点关闭按钮回调一次', ()
   }
 });
 
-test('编辑器弹窗：Esc 关闭，卸载后不再监听', () => {
+test('考试编辑弹窗：Esc 关闭，卸载后不再监听', () => {
   const { renderer, closeCount } = mountModal();
   try {
     pressEscape();
@@ -113,7 +117,7 @@ test('编辑器弹窗：Esc 关闭，卸载后不再监听', () => {
   assert.equal(closeCount(), 1, '卸载后不该再响应 Esc');
 });
 
-test('编辑器弹窗：内部子弹窗开着时 Esc 只关最上面那层', () => {
+test('考试编辑弹窗：内部子弹窗开着时 Esc 只关最上面那层', () => {
   const { renderer, closeCount } = mountModal({ nestedModalOpen: true });
   try {
     pressEscape();
@@ -123,7 +127,7 @@ test('编辑器弹窗：内部子弹窗开着时 Esc 只关最上面那层', () 
   }
 });
 
-test('编辑器弹窗：确认框开着时 Esc 只关确认框', () => {
+test('考试编辑弹窗：确认框开着时 Esc 只关确认框', () => {
   const { renderer, closeCount } = mountModal();
   try {
     setAppDialogOpenCount(1);
@@ -139,7 +143,7 @@ test('编辑器弹窗：确认框开着时 Esc 只关确认框', () => {
   }
 });
 
-test('编辑器弹窗：点遮罩关闭，点弹窗内部不关闭', () => {
+test('考试编辑弹窗：点遮罩关闭，点面板内部不关闭', () => {
   const { renderer, closeCount } = mountModal();
   try {
     const overlay = renderer.root.findAll((instance) =>

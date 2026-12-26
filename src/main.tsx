@@ -14,6 +14,7 @@ import './styles/brand.css';
 import './styles/scrollbars.css';
 import './styles/transitions.css';
 import './styles/loading-state.css';
+import './styles/skeleton.css';
 import { startRuntimeLogClient } from './services/runtimeLogClient.js';
 import { startRuntimeTracking } from './utils/runtimeTracking.js';
 import { startTimeSyncManager } from './utils/timeSync';

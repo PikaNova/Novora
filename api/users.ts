@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { requestId, sendDatabaseError } from './_apiError.js';
 import { applyCors } from './_cors.js';
 import { randomBytes } from 'node:crypto';
+import { publicAuditDetail } from './_auth/auditDetail.js';
 import { allScopeOnlyPermissionError, hasGradeLevelAccess } from '../src/shared/permissionRules.js';
 import {
   ALL_PERMISSIONS,
@@ -16,7 +17,7 @@ import {
   invalidateLegacySharedToken,
   makePasswordHash,
   requireActor,
-  writeAudit,
+  writeAuditTx,
   type AdminActor,
   type AdminScope,
   type Permission,
@@ -157,17 +158,6 @@ function scopes(value: unknown): AdminScope[] {
   );
 }
 
-async function replaceScopes(userId: number, next: AdminScope[]): Promise<void> {
-  const sql = authSql();
-  await sql.transaction((transaction) => [
-    transaction`DELETE FROM app_user_scopes WHERE user_id=${userId}`,
-    ...next.map(
-      (scope) => transaction`INSERT INTO app_user_scopes (user_id, scope_type, grade_id, class_id)
-      VALUES (${userId}, ${scope.type}, ${scope.gradeId}, ${scope.classId}) ON CONFLICT DO NOTHING`,
-    ),
-  ]);
-}
-
 function canDelegatePermissions(actor: AdminActor, permissions: Permission[]): boolean {
   return (
     actor.permissions.includes('*') ||
@@ -208,9 +198,8 @@ export function filterVisibleUsers<T extends VisibilityCandidate>(actor: AdminAc
   );
 }
 
-// Historical audit rows cannot be safely filtered to a grade or class scope.
 export function canReadAuditLog(actor: AdminActor): boolean {
-  return actor.permissions.includes('*') || actor.scopes.some((scope) => scope.type === 'all');
+  return hasPermission(actor, 'audit.read');
 }
 
 function roleScopeError(roleId: string, next: AdminScope[]): string {
@@ -339,11 +328,6 @@ async function handleUsers(req: VercelRequest, res: VercelResponse, actor: Admin
       String(body.newPassword ?? ''),
     );
     if (!result.ok) return res.status(400).json({ ...result, field: result.field ?? '_form' });
-    await writeAudit(actor, 'user.credentials.change', 'user', String(actor.id), {
-      from: result.oldUsername,
-      to: result.username,
-      passwordChanged: Boolean(body.newPassword),
-    });
     return res.json({ ok: true, username: result.username, message: 'Credentials changed. Please sign in again.' });
   }
   if (req.method === 'POST' && action === 'change-own-password') {
@@ -353,16 +337,11 @@ async function handleUsers(req: VercelRequest, res: VercelResponse, actor: Admin
       String(body.newPassword ?? ''),
     );
     if (!result.ok) return res.status(400).json({ ...result, field: result.field ?? '_form' });
-    await writeAudit(actor, 'user.password.change', 'user', String(actor.id));
     return res.json({ ok: true, message: 'Password changed. Please sign in again.' });
   }
   if (req.method === 'POST' && action === 'change-own-username') {
     const result = await changeOwnUsername(actor.id, String(body.currentPassword ?? ''), String(body.username ?? ''));
     if (!result.ok) return res.status(400).json({ ...result, field: result.field ?? '_form' });
-    await writeAudit(actor, 'user.username.change', 'user', String(actor.id), {
-      from: result.oldUsername,
-      to: text(body.username, 40),
-    });
     return res.json({ ok: true, message: 'Username changed. Please sign in again.' });
   }
   if (req.method === 'GET') {
@@ -399,13 +378,22 @@ async function handleUsers(req: VercelRequest, res: VercelResponse, actor: Admin
     const at = Date.now();
     try {
       const inserted = assertRows(
-        await sql`INSERT INTO app_users (username, display_name, password_hash, password_salt, role_id, status, must_change_password, token_version, created_at, updated_at)
-        VALUES (${username}, ${displayName}, ${hash}, ${salt}, ${roleId}, 'active', TRUE, 1, ${at}, ${at}) RETURNING id`,
+        await sql`WITH created AS (
+          INSERT INTO app_users (username, display_name, password_hash, password_salt, role_id, status, must_change_password, token_version, created_at, updated_at)
+          VALUES (${username}, ${displayName}, ${hash}, ${salt}, ${roleId}, 'active', TRUE, 1, ${at}, ${at}) RETURNING id
+        ), scope_insert AS (
+          INSERT INTO app_user_scopes (user_id, scope_type, grade_id, class_id)
+          SELECT created.id, scope->>'type', scope->>'gradeId', scope->>'classId'
+          FROM created CROSS JOIN jsonb_array_elements(${JSON.stringify(nextScopes)}::jsonb) AS scope
+        ), audit_insert AS (
+          INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, grade_id, class_id, detail, result, created_at)
+          SELECT ${actor.id}, ${actor.username}, 'user.create', 'user', created.id::text, '', '',
+            ${JSON.stringify({ username, roleId })}::jsonb, 'success', ${at} FROM created
+        ) SELECT id FROM created`,
         isIdRow,
         'app_users',
       );
-      await replaceScopes(Number(inserted[0].id), nextScopes);
-      await writeAudit(actor, 'user.create', 'user', String(inserted[0].id), { username, roleId });
+      if (!inserted[0]) throw new Error('User creation did not return an id');
       return res.json({ ok: true, users: await listUsers(actor) });
     } catch (error) {
       if (/unique/i.test(error instanceof Error ? error.message : String(error)))
@@ -450,10 +438,10 @@ async function handleUsers(req: VercelRequest, res: VercelResponse, actor: Admin
         (scope) => transaction`INSERT INTO app_user_scopes (user_id, scope_type, grade_id, class_id)
         VALUES (${id}, ${scope.type}, ${scope.gradeId}, ${scope.classId}) ON CONFLICT DO NOTHING`,
       ),
+      writeAuditTx(transaction, actor, 'user.update', 'user', String(id), { roleId, status }),
     ]);
     const updated = assertRows(transactionResults[0] ?? [], isIdRow, 'app_users');
     if (!updated.length) return fail(res, 404, '用户不存在');
-    await writeAudit(actor, 'user.update', 'user', String(id), { roleId, status });
     return res.json({ ok: true, users: await listUsers(actor) });
   }
   if (action === 'reset-password') {
@@ -472,8 +460,10 @@ async function handleUsers(req: VercelRequest, res: VercelResponse, actor: Admin
       return fail(res, 403, '不能重置权限高于当前账号的用户密码');
     const { hash, salt } = await makePasswordHash(password);
     await invalidateLegacySharedToken();
-    await sql`UPDATE app_users SET password_hash=${hash}, password_salt=${salt}, must_change_password=TRUE, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${id}`;
-    await writeAudit(actor, 'user.password.reset', 'user', String(id));
+    await sql.transaction((transaction) => [
+      transaction`UPDATE app_users SET password_hash=${hash}, password_salt=${salt}, must_change_password=TRUE, token_version=token_version+1, updated_at=${Date.now()} WHERE id=${id}`,
+      writeAuditTx(transaction, actor, 'user.password.reset', 'user', String(id)),
+    ]);
     return res.json({ ok: true });
   }
   if (action === 'delete') {
@@ -496,11 +486,13 @@ async function handleUsers(req: VercelRequest, res: VercelResponse, actor: Admin
       );
       if (Number(count[0]?.count) <= 1) return fail(res, 400, '必须至少保留一个启用的超级管理员', 'roleId');
     }
-    await writeAudit(actor, 'user.delete', 'user', String(id), {
-      username: target[0].username,
-      roleId: target[0].role_id,
-    });
-    await sql`DELETE FROM app_users WHERE id=${id}`;
+    await sql.transaction((transaction) => [
+      transaction`DELETE FROM app_users WHERE id=${id}`,
+      writeAuditTx(transaction, actor, 'user.delete', 'user', String(id), {
+        username: target[0].username,
+        roleId: target[0].role_id,
+      }),
+    ]);
     return res.json({ ok: true, users: await listUsers(actor) });
   }
   return fail(res, 400, '未知用户操作');
@@ -546,9 +538,6 @@ async function handleRoles(req: VercelRequest, res: VercelResponse, actor: Admin
     }
     const at = Date.now();
     const before = jsonPermissions(existing[0]?.permissions);
-    await sql`INSERT INTO app_roles (id, name, description, permissions, built_in, created_at, updated_at)
-      VALUES (${id}, ${name}, ${text(body.description, 300)}, ${JSON.stringify(permissions)}::jsonb, FALSE, ${at}, ${at})
-      ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description, permissions=EXCLUDED.permissions, updated_at=EXCLUDED.updated_at`;
     /*
      * 权限真的变了就让该角色的在线账号重新登录：客户端 `can()` 用的是登录时那一份权限缓存，
      * 不失效会话就会出现「前端还按旧权限显示、服务端已经按新权限拦截」的错位。
@@ -557,21 +546,15 @@ async function handleRoles(req: VercelRequest, res: VercelResponse, actor: Admin
     const permissionsChanged =
       existing.length > 0 &&
       (before.length !== permissions.length || !before.every((permission) => permissions.includes(permission)));
-    let sessionsInvalidated = 0;
-    if (permissionsChanged) {
-      const affected = assertRows(
-        await sql`UPDATE app_users SET token_version = token_version + 1, updated_at = ${at}
-          WHERE role_id = ${id} RETURNING id`,
-        isIdRow,
-        'app_users',
-      );
-      sessionsInvalidated = affected.length;
-    }
-    await writeAudit(actor, rawId ? 'role.update' : 'role.create', 'role', id, {
-      name,
-      permissions,
-      ...(permissionsChanged ? { sessionsInvalidated } : {}),
-    });
+    const results = await sql.transaction((transaction) => [
+      transaction`INSERT INTO app_roles (id, name, description, permissions, built_in, created_at, updated_at)
+        VALUES (${id}, ${name}, ${text(body.description, 300)}, ${JSON.stringify(permissions)}::jsonb, FALSE, ${at}, ${at})
+        ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description, permissions=EXCLUDED.permissions, updated_at=EXCLUDED.updated_at`,
+      transaction`UPDATE app_users SET token_version = token_version + 1, updated_at = ${at}
+        WHERE role_id = ${id} AND ${permissionsChanged} RETURNING id`,
+      writeAuditTx(transaction, actor, rawId ? 'role.update' : 'role.create', 'role', id, { name, permissions }),
+    ]);
+    const sessionsInvalidated = assertRows(results[1] ?? [], isIdRow, 'app_users').length;
     return res.json({ ok: true, roles: await listRoles(), sessionsInvalidated });
   }
   if (action === 'delete') {
@@ -585,8 +568,10 @@ async function handleRoles(req: VercelRequest, res: VercelResponse, actor: Admin
       'app_users',
     );
     if (Number(used[0]?.count) > 0) return fail(res, 409, '该角色仍有用户，不能删除', 'id');
-    await sql`DELETE FROM app_roles WHERE id=${id}`;
-    await writeAudit(actor, 'role.delete', 'role', id);
+    await sql.transaction((transaction) => [
+      transaction`DELETE FROM app_roles WHERE id=${id}`,
+      writeAuditTx(transaction, actor, 'role.delete', 'role', id),
+    ]);
     return res.json({ ok: true, roles: await listRoles() });
   }
   return fail(res, 400, '未知角色操作');
@@ -610,14 +595,61 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!actor) return;
     const resource = text(req.method === 'GET' ? req.query?.resource : req.body?.resource, 30) || 'users';
     if (resource === 'roles') return await handleRoles(req, res, actor);
-    if (resource === 'audit') {
-      if (!hasPermission(actor, 'audit.read') || !canReadAuditLog(actor))
+    if (resource === 'audit' || resource === 'audit-search') {
+      if (!canReadAuditLog(actor))
         return fail(res, 403, '当前账号没有查看操作日志的权限');
+      if (resource === 'audit-search') {
+        const cursor = text(req.query?.cursor, 20);
+        const limitText = text(req.query?.limit, 3);
+        const limit = limitText ? Number(limitText) : 100;
+        const from = text(req.query?.from, 16);
+        const to = text(req.query?.to, 16);
+        const username = text(req.query?.username, 120).toLowerCase();
+        const action = text(req.query?.action, 120).toLowerCase();
+        const category = text(req.query?.category, 20);
+        const resultFilter = text(req.query?.result, 20);
+        const resourceQuery = text(req.query?.target, 120).toLowerCase();
+        if (
+          (category && !['account', 'exam', 'device', 'system', 'other'].includes(category)) ||
+          (limitText !== '' && (!/^\d+$/.test(limitText) || limit < 1 || limit > 100)) ||
+          (resultFilter && !['success', 'failed', 'rejected', 'unknown'].includes(resultFilter)) ||
+          (cursor && !/^[1-9]\d{0,15}$/.test(cursor)) ||
+          (from && !/^\d{1,15}$/.test(from)) ||
+          (to && !/^\d{1,15}$/.test(to)) ||
+          (from && to && Number(from) > Number(to))
+        )
+          return fail(res, 400, '筛选条件无效');
+        const rows =
+          await authSql()`SELECT id, user_id AS "userId", username, action, resource_type AS "resourceType", resource_id AS "resourceId", grade_id AS "gradeId", class_id AS "classId",
+            detail, result, created_at AS "createdAt" FROM app_audit_logs
+          WHERE (${cursor} = '' OR id < NULLIF(${cursor}, '')::bigint)
+            AND (${from} = '' OR created_at >= NULLIF(${from}, '')::bigint)
+            AND (${to} = '' OR created_at <= NULLIF(${to}, '')::bigint)
+            AND (${username} = '' OR POSITION(${username} IN LOWER(username)) > 0)
+            AND (${action} = '' OR POSITION(${action} IN LOWER(action)) > 0)
+            AND (${category} = '' OR CASE
+              WHEN action LIKE 'auth.%' OR action LIKE 'user.%' OR action LIKE 'role.%' OR action LIKE 'email.%' THEN 'account'
+              WHEN action LIKE 'exam.%' OR action LIKE 'exam-data.%' THEN 'exam'
+              WHEN action LIKE 'device.%' THEN 'device'
+              WHEN action LIKE 'settings.%' OR action LIKE 'database.%' OR action LIKE 'backup.%' OR action LIKE 'diagnostics.%' OR action LIKE 'deployment.%' THEN 'system'
+              ELSE 'other' END = ${category})
+            AND (${resultFilter} = '' OR (${resultFilter} = 'unknown' AND result IS NULL) OR result = ${resultFilter})
+            AND (${resourceQuery} = '' OR POSITION(${resourceQuery} IN LOWER(resource_type)) > 0 OR POSITION(${resourceQuery} IN LOWER(resource_id)) > 0)
+          ORDER BY id DESC LIMIT ${limit + 1}`;
+        const logs = rows.slice(0, limit).map((row) => ({
+          ...row,
+          detail: publicAuditDetail(String(row.action), row.detail),
+          id: Number(row.id),
+          userId: row.userId == null ? null : Number(row.userId),
+          createdAt: Number(row.createdAt),
+        }));
+        return res.json({ ok: true, logs, nextCursor: rows.length > limit ? String(logs[logs.length - 1].id) : null });
+      }
       const [logs, loginFailureAlerts] = await Promise.all([
-        authSql()`SELECT id, user_id AS "userId", username, action, resource_type AS "resourceType", resource_id AS "resourceId", grade_id AS "gradeId", class_id AS "classId", detail, created_at AS "createdAt" FROM app_audit_logs ORDER BY created_at DESC LIMIT 300`,
+        authSql()`SELECT id, user_id AS "userId", username, action, resource_type AS "resourceType", resource_id AS "resourceId", grade_id AS "gradeId", class_id AS "classId", detail, result, created_at AS "createdAt" FROM app_audit_logs ORDER BY created_at DESC LIMIT 300`,
         getRecentLoginFailureAlerts(),
       ]);
-      return res.json({ ok: true, logs, loginFailureAlerts });
+      return res.json({ ok: true, logs: logs.map((row) => ({ ...row, detail: publicAuditDetail(String(row.action), row.detail) })), loginFailureAlerts });
     }
     return await handleUsers(req, res, actor);
   } catch (error) {

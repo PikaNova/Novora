@@ -7,6 +7,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { readFileSync } from 'node:fs';
 import { cpus, freemem, hostname, loadavg, totalmem } from 'node:os';
 import { authSql, ensureAuthTables, isAdminRecoveryConfigured, requireActor } from './_auth.js';
+import { publicAuditDetail } from './_auth/auditDetail.js';
 import { ensureTableOnce } from './_exams/db.js';
 import { assertRows, rowShape, isString, isDatabaseInt8, type DatabaseInt8 } from './_validation.js';
 import { requestId, sendDatabaseError } from './_apiError.js';
@@ -18,13 +19,17 @@ import { resolveSubRoute } from './_routeMatch.js';
 import { handleTime } from './_system/time.js';
 import { handleUpdateCheck } from './_system/updateCheck.js';
 import { handleRedeploy } from './_system/redeploy.js';
-import { resolveBuildCommit } from './_buildInfo.js';
+import { runScheduledBackup } from './_backup/service.js';
+import { readApiBuildInfo, readWebBuildInfo, resolveBuildCommit, resolveStaticRoot } from './_buildInfo.js';
 import {
   handlePlatformUsage,
   handlePlatformUsageConfig,
   handlePlatformUsageRefresh,
   handlePlatformUsageWorker,
 } from './_platformUsage/service.js';
+
+// Backup jobs may encrypt and send large mail attachments, or commit backups to GitHub.
+export const config = { maxDuration: 60 };
 
 let cachedVersion: string | null = null;
 function readVersionFrom(url: URL): string | null {
@@ -160,6 +165,8 @@ async function handleHealth(req: VercelRequest, res: VercelResponse): Promise<vo
       ok: schemaOk,
       status: schemaOk ? 'ok' : 'degraded',
       version: appVersion(),
+      apiVersion: readApiBuildInfo()?.version ?? appVersion(),
+      webVersion: readWebBuildInfo(resolveStaticRoot())?.version ?? null,
       commit: resolveBuildCommit(),
       serverTime: new Date().toISOString(),
       latencyMs,
@@ -517,7 +524,7 @@ async function collectEvents(): Promise<
     username: row.username,
     action: row.action,
     resourceType: row.resource_type,
-    detail: row.detail,
+    detail: publicAuditDetail(row.action, row.detail),
     createdAt: Number(row.created_at),
   }));
 }
@@ -634,6 +641,25 @@ async function handleWorker(req: VercelRequest, res: VercelResponse): Promise<vo
   }
 }
 
+async function handlePlatformUsageScheduledWorker(req: VercelRequest, res: VercelResponse): Promise<void> {
+  if (req.method !== 'GET') {
+    res.status(405).json({ ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed' });
+    return;
+  }
+  const secret = (process.env.CRON_SECRET ?? '').trim();
+  const bearer = String(req.headers.authorization ?? '')
+    .replace(/^Bearer\s+/i, '')
+    .trim();
+  if (process.env.VERCEL === '1' && secret && bearer === secret) {
+    try {
+      await runScheduledBackup();
+    } catch {
+      console.error('scheduled backup failed');
+    }
+  }
+  await handlePlatformUsageWorker(req, res);
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   requestId(req, res);
   res.setHeader('Cache-Control', 'no-store');
@@ -661,7 +687,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     case 'platform-usage-refresh':
       return handlePlatformUsageRefresh(req, res);
     case 'platform-usage-worker':
-      return handlePlatformUsageWorker(req, res);
+      return handlePlatformUsageScheduledWorker(req, res);
     default:
       res.status(404).json({ ok: false, code: 'NOT_FOUND', error: 'Not found' });
   }

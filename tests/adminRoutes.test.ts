@@ -19,7 +19,7 @@ test('adminSectionPath gives every section its own path', () => {
   assert.equal(adminSectionPath('classes'), '/admin/classes');
   assert.equal(adminSectionPath('devices'), '/admin/devices');
   assert.equal(adminSectionPath('users'), '/admin/users');
-  // 考试中心不带视图时补默认视图，带视图时按视图落到二级页面。
+  // 考试中心不带视图时补默认视图；大型考试编辑器是本地侧栏，不是路由视图。
   assert.equal(adminSectionPath('exam'), '/admin/exam/current');
   assert.equal(adminSectionPath('exam', null), '/admin/exam/current');
   assert.equal(adminSectionPath('exam', 'weekly'), '/admin/exam/weekly');
@@ -35,7 +35,7 @@ test('nav metadata covers every section exactly once', () => {
     assert.ok(isAdminTab(id));
   }
   assert.equal(isAdminTab('records'), false);
-  assert.equal(isExamCenterView('editor'), true);
+  assert.equal(isExamCenterView('editor'), false);
   assert.equal(isExamCenterView('overview'), false);
 });
 
@@ -79,13 +79,24 @@ test('resolveAdminRoute rewrites unknown views only for the exam center', () => 
   assert.equal(classes.redirect, true);
 });
 
+test('resolveAdminRoute maps the retired editor route to the schedule view', () => {
+  const editor = resolveAdminRoute({ section: 'exam', view: 'editor', fallbackTab: 'overview' });
+  assert.deepEqual(editor, {
+    tab: 'exam',
+    examView: 'schedule',
+    explicit: true,
+    path: '/admin/exam/schedule',
+    redirect: true,
+  });
+});
+
 test('resolveAdminRoute maps the legacy ?tab= deep links onto paths', () => {
   const major = resolveAdminRoute({ legacyTab: 'major', fallbackTab: 'overview' });
   assert.deepEqual(major, {
     tab: 'exam',
-    examView: 'editor',
+    examView: 'schedule',
     explicit: true,
-    path: '/admin/exam/editor',
+    path: '/admin/exam/schedule',
     redirect: true,
   });
 
@@ -138,8 +149,8 @@ test('adminSectionUrl keeps only the flags that must survive a section switch', 
     '/admin/users?alerts=1&batch=1',
   );
   assert.equal(
-    adminSectionUrl({ tab: 'exam', view: 'editor', search: '?initialize=1' }),
-    '/admin/exam/editor?initialize=1',
+    adminSectionUrl({ tab: 'exam', view: 'schedule', search: '?initialize=1' }),
+    '/admin/exam/schedule?initialize=1',
   );
 });
 

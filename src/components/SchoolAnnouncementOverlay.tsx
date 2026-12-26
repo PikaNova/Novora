@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Mascot from './Mascot';
 import SchoolAnnouncementCard from './SchoolAnnouncementCard';
+import Skeleton from './Skeleton';
 import { formatDateTimeInZone } from '../utils/timeSource';
 import { createSeenTracker } from '../utils/announcementSeen';
 import type { SchoolExamAnnouncement } from '../services/examAnnouncements';
@@ -56,6 +57,15 @@ export default function SchoolAnnouncementOverlay({
 }: Props) {
   const hasUrgent = announcements.some((item) => item.level === 'urgent');
   const [tab, setTab] = useState<'current' | 'history'>('current');
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const timerKey = announcements.map((item) => `${item.id}:${item.autoCloseSeconds ?? ''}`).sort().join('|');
+  useEffect(() => {
+    if (!open || !announcements.length || announcements.some((item) => !item.autoCloseSeconds)) return;
+    const seconds = Math.max(...announcements.map((item) => item.autoCloseSeconds!));
+    const timer = setTimeout(() => onCloseRef.current(), seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [open, timerKey]);
   // 每次重新打开都回到「当前」；历史只在用户切过去时拉一次。
   useEffect(() => {
     if (open) setTab('current');
@@ -159,7 +169,9 @@ export default function SchoolAnnouncementOverlay({
               </div>
             )
           ) : historyLoading && historyCount === 0 ? (
-            <div className="sann-screen-empty">历史公告加载中…</div>
+            <div className="sann-screen-empty" role="status" aria-label="历史公告加载中">
+              <Skeleton variant="list" rows={3} />
+            </div>
           ) : historyCount === 0 ? (
             <div className="sann-screen-empty">
               <Mascot className="mascot-inline" size={40} alt="" />

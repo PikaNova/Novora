@@ -4,7 +4,7 @@ import { resolveEffectiveSchedule } from '../src/utils/scheduleConflict.js';
 import { parseZonedTime } from '../src/utils/zonedTime.js';
 
 /**
- * 教室端（大屏 / 首页 / 提醒 / 13 套设计）统一消费 `resolveEffectiveSchedule().activeItems`。
+ * 教室端（大屏 / 首页 / 提醒 / 14 套设计）统一消费 `resolveEffectiveSchedule().activeItems`。
  * 后台动作必须落到这个出口上才算"生效"：
  * - 延长：`endAt` 变大 → 原本结束最晚的那一科顺延；
  * - 暂停/继续：`pausedMs` 累计暂停时长 → 顺延同一科；`pausedAt` 非空 → 教室端冻结倒计时；

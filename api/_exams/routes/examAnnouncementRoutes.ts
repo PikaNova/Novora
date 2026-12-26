@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { canAccessClass, canAccessGrade, requireActor, writeAudit, type AdminActor } from '../../_auth.js';
+import { canAccessClass, canAccessGrade, requireActor, writeAuditTx, type AdminActor } from '../../_auth.js';
 import { database, ensureTableOnce, missingRelation } from '../db.js';
 import { examPayload } from '../payload.js';
-import { hasAllScope } from '../../../src/shared/permissionRules.js';
+import { hasAllScope, hasGradeLevelAccess } from '../../../src/shared/permissionRules.js';
+import { hashDeviceSecret, readDeviceCredential } from '../deviceCredentials.js';
 import {
   ANNOUNCEMENT_ACK_BATCH_MAX,
   ANNOUNCEMENT_BODY_MAX,
@@ -75,6 +76,7 @@ function announcementJson(row: Row, now: number): Record<string, unknown> {
     style: parseAnnouncementStyle(row.style),
     /** 静默发布：只进列表，不自动弹。 */
     silent: row.silent === true,
+    autoCloseSeconds: row.auto_close_seconds == null ? null : number(row.auto_close_seconds),
     /** 管理端最近一次"提醒未读教室"的时间（大屏据此决定是否再弹）。 */
     remindAt: row.remind_at == null ? null : number(row.remind_at),
     remindScope: parseAnnouncementRemindScope(row.remind_scope),
@@ -135,6 +137,25 @@ function actorSeesAnnouncement(actor: AdminActor, row: Row, classGradeIds: Map<s
   return false;
 }
 
+/** Write operations must not inherit the read rule that makes school-wide notices visible. */
+function actorCanManageAnnouncement(actor: AdminActor, row: Row, classGradeIds: Map<string, string>): boolean {
+  if (hasAllScope(actor)) return true;
+  const scopeType = text(row.scope_type) || 'all';
+  if (scopeType === 'all') return false;
+  const ids = idList(row.scope_ids);
+  if (!ids.length) return false;
+  if (scopeType === 'grade') return ids.every((id) => hasGradeLevelAccess(actor, id));
+  if (scopeType === 'class') {
+    return ids.every((id) => {
+      const gradeId = classGradeIds.get(id);
+      return gradeId
+        ? canAccessClass(actor, gradeId, id)
+        : actor.scopes.some((scope) => scope.type === 'class' && scope.classId === id);
+    });
+  }
+  return false;
+}
+
 /** 受限范围账号才需要加载学校结构（把 classId 映射回 gradeId）。 */
 async function loadClassGradeIds(sql: ReturnType<typeof database>, actor: AdminActor): Promise<Map<string, string>> {
   if (hasAllScope(actor)) return new Map();
@@ -163,7 +184,7 @@ async function handleAnnouncementList(req: VercelRequest, res: VercelResponse): 
   const now = Date.now();
   const classGradeIds = await loadClassGradeIds(sql, actor);
   const rows = (await sql`
-    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.remind_at, a.remind_scope,
+    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.auto_close_seconds, a.remind_at, a.remind_scope,
       a.exam_id, a.scope_type, a.scope_ids, a.created_by, a.created_at, a.expires_at, a.status,
       -- 回执计数：一台设备一行，delivered=拉到过，seen=真正看过（≥3 秒）
       (SELECT COUNT(*) FROM exam_announcement_receipts r WHERE r.announcement_id = a.id) AS delivered_count,
@@ -221,10 +242,16 @@ async function handleDeviceAnnouncements(req: VercelRequest, res: VercelResponse
     error(res, 400, 'INVALID_INSTANCE', 'instanceId is required');
     return;
   }
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (!credential) {
+    error(res, 401, 'DEVICE_AUTH_REQUIRED', 'Device authentication required');
+    return;
+  }
   await ensureTableOnce();
   const sql = database();
   const deviceRows = (await sql`
-    SELECT grade_id, class_id, client_version, revoked FROM device_instances WHERE instance_id = ${instanceId}
+    SELECT grade_id, class_id, client_version, revoked FROM device_instances
+    WHERE instance_id = ${instanceId} AND device_credential_hash = ${hashDeviceSecret(credential)}
   `) as unknown as Row[];
   const device = deviceRows[0];
   if (!device || device.revoked === true) {
@@ -238,7 +265,7 @@ async function handleDeviceAnnouncements(req: VercelRequest, res: VercelResponse
   if (history) {
     const limit = Math.min(50, Math.max(1, Math.trunc(number(req.query?.limit, 30))));
     const rows = (await sql`
-      SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.remind_at, a.remind_scope,
+      SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.auto_close_seconds, a.remind_at, a.remind_scope,
         a.exam_id, a.scope_type, a.scope_ids, a.created_by, a.created_at, a.expires_at, a.status,
         r.first_seen_at AS seen_at
       FROM exam_announcements a
@@ -256,7 +283,7 @@ async function handleDeviceAnnouncements(req: VercelRequest, res: VercelResponse
     return;
   }
   const rows = (await sql`
-    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.remind_at, a.remind_scope,
+    SELECT a.id, a.title, a.body, a.level, a.style, a.silent, a.auto_close_seconds, a.remind_at, a.remind_scope,
       a.exam_id, a.scope_type, a.scope_ids, a.created_by, a.created_at, a.expires_at, a.status,
       r.first_seen_at AS seen_at
     FROM exam_announcements a
@@ -308,6 +335,11 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
   // 静默发布：只进公告列表、不自动弹（这是管理员显式选择；客户端只在时间/考试状态上叠加展示时机，
   // 2026-09-26 起不再按夜间或考试进行中拦截自动弹出）。
   const silent = bool(req.body?.silent);
+  const autoCloseSeconds = req.body?.autoCloseSeconds == null ? null : req.body.autoCloseSeconds;
+  if (autoCloseSeconds !== null && (typeof autoCloseSeconds !== 'number' || !Number.isInteger(autoCloseSeconds) || autoCloseSeconds < 1 || autoCloseSeconds > 3600)) {
+    error(res, 400, 'INVALID_AUTO_CLOSE', '自动关闭时间必须是 1 至 3600 秒的整数');
+    return;
+  }
   const scopeType = ['all', 'grade', 'class'].includes(text(req.body?.scopeType)) ? text(req.body?.scopeType) : 'all';
   const scopeIds = scopeType === 'all' ? [] : idList(req.body?.scopeIds).slice(0, ANNOUNCEMENT_SCOPE_ID_MAX);
   if (scopeType !== 'all' && !scopeIds.length) {
@@ -322,11 +354,28 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
 
   await ensureTableOnce();
   const sql = database();
+  const classGradeIds = await loadClassGradeIds(sql, actor);
+  const canPublishScope =
+    hasAllScope(actor) ||
+    (scopeType === 'grade'
+      ? scopeIds.every((gradeId) => hasGradeLevelAccess(actor, gradeId))
+      : scopeType === 'class' &&
+        scopeIds.every((classId) => {
+          const gradeId = classGradeIds.get(classId);
+          return !!gradeId && canAccessClass(actor, gradeId, classId);
+        }));
+  if (!canPublishScope) {
+    error(res, 403, 'SCOPE_DENIED', '公告范围超出当前账号的数据授权');
+    return;
+  }
   try {
-    await sql`
-      INSERT INTO exam_announcements (id, title, body, level, style, silent, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status)
-      VALUES (${id}, ${title}, ${body}, ${level}, ${style}, ${silent}, ${examId}, ${scopeType}, ${JSON.stringify(scopeIds)}::jsonb, ${actor.id}, ${now}, ${expiresAt}, 'sent')
-    `;
+    await sql.transaction((tx) => [tx`
+      INSERT INTO exam_announcements (id, title, body, level, style, silent, auto_close_seconds, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status)
+      VALUES (${id}, ${title}, ${body}, ${level}, ${style}, ${silent}, ${autoCloseSeconds}, ${examId}, ${scopeType}, ${JSON.stringify(scopeIds)}::jsonb, ${actor.id}, ${now}, ${expiresAt}, 'sent')
+    `, writeAuditTx(tx, actor, 'exam.announcement.send', 'exam_announcement', id, {
+      level, style, silent, autoCloseSeconds, scopeType, scopeIds,
+      ...(examId ? { examId } : {}), ...(expiresAt ? { expiresAt } : {}), title: title.slice(0, 80),
+    })]);
   } catch (caught) {
     if (missingRelation(caught)) {
       await ensureTableOnce();
@@ -335,16 +384,6 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
     }
     throw caught;
   }
-  await writeAudit(actor, 'exam.announcement.send', 'exam_announcement', id, {
-    level,
-    style,
-    silent,
-    scopeType,
-    scopeIds,
-    ...(examId ? { examId } : {}),
-    ...(expiresAt ? { expiresAt } : {}),
-    title: title.slice(0, 80),
-  });
   res.status(200).json({
     ok: true,
     data: {
@@ -354,6 +393,7 @@ async function handleAnnouncementSend(req: VercelRequest, res: VercelResponse): 
       level,
       style,
       silent,
+      autoCloseSeconds,
       remindAt: null,
       remindScope: 'unseen',
       status: 'active',
@@ -386,18 +426,26 @@ async function handleAnnouncementRevoke(req: VercelRequest, res: VercelResponse)
   await ensureTableOnce();
   const sql = database();
   const now = Date.now();
+  const existing =
+    (await sql`SELECT scope_type, scope_ids FROM exam_announcements WHERE id = ${id} AND status = 'sent'`) as unknown as Row[];
+  if (!existing[0] || !actorCanManageAnnouncement(actor, existing[0], await loadClassGradeIds(sql, actor))) {
+    error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已撤回');
+    return;
+  }
   const rows = (await sql`
-    UPDATE exam_announcements SET status = 'revoked'
+    WITH updated AS (UPDATE exam_announcements SET status = 'revoked'
     WHERE id = ${id} AND status = 'sent'
-    RETURNING id, title, body, level, style, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status
+    RETURNING id, title, body, level, style, silent, auto_close_seconds, remind_at, remind_scope, exam_id, scope_type, scope_ids, created_by, created_at, expires_at, status
+    ), audit_insert AS (
+      INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+      SELECT ${actor.id}, ${actor.username}, 'exam.announcement.revoke', 'exam_announcement', id,
+        jsonb_build_object('title', left(title, 80)), 'success', ${now} FROM updated
+    ) SELECT * FROM updated
   `) as unknown as Row[];
   if (!rows.length) {
     error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已经撤回');
     return;
   }
-  await writeAudit(actor, 'exam.announcement.revoke', 'exam_announcement', id, {
-    title: text(rows[0].title).slice(0, 80),
-  });
   res.status(200).json({ ok: true, data: announcementJson(rows[0], now) });
 }
 
@@ -423,19 +471,26 @@ async function handleAnnouncementRemind(req: VercelRequest, res: VercelResponse)
   await ensureTableOnce();
   const sql = database();
   const now = Date.now();
+  const existing =
+    (await sql`SELECT scope_type, scope_ids FROM exam_announcements WHERE id = ${id} AND status = 'sent'`) as unknown as Row[];
+  if (!existing[0] || !actorCanManageAnnouncement(actor, existing[0], await loadClassGradeIds(sql, actor))) {
+    error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已撤回');
+    return;
+  }
   const rows = (await sql`
-    UPDATE exam_announcements SET remind_at = ${now}, remind_scope = ${scope}
+    WITH updated AS (UPDATE exam_announcements SET remind_at = ${now}, remind_scope = ${scope}
     WHERE id = ${id} AND status = 'sent'
     RETURNING id, title, remind_at AS "remindAt", remind_scope AS "remindScope"
+    ), audit_insert AS (
+      INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+      SELECT ${actor.id}, ${actor.username}, 'exam.announcement.remind', 'exam_announcement', id,
+        jsonb_build_object('scope', ${scope}::text, 'title', left(title, 80)), 'success', ${now} FROM updated
+    ) SELECT * FROM updated
   `) as unknown as Row[];
   if (!rows.length) {
     error(res, 404, 'ANNOUNCEMENT_NOT_FOUND', '公告不存在或已撤回');
     return;
   }
-  await writeAudit(actor, 'exam.announcement.remind', 'exam_announcement', id, {
-    scope,
-    title: text(rows[0].title).slice(0, 80),
-  });
   res.status(200).json({
     ok: true,
     data: { id, remindAt: now, remindScope: scope },
@@ -560,7 +615,12 @@ async function handleAnnouncementTemplates(req: VercelRequest, res: VercelRespon
       error(res, 400, 'INVALID_TEMPLATE', 'id is required');
       return;
     }
-    await sql`DELETE FROM exam_announcement_templates WHERE id = ${id}`;
+    await sql.transaction((tx) => [
+      tx`WITH deleted AS (DELETE FROM exam_announcement_templates WHERE id=${id} RETURNING id)
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${editor.id}, ${editor.username}, 'exam.announcement.template_delete', 'exam_announcement_template', id,
+          NULL, 'success', ${Date.now()} FROM deleted`,
+    ]);
     res.status(200).json({ ok: true });
     return;
   }
@@ -573,15 +633,14 @@ async function handleAnnouncementTemplates(req: VercelRequest, res: VercelRespon
   const style = parseAnnouncementStyle(req.body?.style);
   const level = text(req.body?.level) === 'urgent' ? 'urgent' : 'normal';
   const now = Date.now();
-  const rows = (await sql`
+  const templateId = `tpl_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
+  await sql.transaction((tx) => [tx`
     INSERT INTO exam_announcement_templates (id, title, body, style, level, created_by, created_at, updated_at)
-    VALUES (${`tpl_${randomUUID().replace(/-/g, '').slice(0, 20)}`}, ${title}, ${body}, ${style}, ${level}, ${editor.id}, ${now}, ${now})
-    RETURNING id
-  `) as unknown as Row[];
-  await writeAudit(editor, 'exam.announcement.template_save', 'exam_announcement_template', text(rows[0]?.id), {
+    VALUES (${templateId}, ${title}, ${body}, ${style}, ${level}, ${editor.id}, ${now}, ${now})
+  `, writeAuditTx(tx, editor, 'exam.announcement.template_save', 'exam_announcement_template', templateId, {
     title: title.slice(0, 80),
-  });
-  res.status(200).json({ ok: true, data: { id: text(rows[0]?.id), title, body, style, level, updatedAt: now } });
+  })]);
+  res.status(200).json({ ok: true, data: { id: templateId, title, body, style, level, updatedAt: now } });
 }
 
 /** 公告正文图片的同源地址（后台编辑器插入、教室大屏加载都用它）。 */
@@ -607,11 +666,17 @@ async function handleAnnouncementAck(req: VercelRequest, res: VercelResponse): P
     error(res, 400, 'INVALID_INSTANCE', 'instanceId is required');
     return;
   }
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (!credential) {
+    error(res, 401, 'DEVICE_AUTH_REQUIRED', 'Device authentication required');
+    return;
+  }
   const seen = normalizeSeenItems(req.body?.seen, ANNOUNCEMENT_ACK_BATCH_MAX);
   await ensureTableOnce();
   const sql = database();
   const deviceRows = (await sql`
-    SELECT grade_id, class_id, revoked FROM device_instances WHERE instance_id = ${instanceId}
+    SELECT grade_id, class_id, revoked FROM device_instances
+    WHERE instance_id = ${instanceId} AND device_credential_hash = ${hashDeviceSecret(credential)}
   `) as unknown as Row[];
   const device = deviceRows[0];
   if (!device || device.revoked === true) {

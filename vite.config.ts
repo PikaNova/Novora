@@ -25,7 +25,19 @@ export default defineConfig({
   // 构建产物（JS/CSS/分包）会带上该前缀，从 CDN 分发。注意：fonts.css 里以 /fonts/... 绝对
   // 路径引用的字体不会被此前缀改写，如需字体也走 CDN，需单独把字体传到同一 CDN 并保持路径一致。
   base: process.env.ASSET_CDN_BASE || '/',
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'novora-component-version',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'component-version.json',
+          source: JSON.stringify({ version: pkg.version, commit: commitSha(), builtAt: new Date().toISOString() }),
+        });
+      },
+    },
+  ],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __COMMIT_SHA__: JSON.stringify(commitSha()),

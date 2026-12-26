@@ -10,7 +10,11 @@ import {
   handlePluginViewerHeartbeat,
 } from '../api/_exams/routes/pluginRoutes.js';
 import { handleDeviceBindings, handleDeviceBindingOptions } from '../api/_exams/routes/deviceAdminRoutes.js';
-import { handleDeviceBinding, handleDeviceHeartbeat } from '../api/_exams/routes/deviceSelfRoutes.js';
+import {
+  handleDeviceBinding,
+  handleDeviceBindingStatus,
+  handleDeviceHeartbeat,
+} from '../api/_exams/routes/deviceSelfRoutes.js';
 import { handleExamAnnouncementRoute } from '../api/_exams/routes/examAnnouncementRoutes.js';
 
 // 测试产物跑在 .test-check/ 下，所以源码一律相对仓库根目录读（与 legacyTokenInvalidation 一致）。
@@ -135,10 +139,10 @@ test('handleDeviceBindingOptions: GET without instanceId is rejected with 400', 
   assert.equal(calls.statusCode, 400);
 });
 
-test('handleDeviceBinding: missing instanceId on GET is rejected with 400', async () => {
+test('handleDeviceBinding: GET is rejected with 405', async () => {
   const { res, calls } = makeRes();
   await handleDeviceBinding(makeReq({ method: 'GET', query: {} }), res);
-  assert.equal(calls.statusCode, 400);
+  assert.equal(calls.statusCode, 405);
 });
 
 test('handleDeviceBinding: missing instanceId on POST is rejected with 400', async () => {
@@ -185,4 +189,13 @@ test('GET 分发：api/exams.ts 必须转发 examRecordRoutes 认识的每一个
       `api/exams.ts 的 GET 白名单缺少 '${resource}'：请求会落到快照分支，前端只看到「考试详情数据不完整」`,
     );
   }
+});
+
+// A public instance ID must never be sufficient to read a device's binding.
+test('handleDeviceBindingStatus: rejects an unauthenticated instance ID without database access', async () => {
+  const { res, calls } = makeRes();
+  await handleDeviceBindingStatus(makeReq({ query: { instanceId: 'device-one' } }), res);
+  assert.equal(calls.statusCode, 401);
+  assert.equal(calls.body.code, 'DEVICE_IDENTITY_INVALID');
+  assert.equal(calls.headers['Cache-Control'], 'no-store');
 });

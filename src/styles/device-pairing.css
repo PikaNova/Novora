@@ -1,0 +1,996 @@
+.device-pairing {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  color: #e4edf5;
+  text-align: left;
+}
+.device-pairing p,
+.device-code-manager p {
+  margin: 0;
+  line-height: 1.6;
+}
+.device-pairing label {
+  color: #d5e1ec;
+  font-size: 14px;
+  font-weight: 650;
+}
+.device-pairing__class-field {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 360px);
+}
+.device-pairing__class-field .inline-select {
+  width: 100%;
+}
+.device-pairing small {
+  color: #8fa2b4;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.device-pairing__loading {
+  padding: 8px 0;
+  color: #91a3b5;
+  font-size: 13px;
+}
+.device-pairing__entry {
+  display: grid;
+  gap: 14px;
+  width: min(100%, 420px);
+  padding: 18px;
+  border: 1px solid rgba(148, 180, 208, 0.24);
+  border-radius: 12px;
+  background: #0c1219;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.2);
+}
+.device-pairing__entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.device-pairing__entry-copy {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}
+.device-pairing__entry-head span {
+  color: #7e9bb1;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.device-pairing__slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 14px repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  cursor: text;
+}
+.device-pairing__slots span {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 58px;
+  border: 1px solid rgba(148, 180, 208, 0.24);
+  border-radius: 8px;
+  background: #070b10;
+  color: #eaf2f8;
+  font-family: var(--font-region-numeric);
+  font-size: 28px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    transform 160ms ease;
+}
+.device-pairing__slots span:nth-child(4) {
+  grid-column: 5;
+}
+.device-pairing__slots span.is-current {
+  border-color: #3b8fd0;
+  background: rgba(59, 143, 208, 0.14);
+  box-shadow: 0 0 0 3px rgba(59, 143, 208, 0.18);
+}
+.device-pairing__slots.is-validating span {
+  animation: pairing-verify-pulse 180ms ease-out both;
+}
+.device-pairing__slots.is-validating span:nth-child(2n) {
+  animation-delay: 100ms;
+}
+.device-pairing__slots.is-validating span:nth-child(3n) {
+  animation-delay: 200ms;
+}
+@keyframes pairing-verify-pulse {
+  from {
+    opacity: 0.7;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.device-pairing__keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.device-pairing .device-pairing__keypad button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 48px;
+  padding: 7px;
+  border: 1px solid rgba(148, 180, 208, 0.24);
+  border-radius: 8px;
+  background: #16202b;
+  color: #e1ebf4;
+  font: inherit;
+  font-family: var(--font-region-numeric);
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+.device-pairing .device-pairing__keypad button:hover:not(:disabled) {
+  border-color: #3b8fd0;
+  background: #1b2d3d;
+}
+.device-pairing .device-pairing__keypad button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.device-pairing .device-pairing__keypad button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.device-pairing .device-pairing__keypad .device-pairing__keypad-action {
+  color: #8eabba;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+.device-pairing button:focus-visible {
+  outline: 2px solid #3b8fd0;
+  outline-offset: 2px;
+}
+.device-pairing__error,
+.device-code-manager__error {
+  color: #ff9f9a;
+  font-size: 13px;
+}
+.device-pairing--legacy .class-picker {
+  max-height: min(360px, 45dvh);
+  overflow-y: auto;
+}
+.device-code-manager {
+  display: grid;
+  gap: 16px;
+  margin: 4px 0 18px;
+  padding: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: #161616;
+  color: #e0e9f1;
+  animation: pairing-panel-in 180ms ease-out both;
+}
+.device-code-manager__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.device-code-manager__heading h3 {
+  margin: 0;
+  color: #edf4f8;
+  font-size: 16px;
+}
+.device-code-manager__heading p {
+  margin-top: 5px;
+  color: #879bac;
+  font-size: 12px;
+}
+.device-code-manager__heading button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+.device-code-manager__selector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.device-code-manager__selector > label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #93a7b7;
+  font-size: 12px;
+}
+.device-code-manager__selector > label > span:first-child {
+  flex: none;
+  white-space: nowrap;
+}
+.device-code-manager__selector .inline-select {
+  width: min(240px, 100%);
+}
+.device-code-manager__classes {
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.device-code-manager__classes .class-picker {
+  margin-top: 0;
+  gap: 12px;
+}
+.device-code-manager__classes .class-picker__toolbar label {
+  max-width: 480px;
+}
+.device-code-manager__classes .class-picker__groups section > div {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+.device-code-manager__classes .class-picker__groups section > div > button {
+  min-height: 44px;
+}
+.device-code-manager__classes .class-picker__groups {
+  max-height: none;
+  overflow: visible;
+}
+.device-code-manager__actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: #91a4b3;
+  font-size: 12px;
+}
+.device-code-manager__actions button {
+  min-height: 38px;
+}
+.device-code-manager__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 8px;
+}
+.device-code-manager__empty {
+  padding: 20px 8px;
+  color: #708494;
+  font-size: 13px;
+  text-align: center;
+}
+.device-code-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  background: #1b1b1b;
+  animation: pairing-row-in 220ms ease-out both;
+}
+.device-code-row__class {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.device-code-row__select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.device-code-row__select input,
+.device-code-manager__batch input {
+  flex: 0 0 auto;
+}
+.device-code-row__class strong {
+  overflow: hidden;
+  color: #dfe9f1;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-code-row__class span,
+.device-code-row__meta {
+  color: #91a3b1;
+  font-size: 11px;
+}
+.device-code-row.is-used .device-code-row__class span {
+  color: #8fd4ae;
+}
+.device-code-row.is-bound .device-code-row__class span {
+  color: #f1c47e;
+}
+.device-code-row__code {
+  display: grid;
+  grid-template-columns: repeat(6, 25px);
+  gap: 3px;
+}
+.device-code-row__code span {
+  display: grid;
+  place-items: center;
+  width: 25px;
+  height: 31px;
+  border: 1px solid #35536a;
+  border-radius: 4px;
+  background: #182c39;
+  color: #dff3ff;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.device-code-row__hidden {
+  color: #718495;
+  font-size: 11px;
+}
+.device-code-row__meta {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+.device-code-row__copy {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 1px solid #334653;
+  border-radius: 4px;
+  background: transparent;
+  color: #a9bdcb;
+  cursor: pointer;
+}
+.device-code-row__copy:hover {
+  background: #22323d;
+  color: #e6f3fb;
+}
+.device-code-manager__batch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0;
+  border-block: 1px solid rgba(255, 255, 255, 0.09);
+  color: #91a4b3;
+  font-size: 12px;
+}
+.device-code-manager__batch label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.device-code-manager__batch > span:first-of-type {
+  margin-right: auto;
+}
+.device-code-row__actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.device-code-row__actions .admin-btn,
+.device-code-manager__batch .admin-btn {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+@keyframes pairing-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pairing-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (max-width: 600px) {
+  .device-pairing__entry {
+    width: 100%;
+    padding: 14px;
+  }
+  .device-pairing__slots {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 8px repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .device-pairing__slots span {
+    height: 52px;
+    font-size: 24px;
+  }
+  .device-pairing__slots span:nth-child(4) {
+    grid-column: 5;
+  }
+  .device-pairing__keypad {
+    gap: 6px;
+  }
+  .device-pairing .device-pairing__keypad button {
+    min-height: 46px;
+  }
+  .device-code-manager {
+    padding: 13px;
+  }
+  .device-code-manager__selector {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .device-code-manager__classes .class-picker__groups section > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .device-code-manager__actions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .device-pairing *,
+  .device-code-manager,
+  .device-code-row {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.device-code-manager__fieldset {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.device-code-manager__fieldset:disabled {
+  opacity: 0.5;
+}
+.device-pairing__paste {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Pairing-code management stays compact and disappears when the feature is disabled. */
+.device-code-manager {
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  grid-template-areas:
+    'heading heading'
+    'create list'
+    'error list'
+    'batch list';
+  align-items: start;
+  column-gap: 18px;
+  row-gap: 14px;
+  padding: 20px;
+}
+.device-code-manager__heading {
+  grid-area: heading;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+.device-code-manager__heading p {
+  max-width: 56ch;
+}
+.device-code-manager__fieldset {
+  grid-area: create;
+}
+.device-code-manager__selector {
+  gap: 12px;
+}
+.device-code-manager__classes {
+  padding: 12px;
+  border: 1px solid rgba(148, 180, 208, 0.14);
+  border-radius: 8px;
+  background: rgba(8, 12, 16, 0.42);
+}
+.device-code-manager__classes .class-picker__toolbar {
+  margin-bottom: 8px;
+}
+.device-code-manager__classes .class-picker__groups section > div {
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 7px;
+}
+.device-code-manager__classes .class-picker__groups section > div > button {
+  min-height: 40px;
+  padding: 8px 10px;
+}
+.device-code-manager__actions {
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.device-code-manager__error {
+  grid-area: error;
+  margin: 0;
+}
+.device-code-manager__batch {
+  grid-area: batch;
+  margin: 0;
+}
+.device-code-manager__list {
+  grid-area: list;
+  align-content: start;
+  min-height: 188px;
+  max-height: min(520px, 58dvh);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid rgba(148, 180, 208, 0.14);
+  border-radius: 8px;
+  background: rgba(8, 12, 16, 0.42);
+}
+.device-code-manager__empty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 160px;
+  padding: 24px 16px;
+  border: 1px dashed rgba(148, 180, 208, 0.2);
+  border-radius: 7px;
+  color: #8298aa;
+  text-align: center;
+}
+.device-code-manager__empty svg {
+  color: #4d91c4;
+}
+.device-code-manager__empty strong {
+  color: #c7d7e3;
+  font-size: 14px;
+}
+.device-code-manager__empty span {
+  max-width: 28ch;
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 860px) {
+  .device-code-manager {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'heading'
+      'create'
+      'error'
+      'batch'
+      'list';
+  }
+  .device-code-manager__list {
+    max-height: none;
+  }
+}
+
+.device-pairing--class .class-picker__groups {
+  max-height: none;
+  overflow: visible;
+}
+.device-pairing--class .class-picker,
+.device-pairing--class .class-picker__groups,
+.device-pairing--class .class-picker__groups section {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.device-pairing--class .class-picker__toolbar label {
+  min-width: 0;
+}
+.device-pairing--class .class-picker__groups section > div {
+  grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
+}
+.device-pairing--class .class-picker__groups section > div > button {
+  box-sizing: border-box;
+}
+.device-pairing--class .class-picker__groups section > div > button .class-picker__option-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.device-pairing--code {
+  width: 100%;
+  max-width: none;
+  justify-items: center;
+}
+.device-pairing--code .device-pairing__entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  width: min(100%, 420px);
+  margin: 0 auto;
+  padding: 12px;
+  box-sizing: border-box;
+}
+.device-pairing--code .device-pairing__entry-copy,
+.device-pairing--code .device-pairing__keypad {
+  width: min(100%, 340px);
+  margin-inline: auto;
+}
+.device-pairing--code .device-pairing__entry-copy {
+  gap: 6px;
+}
+.device-pairing--code .device-pairing__slots {
+  width: 100%;
+}
+.device-pairing--code .device-pairing__slots span {
+  height: 42px;
+  font-size: 22px;
+}
+.device-pairing--code .device-pairing__keypad {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.device-pairing--code .device-pairing__keypad button {
+  min-height: 40px;
+  padding: 2px;
+}
+
+/* Binding state, draft selection, and confirmation stay visually distinct. */
+.device-pairing--class {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  color: inherit;
+}
+.device-pairing__binding-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border: 1px solid rgba(97, 173, 205, 0.25);
+  border-radius: 10px;
+  background: rgba(61, 133, 166, 0.08);
+  text-align: left;
+}
+.device-pairing__binding-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: #75c8e6;
+}
+.device-pairing__binding-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.device-pairing__binding-copy small {
+  font-size: 12px;
+  opacity: 0.7;
+}
+.device-pairing__binding-copy strong {
+  font-size: 16px;
+  line-height: 1.4;
+}
+.device-pairing__binding-copy > span {
+  font-size: 12px;
+  opacity: 0.7;
+  line-height: 1.5;
+}
+.device-pairing__binding-status.is-stale,
+.device-pairing__binding-status.is-identity-invalid {
+  border-color: rgba(230, 171, 75, 0.4);
+  background: rgba(230, 171, 75, 0.06);
+}
+.device-pairing__binding-status .device-pairing__refresh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 36px;
+  padding: 7px 9px;
+  background: transparent;
+  border: 1px solid rgba(128, 155, 175, 0.25);
+  border-radius: 7px;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.device-pairing__selection {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 22px;
+  min-width: 0;
+  align-items: start;
+}
+.device-pairing__grades,
+.device-pairing__classes {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.device-pairing--settings .device-pairing__selection {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.device-pairing--settings .device-pairing__grades {
+  grid-template-columns: max-content minmax(0, 220px);
+  align-items: center;
+  gap: 12px;
+}
+.device-pairing__grades .inline-select.set-input,
+.device-pairing__grades .inline-select__trigger {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.device-pairing__step-label {
+  font-size: 12px;
+  font-weight: 700;
+  opacity: 0.75;
+}
+.device-pairing__grade-list {
+  display: grid;
+  gap: 8px;
+}
+.device-pairing__grade-list > button {
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid rgba(128, 155, 175, 0.25);
+  border-radius: 7px;
+  background: rgba(128, 155, 175, 0.06);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.device-pairing__grade-list > button.is-selected {
+  border-color: #66b8ef;
+  background: rgba(63, 153, 216, 0.18);
+}
+.device-pairing__empty {
+  display: grid;
+  place-items: center;
+  padding: 35px 16px;
+  min-height: 100px;
+  border: 1px dashed rgba(128, 155, 175, 0.25);
+  border-radius: 8px;
+  font-size: 14px;
+  opacity: 0.65;
+}
+.device-pairing--class .class-picker {
+  margin-top: 0;
+}
+.device-pairing--class .class-picker__groups section > div > button {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  grid-template-rows: auto auto;
+  align-content: center;
+  justify-items: start;
+  gap: 8px 6px;
+  min-height: 78px;
+  padding: 12px;
+  text-align: left;
+}
+.device-pairing--class .class-picker__option-label {
+  grid-column: 1;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.device-pairing--class .class-picker__option-status {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  padding: 0;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: normal;
+}
+.device-pairing--class .class-picker__groups button > svg {
+  grid-column: 2;
+  grid-row: 1;
+}
+.device-pairing--class .class-picker__groups button[data-status='available'] {
+  border-color: rgba(128, 155, 175, 0.25);
+  background: rgba(128, 155, 175, 0.06);
+}
+.device-pairing--class .class-picker__groups button[data-status='available'] small {
+  color: inherit;
+  opacity: 0.6;
+}
+.device-pairing--class .class-picker__groups button[data-status='current'] {
+  border-color: rgba(90, 194, 158, 0.5);
+  background: rgba(90, 194, 158, 0.08);
+}
+.device-pairing--class .class-picker__groups button[data-status='current'] small {
+  color: #7bd6b4;
+}
+.device-pairing--class .class-picker__groups button.is-selected {
+  border-color: #73c8ff;
+  background: rgba(73, 169, 232, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(115, 200, 255, 0.3);
+}
+.device-pairing__sync-warning {
+  color: #edbf7e;
+  font-size: 13px;
+}
+.device-pairing__feedback:empty {
+  display: none;
+}
+.device-pairing__feedback .device-pairing__error {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(235, 123, 123, 0.3);
+  border-radius: 8px;
+  background: rgba(220, 78, 78, 0.07);
+  text-align: left;
+}
+.device-pairing__feedback .device-pairing__error p {
+  margin: 0;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.device-pairing__feedback .device-pairing__error > span {
+  color: #bbcbd6;
+  font-size: 12px;
+}
+.device-pairing--code .device-pairing__feedback {
+  width: min(100%, 420px);
+  margin: 0 auto;
+}
+.device-pairing--code .device-pairing__feedback .device-pairing__error {
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.device-pairing--class button:disabled,
+.device-pairing__binding-status button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.device-pairing--class button:focus-visible,
+.device-pairing__binding-status button:focus-visible {
+  outline: 2px solid #73c8ff;
+  outline-offset: 3px;
+}
+.device-pairing__refresh .is-spinning {
+  animation: binding-refresh-spin 1s linear infinite;
+}
+@keyframes binding-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 620px) {
+  .device-pairing__selection {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .device-pairing__grade-list {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 3px 2px 7px;
+  }
+  .device-pairing__grade-list > button {
+    flex: 0 0 auto;
+    text-align: center;
+  }
+  .device-pairing__binding-status {
+    padding: 12px;
+    gap: 9px;
+  }
+  .device-pairing__binding-copy strong {
+    font-size: 14px;
+  }
+  .device-pairing__refresh > span {
+    display: none;
+  }
+  .device-pairing--class .class-picker__groups section > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .device-pairing--class .class-picker__groups section > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .device-pairing__refresh .is-spinning {
+    animation: none;
+  }
+}
+
+/* Keep the class chooser compact so binding stays on one screen. */
+.device-pairing--class .class-picker__groups section > div {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  overflow: hidden;
+  padding: 3px;
+}
+.device-pairing--class .class-picker__groups section > div > button {
+  min-height: 58px;
+  padding: 9px;
+}
+.device-pairing--class .class-picker__option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-pairing--class .device-pairing__feedback:empty {
+  display: none;
+}
+.class-picker__pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  color: rgba(219, 235, 244, 0.68);
+  font-size: 11px;
+}
+.class-picker__pagination > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.class-picker__pagination > div {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.class-picker__pagination button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid rgba(128, 155, 175, 0.25);
+  border-radius: 6px;
+  background: rgba(128, 155, 175, 0.06);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.class-picker__pagination button svg {
+  width: 13px;
+  height: 13px;
+}
+.class-picker__pagination button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.device-pairing--settings .device-pairing__selection {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.device-pairing--settings .device-pairing__grades {
+  grid-template-columns: max-content minmax(0, 220px);
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 620px) {
+  .device-pairing--class .class-picker__groups section > div {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 360px) {
+  .device-pairing--class .class-picker__groups section > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

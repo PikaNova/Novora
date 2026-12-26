@@ -17,7 +17,13 @@
 // 已移除的历史导出（全仓库无调用方，见本次拆分）：
 //   verifyToken / checkPassword / changePassword / generateToken
 
-export { ALL_PERMISSIONS, canAccessClass, canAccessGrade, hasPermission } from '../src/shared/permissionRules.js';
+export {
+  ALL_PERMISSIONS,
+  canAccessClass,
+  canAccessGrade,
+  hasGradeLevelAccess,
+  hasPermission,
+} from '../src/shared/permissionRules.js';
 export type { Permission, PermissionScope } from '../src/shared/permissionRules.js';
 
 export {
@@ -52,7 +58,7 @@ export {
   repairSuperAdmin,
 } from './_auth/recovery.js';
 export { changeOwnCredentials, changeOwnPassword, changeOwnUsername } from './_auth/credentials.js';
-export { writeAudit } from './_auth/audit.js';
+export { writeAudit, writeAuditTx } from './_auth/audit.js';
 
 export type { AdminActor, AdminScope, LoginAttemptRow } from './_auth/shapes.js';
 export type { LoginFailureAlert } from '../src/shared/authContracts.js';

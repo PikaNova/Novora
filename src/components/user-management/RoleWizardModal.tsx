@@ -4,6 +4,7 @@ import InlineSelect from '../InlineSelect';
 import AdminWizardSteps, { AdminWorkflowClose } from '../AdminWizardSteps';
 import { ROLE_MODULES, moduleLevel, type RoleLevel } from '../../constants/permissions';
 import type { RoleDraft } from './types';
+import PermissionEditor from './PermissionEditor';
 
 export type RoleWizardModalProps = {
   roleDraft: RoleDraft;
@@ -95,7 +96,9 @@ export function RoleWizardModal({
                         onChange={(value) => setRoleModuleLevel(module, value as RoleLevel)}
                         options={[
                           { value: 'none', label: '不可访问' },
-                          { value: 'read', label: '仅查看', disabled: !canGrantLevel(module, 'read') },
+                          ...(module.read.length
+                            ? [{ value: 'read', label: '仅查看', disabled: !canGrantLevel(module, 'read') }]
+                            : []),
                           ...(module.manage.length > 0
                             ? [
                                 {
@@ -110,9 +113,12 @@ export function RoleWizardModal({
                     </label>
                   ))}
                 </div>
-                <p className="admin-major-card__hint">
-                  数据库重置、初始化、角色管理、部署和超级管理员操作仅保留给超级管理员。
-                </p>
+                <PermissionEditor
+                  permissions={roleDraft.permissions}
+                  onChange={(permissions) => setRoleDraft((value) => value && { ...value, permissions })}
+                  canGrantLevel={canGrantLevel}
+                  disabled={busy}
+                />
               </div>
             )}
             {roleWizardStep === 2 && (

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 import { getClassBindingInstanceId } from '../services/classBinding';
 import { getAppSettings } from '../utils/appSettings';
+import { resolveSchoolLogo } from '../utils/settings/school';
 import { loadTypographyFont, typographyFontStack, TYPOGRAPHY_FONT_OPTIONS } from '../utils/typographySettings';
 import type { TypographyFontId } from '../utils/settings/typography';
 import { addDaysToDateKey, getShanghaiDateKey, isoWeekdayOfDateKey, weekRangeStarts } from '../utils/weeklySchedule';
@@ -89,7 +90,7 @@ export default function SchedulePrintPreview({
   const exportSheetRefs = useRef<Array<HTMLElement | null>>([]);
   const settings = getAppSettings().exam;
   const schoolName = settings.initialization.schoolFullName || settings.initialization.schoolName || '未设置学校名称';
-  const schoolLogo = settings.initialization.schoolLogo ?? '';
+  const schoolLogo = resolveSchoolLogo(settings.initialization, 'print');
   const instanceId = getClassBindingInstanceId();
   const exportedAt = useMemo(() => new Date().toLocaleString('zh-CN', { hour12: false }), []);
   const weekEnd = addDaysToDateKey(weekStart, 6 + 7 * (weekCount - 1));

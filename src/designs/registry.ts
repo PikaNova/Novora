@@ -7,6 +7,7 @@ const CleanFocus = lazy(() => import('./CleanFocus'));
 const Blackboard = lazy(() => import('./Blackboard'));
 const Emergency = lazy(() => import('./Emergency'));
 const Editorial = lazy(() => import('./Editorial'));
+const OnlineSchedule = lazy(() => import('./OnlineSchedule'));
 const SunriseSchedule = lazy(() => import('./LightDesigns').then((m) => ({ default: m.SunriseSchedule })));
 const PaletteDashboard = lazy(() => import('./LightDesigns').then((m) => ({ default: m.PaletteDashboard })));
 const OrbitFocus = lazy(() => import('./LightDesigns').then((m) => ({ default: m.OrbitFocus })));
@@ -16,7 +17,13 @@ const IceColumns = lazy(() => import('./LightDesigns').then((m) => ({ default: m
 const NeonQuartz = lazy(() => import('./DarkDesigns').then((m) => ({ default: m.NeonQuartz })));
 const CinemaRedline = lazy(() => import('./DarkDesigns').then((m) => ({ default: m.CinemaRedline })));
 /** 已针对手机端窄屏适配的设计（其余设计在手机端置灰并提示“电脑端最佳”）。 */
-export const MOBILE_READY_IDS = new Set(['clean-focus', 'palette-dashboard', 'command-deck', 'emergency']);
+export const MOBILE_READY_IDS = new Set([
+  'clean-focus',
+  'palette-dashboard',
+  'command-deck',
+  'emergency',
+  'online-schedule',
+]);
 const item = (
   id: string,
   name: string,
@@ -34,6 +41,7 @@ const item = (
 });
 export const DESIGNS: DesignMeta[] = [
   item('command-deck', '深色指挥舱', '深蓝黑、高信息密度，适合长时间运行的大屏。', 'dark', CommandDeck),
+  item('online-schedule', '在线日程', '深色网格、主科目与完整日程并列，适合连续多场考试。', 'dark', OnlineSchedule),
   item('blackboard', '校园黑板', '黑板绿 + 暖白、圆形进度环，传统庄重氛围。', 'dark', Blackboard),
   item('neon-quartz', '霓虹石英', '深紫石英与青绿色时间轴，冷静且高辨识。', 'dark', NeonQuartz),
   item('cinema-redline', '影院红线', '影院黑与上下红线，左对齐的高对比时钟。', 'dark', CinemaRedline),

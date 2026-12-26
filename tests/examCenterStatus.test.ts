@@ -25,6 +25,8 @@ function item(patch: Partial<ExamItem> & { id: string; name: string; start: stri
     endTime: `${DAY}T${patch.end}:00`,
     enabled: patch.enabled !== false,
     order: patch.order ?? 0,
+    targetGradeIds: patch.targetGradeIds,
+    targetClassIds: patch.targetClassIds,
   };
 }
 
@@ -38,6 +40,7 @@ function major(patch: Partial<MajorExam> & { id: string; name: string; items: Ex
     targetClassIds: patch.targetClassIds,
     temporary: patch.temporary,
     source: patch.source,
+    createdBy: patch.createdBy,
     ...(patch.endedAt === undefined ? {} : { endedAt: patch.endedAt }),
   };
 }
@@ -138,6 +141,25 @@ test('同一时间多场考试：并行场次全部保留，并各自带参与�
   assert.equal(view.headline?.scope.classCount, 2);
   assert.equal(view.headline?.scope.label, '初二');
   assert.equal(view.running[1].scope.label, '3 班');
+});
+
+test('科目级班级范围写入场次，不能退化成所属年级范围', () => {
+  const sessions = collect([
+    major({
+      id: 'm1',
+      name: '分班考试',
+      items: [
+        item({ id: 'i1', name: '语文', start: '10:00', end: '11:00', targetClassIds: ['c1'] }),
+        item({ id: 'i2', name: '数学', start: '10:00', end: '11:00', targetClassIds: ['c2'] }),
+      ],
+    }),
+  ]);
+
+  const scopesBySubject = new Map(sessions.map((session) => [session.subject, session.scope]));
+  assert.deepEqual(scopesBySubject.get('语文')?.classIds, ['c1']);
+  assert.deepEqual(scopesBySubject.get('数学')?.classIds, ['c2']);
+  assert.deepEqual(scopesBySubject.get('语文')?.gradeIds, ['g1']);
+  assert.deepEqual(scopesBySubject.get('数学')?.gradeIds, ['g1']);
 });
 
 test('暂停中：倒计时冻结并按累计暂停时长顺延结束时间', () => {

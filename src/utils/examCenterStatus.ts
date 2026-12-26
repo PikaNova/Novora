@@ -58,6 +58,8 @@ export type ExamSession = {
   sourceId: string;
   /** 记录层 id（用于打开详情抽屉）；周测没有记录层。 */
   recordId: string | null;
+  /** 创建人账号 id；周测实例没有记录层创建人。 */
+  createdBy?: number | null;
   startAt: number;
   endAt: number;
   /**
@@ -496,6 +498,18 @@ export function collectScheduleSessions(input: CollectExamSessionsInput): Collec
     );
     examEndBySource.set(major.id, examEnd);
     const gradeIds = [...new Set(candidate.classIds.map((id) => classById.get(id)?.gradeId ?? '').filter(Boolean))];
+    const allVisibleClasses =
+      candidate.classIds.length === visibleClasses.length &&
+      visibleClasses.every((schoolClass) => candidate.classIdSet.has(schoolClass.id));
+    const hasExplicitClassScope = !!major.targetClassIds?.length || !!item.targetClassIds?.length;
+    const hasExplicitGradeScope = !!major.targetGradeIds?.length || !!item.targetGradeIds?.length;
+    const scopeKind: ExamSessionScopeKind = hasExplicitClassScope
+      ? 'class'
+      : hasExplicitGradeScope
+        ? 'grade'
+        : allVisibleClasses
+          ? 'school'
+          : 'class';
     sessions.push({
       key: `${candidate.kind}|${major.id}|${item.id}`,
       kind: candidate.kind,
@@ -503,6 +517,7 @@ export function collectScheduleSessions(input: CollectExamSessionsInput): Collec
       subject: item.name,
       sourceId: major.id,
       recordId: major.id,
+      createdBy: major.createdBy ?? null,
       startAt: candidate.startAt,
       endAt: candidate.endAt,
       examEndAt: examEnd,
@@ -510,14 +525,7 @@ export function collectScheduleSessions(input: CollectExamSessionsInput): Collec
       pausedMs: readPausedMs(major),
       endedAt: readEndedAt(major),
       archivedAt: readArchivedAt(major),
-      scope: buildScope(
-        major.targetClassIds?.length ? 'class' : major.targetGradeIds?.length ? 'grade' : 'school',
-        major.targetGradeIds?.length ? major.targetGradeIds : gradeIds,
-        major.targetClassIds ?? [],
-        grades,
-        classes,
-        candidate.classIds.length,
-      ),
+      scope: buildScope(scopeKind, gradeIds, candidate.classIds, grades, classes, candidate.classIds.length),
     });
   };
   for (const candidate of visibleCandidates) pushMajorSession(candidate);
@@ -614,6 +622,7 @@ export function collectScheduleSessions(input: CollectExamSessionsInput): Collec
           subject: timing.name,
           sourceId: group.plan.id,
           recordId: null,
+          createdBy: null,
           startAt: timing.start,
           endAt: timing.end,
           examEndAt: timing.end,
@@ -708,8 +717,7 @@ export function buildExamCenterView(
   );
 
   const actionable = [...running, ...overdue, ...upcoming, ...(previous ? [previous] : [])];
-  const headline =
-    actionable.find((session) => session.recordId != null) ?? actionable[0] ?? null;
+  const headline = actionable.find((session) => session.recordId != null) ?? actionable[0] ?? null;
   return {
     now,
     dayKey,

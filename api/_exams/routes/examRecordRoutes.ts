@@ -266,6 +266,7 @@ async function handleRecordList(req: VercelRequest, res: VercelResponse): Promis
   const statusFilter = requestedStatus && requestedStatus !== 'all' ? requestedStatus : '';
   const presetFilter = text(req.query?.preset).trim();
   const includeArchived = text(req.query?.includeArchived).trim() === '1';
+  const includeOngoing = text(req.query?.includeOngoing).trim() === '1';
   // 时间窗：考试安排页一次取整窗（本周/未来两周），窗口内不再分页，避免同一分组被切成两页。
   const fromRaw = text(req.query?.from).trim();
   const toRaw = text(req.query?.to).trim();
@@ -362,7 +363,9 @@ async function handleRecordList(req: VercelRequest, res: VercelResponse): Promis
             -- （系统自动开考会写它），不再按计划时间窗推断。
             WHEN status = 'published' AND actual_start_at IS NOT NULL THEN 'ongoing'
             ELSE status
-          END = ${statusFilter}))
+          END = ${statusFilter}
+          OR (${includeOngoing}::boolean AND ${statusFilter}::text = 'published'
+              AND status = 'published' AND actual_start_at IS NOT NULL)))
         AND (${search}::text = '' OR name ILIKE ${searchPattern}::text OR id ILIKE ${searchPattern}::text)
         AND (${gradeId}::text = ''
           OR (jsonb_array_length(CASE WHEN jsonb_typeof(target_grade_ids) = 'array' THEN target_grade_ids ELSE '[]'::jsonb END) = 0
@@ -861,9 +864,14 @@ async function handleRecordAction(req: VercelRequest, res: VercelResponse, actio
     return;
   }
   const permission = EXAM_RECORD_ACTION_PERMISSIONS[action];
-  const actor = await requireActor(req, res, permission);
+  const actor = await requireActor(req, res);
   if (!actor) return;
   const recordId = text(req.body?.id).trim().slice(0, 128);
+  if (!hasPermission(actor, permission)) {
+    await writeAudit(actor, `exam.record.${action}`, 'exam_record', recordId, null, '', '', 'rejected');
+    res.status(403).json({ ok: false, code: 'PERMISSION_DENIED', error: '当前账号没有执行此操作的权限', permission });
+    return;
+  }
   if (!recordId) {
     error(res, 400, 'INVALID_RECORD_ID', '缺少考试记录 ID');
     return;
@@ -964,7 +972,7 @@ async function handleRecordAction(req: VercelRequest, res: VercelResponse, actio
               FROM updated
               ON CONFLICT (idempotency_key) DO NOTHING
               RETURNING result_record_id
-            )
+            ), changed AS (
             INSERT INTO exam_records (
               id, runtime_major_id, name, description, status, items,
               target_grade_ids, target_class_ids, source, temporary, priority_over_schedule,
@@ -982,6 +990,12 @@ async function handleRecordAction(req: VercelRequest, res: VercelResponse, actio
               ${copyProjection.archivedAt}, 1, ${copyProjection.sortOrder}
             FROM claimed
             RETURNING *, (SELECT updated_at FROM updated) AS snapshot_updated_at
+            ), audited AS (
+              INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+              SELECT ${actor.id}, ${actor.username}, ${`exam.record.${action}`}, 'exam_record', ${recordId},
+                ${JSON.stringify({ status: 'draft', idempotent: false, ...(logReason ? { reason: logReason } : {}) })}::jsonb,
+                'success', ${now} FROM changed
+            ) SELECT * FROM changed
           `,
         ]);
         const copiedRows = (copyResults[1] ?? []) as unknown as RecordRow[];
@@ -1078,7 +1092,7 @@ async function handleRecordAction(req: VercelRequest, res: VercelResponse, actio
               FROM updated
               ON CONFLICT (idempotency_key) DO NOTHING
               RETURNING idempotency_key
-            )
+            ), changed AS (
             UPDATE exam_records SET status=${nextStatus},
               published_at=CASE WHEN ${action === 'publish'} THEN ${now} ELSE published_at END,
               ended_at=CASE WHEN ${action === 'end'} THEN ${now} ELSE ended_at END,
@@ -1093,6 +1107,12 @@ async function handleRecordAction(req: VercelRequest, res: VercelResponse, actio
               updated_at=${now}, version=version+1
             WHERE id=${recordId} AND EXISTS (SELECT 1 FROM logged)
             RETURNING *, (SELECT updated_at FROM updated) AS snapshot_updated_at
+            ), audited AS (
+              INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+              SELECT ${actor.id}, ${actor.username}, ${`exam.record.${action}`}, 'exam_record', ${recordId},
+                ${JSON.stringify({ status: nextStatus, idempotent: false, ...(logReason ? { reason: logReason } : {}), ...(publishScope ? { publishScope } : {}) })}::jsonb,
+                'success', ${now} FROM changed
+            ) SELECT * FROM changed
           `,
           projectCurrentExamRecords(transaction),
         ]);
@@ -1115,6 +1135,7 @@ async function handleRecordAction(req: VercelRequest, res: VercelResponse, actio
   } catch (caught) {
     const message = caught instanceof Error ? caught.message : String(caught);
     if (message === 'RECORD_NOT_FOUND_OR_FORBIDDEN') {
+      await writeAudit(actor, `exam.record.${action}`, 'exam_record', recordId, null, '', '', 'rejected');
       error(res, 404, 'RECORD_NOT_FOUND', '考试记录不存在或无权访问');
       return;
     }
@@ -1141,12 +1162,6 @@ async function handleRecordAction(req: VercelRequest, res: VercelResponse, actio
     }
     throw caught;
   }
-  await writeAudit(actor, `exam.record.${action}`, 'exam_record', recordId, {
-    status: result.record.status,
-    idempotent: result.idempotent === true,
-    ...(logReason ? { reason: logReason } : {}),
-    ...(publishScope ? { publishScope } : {}),
-  });
   if (!(result.updatedAt && result.updatedAt > 0)) {
     const versionRows = (await sql`SELECT updated_at FROM exam_data WHERE id=1`) as unknown as Array<{
       updated_at?: number | string;

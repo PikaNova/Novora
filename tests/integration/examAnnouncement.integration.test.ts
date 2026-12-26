@@ -10,6 +10,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { BUILTIN_ROLES, authenticateUser, authSql, ensureAuthTables, makePasswordHash } from '../../api/_auth.js';
 import { database, ensureTableOnce } from '../../api/_exams/db.js';
 import { handleExamAnnouncementRoute } from '../../api/_exams/routes/examAnnouncementRoutes.js';
+import { createDeviceCredential, hashDeviceSecret } from '../../api/_exams/deviceCredentials.js';
 import { __resetRateLimiterForTests } from '../../api/_rateLimiter.js';
 import examsHandler from '../../api/exams.js';
 
@@ -20,6 +21,7 @@ const adminPassword = process.env.ADMIN_PASSWORD ?? '';
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 let admin: Login;
+const deviceCredentials = new Map<string, string>();
 
 function makeRes() {
   const calls: { statusCode?: number; body: Record<string, unknown>; headers: Record<string, unknown> } = {
@@ -90,10 +92,20 @@ async function list(token: string, query: Record<string, string>) {
   return calls;
 }
 
-async function deviceList(instanceId: string, extra: Record<string, string> = {}) {
+async function deviceList(
+  instanceId: string,
+  extra: Record<string, string> = {},
+  credential = deviceCredentials.get(instanceId) ?? '',
+) {
   const { res, calls } = makeRes();
   await handleExamAnnouncementRoute(
-    makeReq('GET', { query: { resource: 'device-announcements', instanceId, ...extra } }),
+    {
+      method: 'GET',
+      headers: credential ? { authorization: `Bearer ${credential}` } : {},
+      query: { resource: 'device-announcements', instanceId, ...extra },
+      cookies: {},
+      body: {},
+    } as unknown as VercelRequest,
     res,
   );
   return calls;
@@ -101,7 +113,7 @@ async function deviceList(instanceId: string, extra: Record<string, string> = {}
 
 /** 经顶层 /api/exams 入口调用图片接口，顺带验证动作确实被路由表放行。 */
 async function uploadImageThroughEntry(token: string, body: Record<string, unknown>) {
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const { res, calls } = makeRes();
   await examsHandler(
     makeReq('POST', {
@@ -121,10 +133,20 @@ async function fetchImage(id: string) {
 }
 
 /** 教室端回执上报（走真实的设备绑定校验）。 */
-async function ack(instanceId: string, seen: Array<{ id: string; seenMs: number }>) {
+async function ack(
+  instanceId: string,
+  seen: Array<{ id: string; seenMs: number }>,
+  credential = deviceCredentials.get(instanceId) ?? '',
+) {
   const { res, calls } = makeRes();
   await handleExamAnnouncementRoute(
-    makeReq('POST', { body: { action: 'announce-ack', instanceId, seen } }),
+    {
+      method: 'POST',
+      headers: credential ? { authorization: `Bearer ${credential}` } : {},
+      query: {},
+      cookies: {},
+      body: { action: 'announce-ack', instanceId, seen },
+    } as unknown as VercelRequest,
     res,
     'announce-ack',
   );
@@ -174,11 +196,14 @@ async function templateAction(token: string, action: string, body: Record<string
 }
 
 async function bindDevice(instanceId: string, gradeId: string, classId: string, revoked = false) {
+  const credential = createDeviceCredential();
+  deviceCredentials.set(instanceId, credential);
   await database()`
-    INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, client_version, last_seen_at, updated_at)
-    VALUES (${instanceId}, ${gradeId}, ${classId}, ${revoked}, FALSE, '2.8.0', ${Date.now()}, ${Date.now()})
-    ON CONFLICT (instance_id) DO UPDATE SET grade_id = EXCLUDED.grade_id, class_id = EXCLUDED.class_id, revoked = EXCLUDED.revoked
+    INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, client_version, last_seen_at, updated_at, device_credential_hash)
+    VALUES (${instanceId}, ${gradeId}, ${classId}, ${revoked}, FALSE, '2.8.0', ${Date.now()}, ${Date.now()}, ${hashDeviceSecret(credential)})
+    ON CONFLICT (instance_id) DO UPDATE SET grade_id = EXCLUDED.grade_id, class_id = EXCLUDED.class_id, revoked = EXCLUDED.revoked, device_credential_hash = EXCLUDED.device_credential_hash
   `;
+  return credential;
 }
 
 /** 内置角色（其它集成文件会清空 app_roles，这里照着重建）。 */
@@ -211,6 +236,7 @@ async function seedSchoolStructure() {
 }
 
 beforeEach(async () => {
+  deviceCredentials.clear();
   assert.ok(adminPassword.length >= 16, 'the integration runner must inject a strong temporary password');
   await ensureTableOnce();
   await ensureAuthTables();
@@ -234,7 +260,7 @@ beforeEach(async () => {
   const login = await authenticateUser('admin', adminPassword);
   assert.ok(login, 'the integration runner must bootstrap the disposable super administrator');
   admin = { id: login.actor.id, token: login.token };
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
 });
 
 after(async () => {
@@ -327,10 +353,7 @@ test('公告：图片上传后可按 id 取回，非法类型与超限都被拒�
 });
 
 test('公告：撤回后教室端不再收到，记录仍可在列表里追溯', async () => {
-  await database()`
-    INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, updated_at)
-    VALUES ('sann-device-1', 'g1', 'c1', FALSE, FALSE, ${Date.now()})
-  `;
+  await bindDevice('sann-device-1', 'g1', 'c1');
   const sent = await send(admin.token, {
     title: '明天停课',
     body: '请同学按时离校',
@@ -357,6 +380,33 @@ test('公告：撤回后教室端不再收到，记录仍可在列表里追溯',
   const history = await list(admin.token, { status: 'revoked' });
   assert.equal(rows(history).length, 1);
   assert.equal(rows(history)[0].id, id);
+});
+
+test('公告设备接口要求匹配当前实例的设备凭据', async () => {
+  const credential = await bindDevice('credential-device', 'g1', 'c1');
+  const otherDeviceCredential = await bindDevice('other-credential-device', 'g1', 'c1');
+  const sent = await send(admin.token, {
+    title: '凭据检查',
+    body: '设备凭据隔离',
+    scopeType: 'class',
+    scopeIds: ['c1'],
+    expiresInMinutes: 0,
+  });
+  const id = String(objectOf(sent).id);
+  const missing = await deviceList('credential-device', {}, '');
+  assert.equal(missing.statusCode, 401);
+  const wrong = await deviceList('credential-device', {}, otherDeviceCredential);
+  assert.equal(wrong.statusCode, 404);
+  assert.equal(wrong.body.code, 'DEVICE_NOT_FOUND');
+  const correct = await deviceList('credential-device', {});
+  assert.equal(correct.statusCode, 200);
+  assert.equal(rows(correct)[0]?.id, id);
+  const missingAck = await ack('credential-device', [{ id, seenMs: 4000 }], '');
+  assert.equal(missingAck.statusCode, 401);
+  const wrongAck = await ack('credential-device', [{ id, seenMs: 4000 }], otherDeviceCredential);
+  assert.equal(wrongAck.statusCode, 404);
+  const rightAck = await ack('credential-device', [{ id, seenMs: 4000 }], credential);
+  assert.equal(rightAck.statusCode, 200);
 });
 
 // ===== 回执（设备口径，2026-09-25 定稿）：拉到算送达，看满 3 秒算已读 =====
@@ -420,8 +470,8 @@ test('回执：设备拉到算送达，上报后算已读，重复上报累加�
 
 test('回执：未绑定/已撤销设备与未知公告都不会写脏数据', async () => {
   const unknownDevice = await ack('ghost-device', [{ id: 'ann_missing', seenMs: 3000 }]);
-  assert.equal(unknownDevice.statusCode, 404);
-  assert.equal(unknownDevice.body.code, 'DEVICE_NOT_FOUND');
+  assert.equal(unknownDevice.statusCode, 401);
+  assert.equal(unknownDevice.body.code, 'DEVICE_AUTH_REQUIRED');
 
   await bindDevice('recv-dev-2', 'g1', 'c1');
   const unknownAnnouncement = await ack('recv-dev-2', [{ id: 'ann_missing', seenMs: 3000 }]);
@@ -465,6 +515,25 @@ test('回执：应达设备只算公告范围内的绑定设备，越权账号�
   const allowed = await receipts(ownGrade.token, id);
   assert.equal(allowed.statusCode, 200);
   assert.equal((allowed.body.summary as Record<string, number>).target, 1);
+});
+
+test('受限范围管理员不能撤回或提醒全校公告', async () => {
+  const fullSchool = await send(admin.token, {
+    title: '全校公告',
+    body: '仅全校范围管理员可以管理',
+    scopeType: 'all',
+    expiresInMinutes: 0,
+  });
+  const id = String(objectOf(fullSchool).id);
+  const classScopedManager = await createScopedUser('class-only-announcement-manager', 'grade_admin', [
+    { type: 'class', gradeId: 'g1', classId: 'c1' },
+  ]);
+  const revoke = await send(classScopedManager.token, { id }, 'announce-revoke');
+  assert.equal(revoke.statusCode, 404);
+  const reminder = await remind(classScopedManager.token, id);
+  assert.equal(reminder.statusCode, 404);
+  const stillActive = await list(admin.token, { status: 'active' });
+  assert.ok(rows(stillActive).some((row) => row.id === id));
 });
 
 /** 建一个指定角色与数据范围的账号（真实登录，拿到真 token）。 */
@@ -552,6 +621,25 @@ test('模板：保存后能列出、能被删除，空模板被拒绝', async ()
   assert.equal(removed.statusCode, 200);
   const afterDelete = await listTemplates(admin.token);
   assert.equal((afterDelete.body.data as unknown[]).length, 0);
+  const audit = await database()`SELECT action FROM app_audit_logs WHERE resource_id=${templateId} ORDER BY id`;
+  assert.deepEqual(audit.map((entry) => entry.action), ['exam.announcement.template_save', 'exam.announcement.template_delete']);
+});
+
+test('公告审计失败时发送和撤回不会提交', async () => {
+  const sql = database();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_announcement_test
+    CHECK (action NOT IN ('exam.announcement.send', 'exam.announcement.revoke')) NOT VALID`;
+  try {
+    await assert.rejects(send(admin.token, { title: 'Rollback', scopeType: 'all' }));
+    assert.equal((await sql`SELECT id FROM exam_announcements WHERE title='Rollback'`).length, 0);
+    await sql`INSERT INTO exam_announcements (id, title, body, level, style, silent, scope_type, scope_ids, created_by, created_at, status)
+      VALUES ('rollback-revoke', 'Existing', '', 'normal', 'card', FALSE, 'all', '[]'::jsonb, ${admin.id}, ${Date.now()}, 'sent')`;
+    await assert.rejects(send(admin.token, { id: 'rollback-revoke' }, 'announce-revoke'));
+    const rows = await sql`SELECT status FROM exam_announcements WHERE id='rollback-revoke'`;
+    assert.equal(rows[0]?.status, 'sent');
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_announcement_test`;
+  }
 });
 
 test('未读强提醒：写入 remindAt 并同步到教室端，撤回后不再允许提醒', async () => {
@@ -562,13 +650,16 @@ test('未读强提醒：写入 remindAt 并同步到教室端，撤回后不再�
     scopeType: 'class',
     scopeIds: ['c1'],
     silent: true,
+    autoCloseSeconds: 15,
     expiresInMinutes: 0,
   });
   const id = String(objectOf(sent).id);
   assert.equal(objectOf(sent).silent, true, '静默发布要落库');
+  assert.equal(objectOf(sent).autoCloseSeconds, 15, '自动关闭秒数要返回');
 
   const before = await deviceList('remind-dev-1');
   assert.equal(rows(before)[0].silent, true);
+  assert.equal(rows(before)[0].autoCloseSeconds, 15, '教室端要收到自动关闭秒数');
   assert.equal(rows(before)[0].remindAt, null);
 
   const reminded = await remind(admin.token, id, 'unseen');
@@ -692,5 +783,6 @@ test('教室端历史：只回本机范围内的已过期/已撤回，并带上�
 
   // 未绑定的设备拿不到历史（沿用设备绑定校验）。
   const ghost = await deviceList('ghost-device', { history: '1' });
-  assert.equal(ghost.statusCode, 404);
+  assert.equal(ghost.statusCode, 401);
+  assert.equal(ghost.body.code, 'DEVICE_AUTH_REQUIRED');
 });

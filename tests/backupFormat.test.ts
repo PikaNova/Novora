@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   BACKUP_TABLES,
   backupDay,
+  backupScheduleSlot,
   digest,
   pack,
   unpack,
@@ -89,6 +90,12 @@ test('backup date uses Shanghai midnight and identifiers reject path injection',
   assert.equal(validId('12345678-1234-1234-1234-123456789abc'), '12345678-1234-1234-1234-123456789abc');
   for (const value of ['../file', 'x', undefined]) assert.throws(() => validId(value));
 });
+test('automatic backup slots follow daily or Monday-based weekly cadence in Shanghai time', () => {
+  assert.equal(backupScheduleSlot('daily', Date.parse('2026-11-01T15:59:59Z')), '2026-11-01');
+  assert.equal(backupScheduleSlot('daily', Date.parse('2026-11-01T16:00:00Z')), '2026-11-02');
+  assert.equal(backupScheduleSlot('weekly', Date.parse('2026-11-01T15:59:59Z')), 'week:2026-10-26');
+  assert.equal(backupScheduleSlot('weekly', Date.parse('2026-11-01T16:00:00Z')), 'week:2026-11-02');
+});
 test('backup sanitizes commands, pairing and heartbeat data without losing bindings', () => {
   const value = data();
   value.device_instances = [{ instance_id: 'binding', temporary_command: { action: 'shutdown' }, last_seen_at: 100 }];
@@ -98,6 +105,16 @@ test('backup sanitizes commands, pairing and heartbeat data without losing bindi
   assert.equal(value.device_instances[0].instance_id, 'binding');
   assert.equal(value.device_instances[0].temporary_command, null);
   assert.equal(value.device_instances[0].last_seen_at, 0);
+  assert.equal(value.device_instances[0].device_credential_hash, '', 'legacy backups need non-null defaults');
+  assert.equal(value.device_instances[0].guest_token_version, 1);
   assert.equal(value.classisland_plugin_instances[0].pair_token_hash, null);
   assert.equal(value.app_time_control[0].sync_request_id, '');
+});
+
+test('backup sanitization preserves enrolled device identity', () => {
+  const value = data();
+  value.device_instances = [{ instance_id: 'enrolled', device_credential_hash: 'hash', guest_token_version: 3 }];
+  sanitizeData(value);
+  assert.equal(value.device_instances[0].device_credential_hash, 'hash');
+  assert.equal(value.device_instances[0].guest_token_version, 3);
 });

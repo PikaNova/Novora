@@ -29,6 +29,12 @@ CHANGELIST.md
 server-build/
 data/
 
-# Build output.
+# Windows release staging and installer output.
 artifacts/
+packaging/windows/artifacts/
+packaging/windows/**/bin/
+packaging/windows/**/obj/
+packaging/windows/**/*.bak-*
 .integration-check/
+.tmp-windows-host-publish/
+.tmp-tray-publish/

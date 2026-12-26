@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
-import type { MajorExam } from '../../types';
 import type { ScheduleMode, WeeklyPlan, WeeklyConflictPolicy } from '../../types/exam';
 import type { SchoolClass, SchoolGrade } from '../../types/school';
 import {
@@ -19,51 +18,33 @@ import { formatApiError } from '../../services/apiError';
 import { nowMs } from '../../utils/timeSource';
 import type { ExamSavePayload } from '../../shared/examContracts';
 import type { SyncState } from './adminPageUtils';
-import { syncMajorStateRef } from './adminPageUtils';
+import type { AdminExamSyncCoordinator, WeeklyState } from './adminSyncCoordinator';
 
-export type WeeklyState = {
-  scheduleMode: ScheduleMode;
-  weeklyPlans: WeeklyPlan[];
-  activeWeeklyPlanId: string | null;
-  activeWeeklyPlanIdByClassId: Record<string, string | null>;
-  grades: SchoolGrade[];
-  classes: SchoolClass[];
-  weeklyConflictPolicy: WeeklyConflictPolicy;
-};
+export type { WeeklyState } from './adminSyncCoordinator';
 
 const retryBackoffDelay = (attempt: number) =>
   new Promise((resolve) => setTimeout(resolve, Math.min(4000, 400 * 2 ** attempt)));
 
-// Owns weekly-schedule + grade/class roster state, and the independent weekly
-// push/save pipeline (shares the /api/exams endpoint and conflict shape with
-// the major-exam pipeline, but is serialized through its own outbox merge).
-// Reaches into the major-exam domain only through the indirection refs
-// (`buildPayloadRef`/`setMajorsRef`/`setActiveMajorIdRef`), since
-// useMajorScheduleActions is initialized after this hook.
+// Owns weekly-schedule + grade/class roster state. Complete exam snapshots and
+// merged writes go through the shared coordinator, not the major-exam hook.
 export function useWeeklyScheduleSync(params: {
   adminUser: AdminUserContext | null;
   initial: WeeklyState;
   navigate: NavigateFunction;
-  stateRef: MutableRefObject<{ majors: MajorExam[]; activeMajorId: string }>;
+  coordinator: AdminExamSyncCoordinator;
   pendingRef: MutableRefObject<boolean>;
   examPushChainRef: MutableRefObject<Promise<void>>;
   weeklySaveTimer: MutableRefObject<ReturnType<typeof setTimeout> | null>;
-  buildPayloadRef: MutableRefObject<(ms: MajorExam[], activeId: string) => ExamSavePayload>;
-  setMajorsRef: MutableRefObject<(ms: MajorExam[]) => void>;
-  setActiveMajorIdRef: MutableRefObject<(id: string) => void>;
   setSync: (state: SyncState) => void;
 }) {
   const {
     adminUser,
     initial,
     navigate,
-    stateRef,
+    coordinator,
     pendingRef,
     examPushChainRef,
     weeklySaveTimer,
-    buildPayloadRef,
-    setMajorsRef,
-    setActiveMajorIdRef,
     setSync,
   } = params;
 
@@ -96,6 +77,30 @@ export function useWeeklyScheduleSync(params: {
     weeklyConflictPolicy,
   };
 
+  coordinator.registerWeeklyPort({
+    getState: () => weeklyStateRef.current,
+    applyMerged: (payload) => {
+      const current = weeklyStateRef.current;
+      const mergedWeekly: WeeklyState = {
+        scheduleMode: payload.scheduleMode ?? current.scheduleMode,
+        weeklyPlans: payload.weeklyPlans ?? current.weeklyPlans,
+        activeWeeklyPlanId: payload.activeWeeklyPlanId ?? null,
+        activeWeeklyPlanIdByClassId: payload.activeWeeklyPlanIdByClassId ?? current.activeWeeklyPlanIdByClassId,
+        grades: payload.grades ?? current.grades,
+        classes: payload.classes ?? current.classes,
+        weeklyConflictPolicy: normalizeConflictPolicy(payload.weeklyConflictPolicy ?? current.weeklyConflictPolicy),
+      };
+      setScheduleMode(mergedWeekly.scheduleMode);
+      setWeeklyPlans(mergedWeekly.weeklyPlans);
+      setActiveWeeklyPlanId(mergedWeekly.activeWeeklyPlanId);
+      setActiveWeeklyPlanIdByClassId(mergedWeekly.activeWeeklyPlanIdByClassId);
+      setGrades(mergedWeekly.grades);
+      setClasses(mergedWeekly.classes);
+      setWeeklyConflictPolicy(mergedWeekly.weeklyConflictPolicy);
+      weeklyStateRef.current = mergedWeekly;
+    },
+  });
+
   const hasAllScope =
     !!adminUser && (adminUser.permissions.includes('*') || adminUser.scopes.some((scope) => scope.type === 'all'));
   const visibleGrades = grades.filter((grade) => adminCanGrade(grade.id, adminUser));
@@ -110,7 +115,7 @@ export function useWeeklyScheduleSync(params: {
         setSync('offline');
         const queued = getPendingExamSync();
         // payload 一律现场构造：待同步队列里的旧快照会吞掉之后的本地改动（例如刚删掉的考试）。
-        const basePayload = buildPayloadRef.current(stateRef.current.majors, stateRef.current.activeMajorId);
+        const basePayload = coordinator.buildPayload(weekly);
         queuePendingExamSync({
           payload: { ...basePayload, ...weekly },
           baseSnapshot: queued?.baseSnapshot ?? getCloudSnapshot(),
@@ -119,11 +124,9 @@ export function useWeeklyScheduleSync(params: {
         return;
       }
       setSync('saving');
-      const ms = stateRef.current.majors;
-      const activeId = stateRef.current.activeMajorId;
       const queued = getPendingExamSync();
       // 同上：调用方给的 ms 是最新状态，别被队列里的旧 payload 盖掉。
-      const base = buildPayloadRef.current(ms, activeId);
+      const base = coordinator.buildPayload(weekly);
       const queuedBaseSnapshot = queued?.baseSnapshot;
       const liveBaseSnapshot = getCloudSnapshot();
       const baseSnapshot =
@@ -169,35 +172,7 @@ export function useWeeklyScheduleSync(params: {
           });
           if (isStaleWeeklyPush()) return;
           if (typeof retry === 'number') {
-            const mergedPayload = merged.payload;
-            const mergedWeekly: WeeklyState = {
-              scheduleMode: mergedPayload.scheduleMode ?? weekly.scheduleMode,
-              weeklyPlans: mergedPayload.weeklyPlans ?? weekly.weeklyPlans,
-              activeWeeklyPlanId: mergedPayload.activeWeeklyPlanId ?? null,
-              activeWeeklyPlanIdByClassId: mergedPayload.activeWeeklyPlanIdByClassId ?? {},
-              grades: mergedPayload.grades ?? weekly.grades,
-              classes: mergedPayload.classes ?? weekly.classes,
-              weeklyConflictPolicy: mergedPayload.weeklyConflictPolicy ?? weekly.weeklyConflictPolicy,
-            };
-            if (mergedPayload.majors?.length) {
-              const mergedActiveMajorId = mergedPayload.activeMajorId || mergedPayload.majors[0].id;
-              syncMajorStateRef(stateRef, mergedPayload.majors, mergedActiveMajorId);
-              setMajorsRef.current(mergedPayload.majors);
-              setActiveMajorIdRef.current(mergedActiveMajorId);
-            }
-            setScheduleMode(mergedWeekly.scheduleMode);
-            setWeeklyPlans(mergedWeekly.weeklyPlans);
-            setActiveWeeklyPlanId(mergedWeekly.activeWeeklyPlanId);
-            setActiveWeeklyPlanIdByClassId(mergedWeekly.activeWeeklyPlanIdByClassId);
-            setGrades(mergedWeekly.grades);
-            setClasses(mergedWeekly.classes);
-            setWeeklyConflictPolicy(mergedWeekly.weeklyConflictPolicy);
-            weeklyStateRef.current = mergedWeekly;
-            updateExamSettings({
-              ...mergedPayload,
-              ...mergedWeekly,
-              updatedAt: retry,
-            });
+            coordinator.applyMergedSnapshot(merged.payload, retry);
             pendingRef.current = false;
             clearPendingExamSync(queued?.savedAt);
             setSync('saved');
@@ -241,7 +216,7 @@ export function useWeeklyScheduleSync(params: {
       });
       setSync('saved');
     },
-    [buildPayloadRef, navigate, pendingRef, setActiveMajorIdRef, setMajorsRef, setSync, stateRef],
+    [coordinator, navigate, pendingRef, setSync],
   );
 
   const pushWeeklyToServer = useCallback(
@@ -268,7 +243,7 @@ export function useWeeklyScheduleSync(params: {
       updateExamSettings({ ...next, updatedAt: now });
       const queued = getPendingExamSync();
       // 同上：payload 现场构造，队列只提供 baseSnapshot / savedAt。
-      const basePayload = buildPayloadRef.current(stateRef.current.majors, stateRef.current.activeMajorId);
+      const basePayload = coordinator.buildPayload(next);
       queuePendingExamSync({
         payload: { ...basePayload, ...next },
         baseSnapshot: queued?.baseSnapshot ?? getCloudSnapshot(),
@@ -285,7 +260,7 @@ export function useWeeklyScheduleSync(params: {
         void pushWeeklyToServer(next, syncLabel);
       }, 650);
     },
-    [buildPayloadRef, pendingRef, pushWeeklyToServer, setSync, stateRef, weeklySaveTimer],
+    [coordinator, pendingRef, pushWeeklyToServer, setSync, weeklySaveTimer],
   );
 
   const handleScheduleModeChange = (mode: ScheduleMode) => commitWeekly({ scheduleMode: mode }, true);

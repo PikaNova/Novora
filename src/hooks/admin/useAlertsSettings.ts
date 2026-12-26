@@ -54,6 +54,7 @@ export function useAlertsSettings(params: {
       ...alertsRef.current,
       custom: [...alertsRef.current.custom, rmd],
     });
+    return rmd.id;
   };
   const updateCustomReminder = (id: string, patch: Partial<CustomReminder>) =>
     commitAlerts({

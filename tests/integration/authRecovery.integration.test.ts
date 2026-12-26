@@ -17,9 +17,11 @@ import {
   ensureAuthTables,
   ensureGeneratedRecoveryKey,
   isAdminRecoveryConfigured,
+  makePasswordHash,
   recoverSuperAdmin,
   repairSuperAdmin,
 } from '../../api/_auth.js';
+import { invalidateAuthConfigCache } from '../../api/_auth/db.js';
 import { assertRows, isNumberLike, isString, rowShape } from '../../api/_validation.js';
 
 const adminPassword = process.env.ADMIN_PASSWORD ?? '';
@@ -65,6 +67,12 @@ async function resetRecoveryState(): Promise<void> {
 beforeEach(async () => {
   assert.ok(adminPassword.length >= 16, 'the integration runner must inject a strong temporary password');
   await ensureAuthTables();
+  // 其他集成组可能已恢复旧管理员口令；每个用例都统一到 runner 注入口令。
+  const adminHash = await makePasswordHash(adminPassword);
+  await authSql()`UPDATE app_auth SET password_hash=${adminHash.hash}, password_salt=${adminHash.salt} WHERE id=1`;
+  await authSql()`UPDATE app_users SET password_hash=${adminHash.hash}, password_salt=${adminHash.salt},
+    status='active', must_change_password=FALSE WHERE LOWER(username)='admin'`;
+  invalidateAuthConfigCache();
   // 先走一次正常登录：它保证 app_auth 单行配置与默认超级管理员存在。
   const login = await authenticateUser('admin', adminPassword);
   assert.ok(login, 'the integration runner must bootstrap the disposable super administrator');
@@ -115,6 +123,19 @@ test('抢修：错误密钥只写失败审计，正确密钥重设口令后新�
   // 新建账号这一支不碰旧共享令牌的全局版本：旧令牌映射到 admin 账号，
   // 只有「改动既有账号」的支路才需要把旧令牌一并作废（见下一个用例）。
   assert.equal(await authTokenVersion(), before, 'creating a brand-new account must not bump the shared token version');
+});
+
+test('抢修：审计写入失败时新账号及授权范围均回滚', async () => {
+  const sql = authSql();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT repair_audit_failure_test
+    CHECK (action <> 'user.super_admin.repair') NOT VALID`;
+  try {
+    await assert.rejects(repairSuperAdmin(PROBE_USERNAME, recoveryKey, 'ProbePass12345'));
+    assert.equal((await sql`SELECT id FROM app_users WHERE username=${PROBE_USERNAME}`).length, 0);
+    assert.equal((await recoveryAuditCounts()).succeeded, 0);
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT repair_audit_failure_test`;
+  }
 });
 
 test('抢修：同一窗口内失败达到上限后，连正确密钥也先被限流挡住', async () => {

@@ -9,3 +9,11 @@
     sans-serif;
   font-family: var(--font-region-content);
 }
+.admin-loading--inline {
+  min-height: 0;
+  padding: 18px 0;
+  background: transparent;
+}
+.admin-loading--inline .skeleton {
+  max-width: 720px;
+}

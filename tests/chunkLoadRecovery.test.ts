@@ -8,7 +8,7 @@ const NOW = 1_700_000_000_000;
 test('chunk load failures are recognised across browser wordings', () => {
   const errors = [
     new TypeError(
-      'Failed to fetch dynamically imported module: https://dev.pikachu2026.space/assets/LoginPage-0U8YhDpb.js',
+      'Failed to fetch dynamically imported module: https://dev.novorahub.top/assets/LoginPage-0U8YhDpb.js',
     ),
     new TypeError('error loading dynamically imported module: https://example.com/assets/a.js'),
     new TypeError('Importing a module script failed.'),

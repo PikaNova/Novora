@@ -49,17 +49,43 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
 
   // 教室设备
   'device.setup': '绑定教室设备',
+  'device.pairing-code.issue': '生成设备配对码',
+  'device.pairing-code.enable': '启用设备配对码',
+  'device.pairing-code.disable': '停用设备配对码',
+  'device.pairing-code.delete': '删除设备配对码',
+  'device.pair': '完成设备配对',
   'device.role.management': '把设备设为管理端',
   'device.role.class-terminal': '把设备设为班级终端',
   'device.revoke': '删除设备绑定',
 
   // 考试与设置
   'exam-data.update': '修改考试数据',
+  'exam-data.major.update': '修改大型考试',
+  'exam-data.alerts.update': '修改提醒设置',
+  'exam-data.weekly.update': '修改周测计划',
+  'exam-data.schedule.update': '修改考试安排',
+  'exam-data.grades.update': '修改年级',
+  'exam-data.classes.update': '修改班级',
+  'exam-data.initialization.update': '初始化学校数据',
+  'exam-data.major.create': '创建大型考试',
+  'exam-data.major.edit': '编辑大型考试',
+  'exam-data.major.delete': '删除大型考试',
+  'exam-data.weekly.create': '创建周测计划',
+  'exam-data.weekly.edit': '编辑周测计划',
+  'exam-data.weekly.delete': '删除周测计划',
+  'exam-data.grade.create': '创建年级',
+  'exam-data.grade.edit': '编辑年级',
+  'exam-data.grade.delete': '删除年级',
+  'exam-data.class.create': '创建班级',
+  'exam-data.class.edit': '编辑班级',
+  'exam-data.class.delete': '删除班级',
   'exam.announcement.send': '发送考试公告',
   'exam.announcement.revoke': '撤回考试公告',
   'exam.announcement.remind': '提醒未读教室',
   'exam.announcement.template_save': '把公告存为模板',
+  'exam.announcement.template_delete': '删除公告模板',
   'settings.design-policy': '保存表格显示规则',
+  'settings.device-pairing-codes': '修改设备配对码开关',
   'settings.time-sync.broadcast': '向全校客户端下发校时',
   'settings.time-sync.offset': '修改全校统一时间偏移',
   'settings.major-batch-presets': '保存批量考试预设',
@@ -67,12 +93,15 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   // 运维
   'database.reset': '重置数据库数据',
   'backup.restore': '恢复备份数据',
+  'backup.key.exported': '导出备份恢复密钥',
+  'backup.key.imported': '导入备份恢复密钥',
   'deployment.trigger': '触发重新部署',
   'diagnostics.runtime.approve': '审批设备日志凭证',
   'diagnostics.runtime.collect': '收集设备运行日志',
   'diagnostics.runtime.export': '导出学校运行日志',
   'diagnostics.settings.update': '修改诊断日志设置',
   'diagnostics.bundle.send': '上传诊断日志包',
+  'device.command.result': '设备指令执行结果',
 };
 
 /**
@@ -114,6 +143,10 @@ const ACTION_FAMILIES: Array<{
   },
 ];
 
+export const AUDIT_ACTION_FAMILY_OPTIONS = ACTION_FAMILIES.flatMap(({ prefix, suffix }) =>
+  Object.entries(suffix).map(([action, label]) => ({ value: `${prefix}${action}`, label })),
+);
+
 /** 动作码 → 中文名。永远不返回原始英文码。 */
 export function auditActionLabel(action: unknown): string {
   const key = typeof action === 'string' ? action.trim() : '';
@@ -135,11 +168,15 @@ export const AUDIT_RESOURCE_LABEL: Record<string, string> = {
   device: '教室设备',
   exam_data: '考试数据',
   exam_record: '考试记录',
+  weekly_plan: '周测计划',
+  grade: '年级',
+  class: '班级',
   exam_announcement: '考试公告',
   exam_announcement_template: '公告模板',
   diagnostics: '诊断日志',
   settings: '系统设置',
   deployment: '部署与更新',
+  backup: '备份',
 };
 
 export function auditResourceLabel(resourceType: unknown): string {

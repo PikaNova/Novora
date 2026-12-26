@@ -62,6 +62,8 @@ export interface PendingExamSync {
    */
   baseSnapshot: ExamPayload | null;
   savedAt: number;
+  /** 保存快照时需要同时发布的考试，重试/冲突合并时必须保留。 */
+  publishMajorId?: string;
   /** The authenticated user that created this retryable draft. */
   ownerId?: number;
   /** Drafts from before a restore remain local and cannot overwrite restored data. */
@@ -245,6 +247,7 @@ export async function flushPendingExamSync(force = false): Promise<FlushResult> 
   const first = await saveExamsToServer({
     ...pending.payload,
     baseUpdatedAt: pending.baseSnapshot?.updatedAt ?? 0,
+    publishMajorId: pending.publishMajorId,
   });
 
   // ── 保存成功 ─────────────────────────────────────────────────────────────────────
@@ -336,12 +339,14 @@ export async function flushPendingExamSync(force = false): Promise<FlushResult> 
     payload: mergedPayload,
     baseSnapshot: remote,
     savedAt: Date.now(),
+    publishMajorId: pending.publishMajorId,
   };
   queuePendingExamSync(mergedPending);
 
   const retry = await saveExamsToServer({
     ...mergedPayload,
     baseUpdatedAt: remote.updatedAt,
+    publishMajorId: mergedPending.publishMajorId,
   });
   if (typeof retry !== 'number') {
     if (retry === 'unauthorized') return { kind: 'unauthorized' };

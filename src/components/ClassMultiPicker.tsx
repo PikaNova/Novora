@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import '../styles/class-picker.css';
 
 export type ClassPickerOption = {
@@ -8,6 +8,7 @@ export type ClassPickerOption = {
   gradeName: string;
   className: string;
   statusLabel?: string;
+  statusTone?: 'current' | 'occupied' | 'available';
 };
 
 type Props = {
@@ -21,6 +22,7 @@ type Props = {
   emptyText?: string;
   noun?: string;
   selectionSummary?: string;
+  paginate?: boolean;
 };
 
 const naturalSort = (left: ClassPickerOption, right: ClassPickerOption) =>
@@ -38,8 +40,23 @@ export default function ClassMultiPicker({
   emptyText = '暂无可选择的班级',
   noun = '班级',
   selectionSummary,
+  paginate = false,
 }: Props) {
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(12);
+  useEffect(() => {
+    if (!paginate) return;
+    const updatePageSize = () => {
+      const nextSize = window.innerWidth <= 360 ? 4 : window.innerWidth <= 620 ? 6 : 12;
+      setPageSize((current) => (current === nextSize ? current : nextSize));
+      setPage(0);
+    };
+    updatePageSize();
+    window.addEventListener('resize', updatePageSize);
+    return () => window.removeEventListener('resize', updatePageSize);
+  }, [paginate]);
+  useEffect(() => setPage(0), [gradeId, query]);
   const visible = useMemo(
     () =>
       options
@@ -51,11 +68,15 @@ export default function ClassMultiPicker({
         .sort(naturalSort),
     [gradeId, options, query],
   );
+  const pageCount = paginate ? Math.max(1, Math.ceil(visible.length / pageSize)) : 1;
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageOptions = paginate ? visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize) : visible;
+  const resultKey = `${gradeId ?? 'all'}:${query.trim().toLowerCase()}:${currentPage}:${pageSize}`;
   const groups = useMemo(
-    () => [...new Map(visible.map((item) => [item.gradeId, { id: item.gradeId, name: item.gradeName }])).values()],
-    [visible],
+    () => [...new Map(pageOptions.map((item) => [item.gradeId, { id: item.gradeId, name: item.gradeName }])).values()],
+    [pageOptions],
   );
-  const visibleIds = visible.map((item) => item.id);
+  const visibleIds = pageOptions.map((item) => item.id);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
   const toggle = (id: string) =>
     onChange(
@@ -77,7 +98,10 @@ export default function ClassMultiPicker({
               <input
                 value={query}
                 disabled={disabled}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setPage(0);
+                }}
                 placeholder={`搜索年级或${noun}`}
               />
             </label>
@@ -95,7 +119,13 @@ export default function ClassMultiPicker({
                   )
                 }
               >
-                {allVisibleSelected ? '取消当前结果' : '全选当前结果'}
+                {allVisibleSelected
+                  ? paginate
+                    ? '取消当前页'
+                    : '取消当前结果'
+                  : paginate
+                    ? '全选当前页'
+                    : '全选当前结果'}
               </button>
               <button type="button" disabled={disabled || !selectedIds.length} onClick={() => onChange([])}>
                 清空
@@ -109,17 +139,17 @@ export default function ClassMultiPicker({
           已选择 {selectedIds.length} 个{noun}
         </div>
       )}
-      <div className="class-picker__groups">
+      <div className="class-picker__groups" key={resultKey}>
         {!visible.length && <p>{emptyText}</p>}
         {groups.map((group) => {
-          const rows = visible.filter((item) => item.gradeId === group.id);
+          const rows = pageOptions.filter((item) => item.gradeId === group.id);
           const rowIds = rows.map((item) => item.id);
           const groupSelected = rowIds.length > 0 && rowIds.every((id) => selectedIds.includes(id));
           return (
             <section key={group.id}>
               <header>
                 <strong>{group.name}</strong>
-                {!single && (
+                {!single && groups.length > 1 && (
                   <button
                     type="button"
                     disabled={disabled}
@@ -146,6 +176,7 @@ export default function ClassMultiPicker({
                       disabled={disabled}
                       className={`${checked ? 'is-selected' : ''}${item.statusLabel ? ' has-status' : ''}`}
                       aria-pressed={checked}
+                      data-status={item.statusTone}
                       onClick={() => toggle(item.id)}
                     >
                       <span className="class-picker__option-label">{item.className}</span>
@@ -159,6 +190,27 @@ export default function ClassMultiPicker({
           );
         })}
       </div>
+      {paginate && pageCount > 1 && (
+        <nav className="class-picker__pagination" aria-label="班级分页">
+          <span>
+            共 {visible.length} 个班级 · 第 {currentPage + 1}/{pageCount} 页
+          </span>
+          <div>
+            <button type="button" disabled={disabled || currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+              <ChevronLeft aria-hidden="true" />
+              上一页
+            </button>
+            <button
+              type="button"
+              disabled={disabled || currentPage >= pageCount - 1}
+              onClick={() => setPage(currentPage + 1)}
+            >
+              下一页
+              <ChevronRight aria-hidden="true" />
+            </button>
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

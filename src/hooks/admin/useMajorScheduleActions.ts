@@ -29,17 +29,14 @@ import { notify } from '../../services/notify';
 import { formatApiError } from '../../services/apiError';
 import { normalizeExamItems } from '../../utils/examSchedule';
 import { nowMs } from '../../utils/timeSource';
-import type { QuickMajorPublishInput } from '../../components/QuickMajorPublishModal';
+import type { QuickMajorPublishInput, MajorModalState } from '../../types/admin';
 import type { WeeklyState } from './useWeeklyScheduleSync';
+import type { AdminExamSyncCoordinator } from './adminSyncCoordinator';
 import type { SyncState } from './adminPageUtils';
 import { makeId, shouldResetWizardStepOnOpen, syncMajorStateRef, toLocalInput } from './adminPageUtils';
 
-export type MajorModal = {
-  mode: 'add' | 'rename';
-  name: string;
-  targetGradeIds: string[];
-  next?: 'import';
-} | null;
+export type { MajorModalState } from '../../types/admin';
+export type MajorModal = MajorModalState;
 
 const retryBackoffDelay = (attempt: number) =>
   new Promise((resolve) => setTimeout(resolve, Math.min(4000, 400 * 2 ** attempt)));
@@ -63,6 +60,7 @@ export function useMajorScheduleActions(params: {
   alertsRef: MutableRefObject<AlertsSettings>;
   setAlerts: (alerts: AlertsSettings) => void;
   weeklyStateRef: MutableRefObject<WeeklyState>;
+  coordinator: AdminExamSyncCoordinator;
   initializationRef: MutableRefObject<InitializationState>;
   navigate: NavigateFunction;
   pendingRef: MutableRefObject<boolean>;
@@ -89,6 +87,7 @@ export function useMajorScheduleActions(params: {
     alertsRef,
     setAlerts,
     weeklyStateRef,
+    coordinator,
     initializationRef,
     navigate,
     pendingRef,
@@ -252,7 +251,7 @@ export function useMajorScheduleActions(params: {
   };
 
   const buildPayload = useCallback(
-    (ms: MajorExam[], activeId: string): ExamSavePayload => {
+    (ms: MajorExam[], activeId: string, weekly: WeeklyState = weeklyStateRef.current): ExamSavePayload => {
       const active = ms.find((m) => m.id === activeId) ?? ms[0];
       return {
         items: active?.items ?? [],
@@ -260,7 +259,7 @@ export function useMajorScheduleActions(params: {
         majors: ms,
         activeMajorId: activeId,
         alerts: alertsRef.current,
-        ...weeklyStateRef.current,
+        ...weekly,
         initialization: initializationRef.current,
         majorExamCreationLockEnabled: getAppSettings().exam.majorExamCreationLockEnabled,
       };
@@ -268,11 +267,31 @@ export function useMajorScheduleActions(params: {
     [alertsRef, weeklyStateRef, initializationRef],
   );
 
+  useEffect(() => {
+    coordinator.registerMajorPort({
+      getState: () => stateRef.current,
+      buildPayload: (state, weekly) => buildPayload(state.majors, state.activeMajorId, weekly),
+      applyMerged: (payload) => {
+        const nextMajors = payload.majors ?? stateRef.current.majors;
+        const nextActiveMajorId = payload.activeMajorId ?? stateRef.current.activeMajorId;
+        syncMajorStateRef(stateRef, nextMajors, nextActiveMajorId);
+        setMajors(nextMajors);
+        setActiveMajorId(nextActiveMajorId);
+        setEditingMajorId((current) =>
+          nextMajors.some((major) => major.id === current) ? current : nextActiveMajorId,
+        );
+        if (payload.alerts) setAlerts(payload.alerts);
+        onScheduleChanged?.('local');
+      },
+    });
+  }, [buildPayload, coordinator, onScheduleChanged, setAlerts, stateRef]);
+
   const pushToServerExec = useCallback(
-    async (ms: MajorExam[], activeId: string, syncLabel = '保存考试安排') => {
+    async (ms: MajorExam[], activeId: string, syncLabel = '保存考试安排', publishMajorId?: string) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         pendingRef.current = true;
         setSync('offline');
+        if (publishMajorId) throw new Error('当前离线，考试发布信息尚未同步到服务器。');
         return;
       }
       setSync('saving');
@@ -301,10 +320,12 @@ export function useMajorScheduleActions(params: {
           baseUpdatedAt: currentBaseUpdatedAt,
           clientQueueKey: 'admin-exam-save',
           clientSyncLabel: attempt === 0 ? syncLabel : `${syncLabel} · 合并后重试(${attempt})`,
+          publishMajorId,
         });
         if (isStalePush()) return;
         if (result === 'unauthorized') {
           navigate('/login?next=/admin', { replace: true });
+          if (publishMajorId) throw new Error('登录状态已失效，请重新登录后发布考试。');
           return;
         }
         if (result && typeof result === 'object' && result.kind === 'conflict') {
@@ -314,46 +335,22 @@ export function useMajorScheduleActions(params: {
             notify('error', '云端冲突数据不完整，本机修改已保留；请刷新后台后再保存。', '同步失败', {
               id: 'admin-exam-sync-error',
             });
+            if (publishMajorId) throw new Error('云端冲突数据不完整，本机修改已保留；请刷新后台后再发布。');
             return;
           }
           const local = { ...currentPayload, updatedAt: currentBaseUpdatedAt };
           const merged = threeWayMergeExam(currentBaseline ?? result.remote, local, result.remote);
           if (merged.conflictCount) void recordSyncConflict(merged.conflictCount, local, result.remote);
-          const { alerts: mergedAlerts, ...mergedExam } = merged.payload;
-          // 云端契约里 weeklyConflictPolicy 可以是 null（老快照没有这个字段），
-          // 本地设置要的是已规范化的策略对象：统一在这里过一遍规范化，缺字段就沿用当前值。
-          const normalizedMergedExam = {
-            ...mergedExam,
-            weeklyConflictPolicy: normalizeConflictPolicy(
-              (mergedExam as { weeklyConflictPolicy?: unknown }).weeklyConflictPolicy ??
-                weeklyStateRef.current.weeklyConflictPolicy,
-            ),
-          };
           if (isStalePush()) return;
           const mergedQueuedAt = nowMs();
           queuePendingExamSync({
             payload: merged.payload,
             baseSnapshot: result.remote,
             savedAt: mergedQueuedAt,
+            publishMajorId,
           });
           expectedSavedAt = mergedQueuedAt;
-          const mergedMajors = (merged.payload as { majors: MajorExam[] }).majors;
-          const mergedActiveMajorId = (merged.payload as { activeMajorId: string }).activeMajorId;
-          syncMajorStateRef(stateRef, mergedMajors, mergedActiveMajorId);
-          setMajors(mergedMajors);
-          setActiveMajorId(mergedActiveMajorId);
-          onScheduleChanged?.('local');
-          updateExamSettings({
-            ...normalizedMergedExam,
-            updatedAt: result.remote.updatedAt,
-          });
-          if (mergedAlerts) {
-            updateAlertsSettings({
-              ...mergedAlerts,
-              updatedAt: result.remote.updatedAt,
-            });
-            setAlerts(getAppSettings().alerts);
-          }
+          coordinator.applyMergedSnapshot(merged.payload, result.remote.updatedAt);
           totalConflicts += merged.conflictCount;
           currentPayload = merged.payload;
           currentBaseUpdatedAt = result.remote.updatedAt;
@@ -370,6 +367,7 @@ export function useMajorScheduleActions(params: {
             '同步失败',
             { id: 'admin-exam-sync-error' },
           );
+          if (publishMajorId) throw new Error('云端数据变化较频繁，自动合并失败；考试已保留在本机，请刷新后重新发布。');
           return;
         }
         if (typeof result !== 'number') {
@@ -381,6 +379,12 @@ export function useMajorScheduleActions(params: {
               formatApiError(result.error, '保存考试数据失败'),
               result.error.code.startsWith('DATABASE_') ? '数据库连接失败' : '同步失败',
               { id: 'admin-exam-sync-error' },
+            );
+          if (publishMajorId)
+            throw new Error(
+              result && result.kind === 'error'
+                ? formatApiError(result.error, '保存并发布考试失败')
+                : '保存并发布考试失败，请重试。',
             );
           return;
         }
@@ -425,12 +429,12 @@ export function useMajorScheduleActions(params: {
         return;
       }
     },
-    [buildPayload, navigate, onScheduleChanged, pendingRef, setAlerts, setSync, stateRef, weeklyStateRef],
+    [buildPayload, coordinator, navigate, onScheduleChanged, pendingRef, setSync, stateRef, weeklyStateRef],
   );
 
   const pushToServer = useCallback(
-    (ms: MajorExam[], activeId: string, syncLabel = '保存考试安排') => {
-      const run = examPushChainRef.current.then(() => pushToServerExec(ms, activeId, syncLabel));
+    (ms: MajorExam[], activeId: string, syncLabel = '保存考试安排', publishMajorId?: string) => {
+      const run = examPushChainRef.current.then(() => pushToServerExec(ms, activeId, syncLabel, publishMajorId));
       examPushChainRef.current = run.catch(() => {});
       return run;
     },
@@ -438,7 +442,13 @@ export function useMajorScheduleActions(params: {
   );
 
   const commit = useCallback(
-    (ms: MajorExam[], activeId: string, immediate = false, syncLabel = '保存考试安排'): Promise<void> | void => {
+    (
+      ms: MajorExam[],
+      activeId: string,
+      immediate = false,
+      syncLabel = '保存考试安排',
+      publishMajorId?: string,
+    ): Promise<void> | void => {
       syncMajorStateRef(stateRef, ms, activeId);
       setMajors(ms);
       setActiveMajorId(activeId);
@@ -455,16 +465,17 @@ export function useMajorScheduleActions(params: {
         payload: { ...examPayload, alerts: pAlerts ?? null },
         baseSnapshot: getCloudSnapshot(),
         savedAt: now,
+        publishMajorId,
       });
       pendingRef.current = true;
       if (saveTimer.current) clearTimeout(saveTimer.current);
       if (immediate) {
         // 返回推送 Promise：删除草稿这类需要"服务端确认过才算数"的调用方可以 await 它。
-        return pushToServer(ms, activeId, syncLabel);
+        return pushToServer(ms, activeId, syncLabel, publishMajorId);
       }
       setSync(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'saving');
       saveTimer.current = setTimeout(() => {
-        void pushToServer(ms, activeId, syncLabel);
+        void pushToServer(ms, activeId, syncLabel, publishMajorId);
       }, 650);
     },
     [buildPayload, onScheduleChanged, pendingRef, pushToServer, saveTimer, setSync, stateRef],

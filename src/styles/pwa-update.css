@@ -18,6 +18,11 @@
   font:
     500 13px/1.35 system-ui,
     sans-serif;
+  animation: pwa-update-in var(--motion-standard) var(--motion-ease-out-expo) both;
+}
+.pwa-update-notice.is-closing {
+  pointer-events: none;
+  animation: pwa-update-out var(--motion-fast) var(--motion-ease-in-expo) both;
 }
 .pwa-update-notice button {
   border: 0;
@@ -30,6 +35,34 @@
     sans-serif;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-instant) var(--motion-ease-standard);
+}
+.pwa-update-notice button:active {
+  transform: scale(0.96);
+}
+
+@keyframes pwa-update-in {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes pwa-update-out {
+  from {
+    opacity: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    translate: 0 8px;
+  }
 }
 .pwa-update-notice .pwa-update-notice__later {
   background: rgba(255, 255, 255, 0.11);
@@ -70,5 +103,15 @@
 @media (max-width: 700px) {
   body:has(.admin-mobile-nav) .pwa-update-notice {
     bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='best-effects']) .pwa-update-notice {
+    animation: none;
+  }
+
+  html:not([data-motion='best-effects']) .pwa-update-notice button {
+    transition: none;
   }
 }

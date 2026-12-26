@@ -3,8 +3,10 @@ import { Bold, ImagePlus, List, Megaphone, Type } from 'lucide-react';
 import HelpTip from './HelpTip';
 import RefreshButton from './admin/RefreshButton';
 import InlineSelect from './InlineSelect';
+import { Switch } from './settings/Switch';
 import ClassMultiPicker, { type ClassPickerOption } from './ClassMultiPicker';
 import Mascot from './Mascot';
+import Skeleton from './Skeleton';
 import SchoolAnnouncementCard from './SchoolAnnouncementCard';
 import SchoolAnnouncementPublishDialog from './admin/SchoolAnnouncementPublishDialog';
 import SchoolAnnouncementReceiptsDialog from './admin/SchoolAnnouncementReceiptsDialog';
@@ -57,6 +59,8 @@ type Draft = {
   style: AnnouncementStyle;
   /** 静默发布：只进公告列表，不自动弹（免打扰）。 */
   silent: boolean;
+  autoClose: boolean;
+  autoCloseSeconds: string;
   scope: AnnouncementScopeType;
   gradeIds: string[];
   classIds: string[];
@@ -69,6 +73,8 @@ const emptyDraft = (): Draft => ({
   level: 'normal',
   style: 'card',
   silent: false,
+  autoClose: false,
+  autoCloseSeconds: '10',
   scope: 'all',
   gradeIds: [],
   classIds: [],
@@ -289,11 +295,11 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
     event.target.value = '';
     if (!file) return;
     if (!isAnnouncementImageType(file.type)) {
-      setDraftError('图片只支持 PNG、JPG、WEBP、GIF。');
+      notify('error', '图片只支持 PNG、JPG、WEBP、GIF。', '无法插入图片');
       return;
     }
     if (file.size > ANNOUNCEMENT_IMAGE_MAX_BYTES) {
-      setDraftError('图片不能超过 2MB。');
+      notify('error', '图片不能超过 2MB。', '无法插入图片');
       return;
     }
     setImageBusy(true);
@@ -309,7 +315,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       insertMarkdown(`${needsBreak ? '\n' : ''}![${file.name}](${uploaded.url})\n`);
       notify('success', '图片已插入正文，可在右侧预览里确认。', '图片已上传');
     } catch (cause) {
-      setDraftError(formatApiError(cause, '图片上传失败'));
+      notify('error', formatApiError(cause, '图片上传失败'), '图片上传失败');
     } finally {
       setImageBusy(false);
     }
@@ -325,6 +331,15 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
     }
     if (draft.scope !== 'all' && scopeIdsForSend.length === 0) {
       setDraftError(draft.scope === 'grade' ? '请选择至少一个年级。' : '请选择至少一个班级。');
+      return;
+    }
+    if (
+      draft.autoClose &&
+      (!/^\d+$/.test(draft.autoCloseSeconds) ||
+        Number(draft.autoCloseSeconds) < 1 ||
+        Number(draft.autoCloseSeconds) > 3600)
+    ) {
+      setDraftError('自动关闭时间请输入 1 至 3600 秒的整数。');
       return;
     }
     setDraftError('');
@@ -347,8 +362,9 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
   };
 
   const saveTemplate = async () => {
+    setDraftError('');
     if (!draft.title.trim() && !draft.body.trim()) {
-      setDraftError('先把标题或内容写好，再存成模板。');
+      notify('error', '先把标题或内容写好，再存成模板。', '无法保存模板');
       return;
     }
     try {
@@ -361,7 +377,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       setTemplates(await fetchAnnouncementTemplates());
       notify('success', '已存为常用模板，下次发布可以直接套用。', '模板已保存');
     } catch (cause) {
-      setDraftError(formatApiError(cause, '模板保存失败'));
+      notify('error', formatApiError(cause, '模板保存失败'), '模板保存失败');
     }
   };
 
@@ -380,7 +396,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
       setTemplateId('');
       notify('success', '模板已删除。', '已删除');
     } catch (cause) {
-      setDraftError(formatApiError(cause, '模板删除失败'));
+      notify('error', formatApiError(cause, '模板删除失败'), '模板删除失败');
     }
   };
 
@@ -394,6 +410,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
         level: draft.level,
         style: draft.style,
         silent: draft.silent,
+        autoCloseSeconds: draft.autoClose ? Number(draft.autoCloseSeconds) : null,
         scopeType: draft.scope,
         scopeIds: draft.scope === 'all' ? [] : scopeIdsForSend,
         expiresInMinutes: Number(draft.expiry),
@@ -459,7 +476,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
               公告
               <HelpTip title="学校公告与作者端公告">
                 这里是学校自己发的公告，会下发到所选范围的教室大屏；正文支持 Markdown 与图片，可选三种大屏样式，
-                发送前会先给你看预览。紧急公告置顶且不能关闭。作者端统一公告由遥测台发布，可在「更多 →
+                发送前会先给你看预览。紧急公告置顶且不能手动关闭。作者端统一公告由遥测台发布，可在「更多 →
                 查看公告」里查看。
               </HelpTip>
             </span>
@@ -485,7 +502,9 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
           </div>
         </header>
         {!stats ? (
-          <div className="sann-empty">统计加载中…</div>
+          <div className="sann-empty" role="status" aria-label="统计加载中">
+            <Skeleton variant="panel" />
+          </div>
         ) : (
           <>
             <div className="sann-stats">
@@ -668,7 +687,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
                   onChange={(value) => setDraft({ ...draft, level: value === 'urgent' ? 'urgent' : 'normal' })}
                   options={[
                     { value: 'normal', label: '普通（可关闭）' },
-                    { value: 'urgent', label: '紧急（置顶，不可关闭）' },
+                    { value: 'urgent', label: '紧急（置顶，不可手动关闭）' },
                   ]}
                 />
               </label>
@@ -716,6 +735,38 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
               <p className="sann-note sann-note--inline">
                 自动弹出：教室大屏在下次轮询（≤60 秒）立刻弹出，考试进行中、夜间同样弹。
               </p>
+            </div>
+            <div className="sann-compose__row">
+              <div className="admin-label sann-auto-close">
+                <span>自动关闭</span>
+                <div className="sann-auto-close__controls">
+                  <Switch
+                    ariaLabel="自动关闭"
+                    checked={draft.autoClose}
+                    disabled={!canSend || sending}
+                    onChange={(checked) => setDraft({ ...draft, autoClose: checked })}
+                  />
+                  {draft.autoClose && (
+                    <span className="sann-auto-close__duration">
+                      <input
+                        className="admin-input sann-auto-close__input"
+                        type="number"
+                        min="1"
+                        max="3600"
+                        step="1"
+                        value={draft.autoCloseSeconds}
+                        disabled={!canSend || sending}
+                        onChange={(event) => setDraft({ ...draft, autoCloseSeconds: event.target.value })}
+                        aria-label="自动关闭秒数"
+                      />{' '}
+                      秒后关闭
+                    </span>
+                  )}
+                </div>
+              </div>
+              {draft.autoClose && (
+                <p className="sann-note sann-note--inline">多条公告同时显示时，所有公告都设置自动关闭才会关闭窗口。</p>
+              )}
             </div>
             <div className="sann-style-picker">
               <span className="sann-scope-picker__title">大屏样式</span>
@@ -842,7 +893,9 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
         </header>
         {listError && <div className="admin-error">{listError}</div>}
         {listLoading && items.length === 0 ? (
-          <div className="sann-empty">公告加载中…</div>
+          <div className="sann-empty" role="status" aria-label="公告加载中">
+            <Skeleton variant="list" rows={4} />
+          </div>
         ) : items.length === 0 ? (
           <div className="admin-empty">
             <Mascot className="mascot-empty" size={56} alt="" />
@@ -919,7 +972,7 @@ export default function SchoolAnnouncementsPanel({ can }: { can: (permission: st
           draft={{ title: draft.title.trim(), body: draft.body.trim(), level: draft.level, style: draft.style }}
           audience={scopeSummary}
           expiryLabel={draft.expiry === '0' ? '不过期（需要手动撤回）' : `展示 ${expiryLabel}`}
-          delivery={draft.silent ? '只进公告列表，不自动弹出' : '自动弹出（教室大屏立刻弹出，考试进行中、夜间同样弹）'}
+          delivery={`${draft.silent ? '只进公告列表，不自动弹出' : '自动弹出'}；${draft.autoClose ? `${draft.autoCloseSeconds} 秒后自动关闭` : '不自动关闭'}`}
           busy={sending}
           error={draftError}
           onConfirm={() => void publish()}

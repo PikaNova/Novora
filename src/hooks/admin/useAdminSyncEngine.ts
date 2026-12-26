@@ -10,12 +10,13 @@ import {
   refreshAdminUser,
   type AdminUserContext,
 } from '../../services/examService';
-import { getAppSettings, updateExamSettings, updateAlertsSettings } from '../../utils/appSettings';
+import { getAppSettings } from '../../utils/appSettings';
 import { getPendingExamSync } from '../../services/examOutbox';
-import type { AlertsSettings, MajorExam } from '../../types';
+import type { MajorExam } from '../../types';
+import type { ExamPayload } from '../../shared/examContracts';
 import type { WeeklyState } from './useWeeklyScheduleSync';
+import type { ApplyAdminSnapshotOptions } from './applyAdminSnapshot';
 import type { SyncState } from './adminPageUtils';
-import { syncMajorStateRef } from './adminPageUtils';
 import { adminSectionUrl } from './adminRoutes';
 
 export const OPEN_ADMIN: AdminUserContext = {
@@ -56,22 +57,9 @@ export function useAdminSyncEngine(params: {
   setAlertsOpen: (open: boolean) => void;
   setAnnounceOpen: (open: boolean) => void;
   setWizardOpen: (open: boolean) => void;
-  setAlerts: (alerts: AlertsSettings) => void;
-  setInitialization: (value: unknown) => void;
+  applyRemoteSnapshot: (remote: ExamPayload, options?: ApplyAdminSnapshotOptions) => void;
   pushToServer: (ms: MajorExam[], activeId: string, syncLabel?: string) => Promise<void>;
   pushWeeklyToServer: (weekly: WeeklyState, syncLabel?: string) => Promise<void>;
-  setMajors: (ms: MajorExam[]) => void;
-  setActiveMajorId: (id: string) => void;
-  setEditingMajorId: (updater: (current: string) => string) => void;
-  setScheduleMode: (mode: WeeklyState['scheduleMode']) => void;
-  setWeeklyPlans: (plans: WeeklyState['weeklyPlans']) => void;
-  setActiveWeeklyPlanId: (id: WeeklyState['activeWeeklyPlanId']) => void;
-  setActiveWeeklyPlanIdByClassId: (value: WeeklyState['activeWeeklyPlanIdByClassId']) => void;
-  setGrades: (grades: WeeklyState['grades']) => void;
-  setClasses: (classes: WeeklyState['classes']) => void;
-  setSelectedGradeId: (id: string) => void;
-  setSelectedClassId: (id: string) => void;
-  setWeeklyConflictPolicy: (policy: WeeklyState['weeklyConflictPolicy']) => void;
 }) {
   const {
     navigate,
@@ -93,22 +81,9 @@ export function useAdminSyncEngine(params: {
     setAlertsOpen,
     setAnnounceOpen,
     setWizardOpen,
-    setAlerts,
-    setInitialization,
+    applyRemoteSnapshot,
     pushToServer,
     pushWeeklyToServer,
-    setMajors,
-    setActiveMajorId,
-    setEditingMajorId,
-    setScheduleMode,
-    setWeeklyPlans,
-    setActiveWeeklyPlanId,
-    setActiveWeeklyPlanIdByClassId,
-    setGrades,
-    setClasses,
-    setSelectedGradeId,
-    setSelectedClassId,
-    setWeeklyConflictPolicy,
   } = params;
 
   // URL 开关：提醒/公告弹窗、初始化向导，以及「先配置后完善」的放行标记。
@@ -188,45 +163,7 @@ export function useAdminSyncEngine(params: {
       // 覆盖会把本机刚删掉的考试复活（表现就是"本机显示删除、刷新又出现"）。
       // 待同步一律交给 pushToServer，真冲突由它的三方合并处理。
       if (remote && !pendingSync) {
-        const remoteUpdates: Record<string, unknown> = {
-          items: remote.items,
-          title: remote.title,
-          majors: remote.majors && remote.majors.length ? remote.majors : undefined,
-          activeMajorId: remote.activeMajorId || undefined,
-          updatedAt: remote.updatedAt,
-        };
-        if (remote.scheduleMode !== undefined) remoteUpdates.scheduleMode = remote.scheduleMode;
-        if (remote.weeklyPlans !== undefined) remoteUpdates.weeklyPlans = remote.weeklyPlans;
-        if (remote.activeWeeklyPlanId !== undefined) remoteUpdates.activeWeeklyPlanId = remote.activeWeeklyPlanId;
-        if (remote.activeWeeklyPlanIdByClassId !== undefined)
-          remoteUpdates.activeWeeklyPlanIdByClassId = remote.activeWeeklyPlanIdByClassId;
-        if (remote.grades !== undefined) remoteUpdates.grades = remote.grades;
-        if (remote.classes !== undefined) remoteUpdates.classes = remote.classes;
-        if (remote.initialization !== undefined) remoteUpdates.initialization = remote.initialization;
-        if (remote.weeklyConflictPolicy !== undefined) remoteUpdates.weeklyConflictPolicy = remote.weeklyConflictPolicy;
-        if (remote.majorBatchPresets !== undefined) remoteUpdates.majorBatchPresets = remote.majorBatchPresets;
-        updateExamSettings(remoteUpdates as never);
-        if (remote.alerts) {
-          updateAlertsSettings(remote.alerts as never);
-          setAlerts(getAppSettings().alerts);
-        }
-        const merged = getAppSettings().exam;
-        syncMajorStateRef(stateRef, merged.majors, merged.activeMajorId);
-        setMajors(merged.majors);
-        setActiveMajorId(merged.activeMajorId);
-        setEditingMajorId((current) =>
-          merged.majors.some((item) => item.id === current) ? current : merged.activeMajorId,
-        );
-        setScheduleMode(merged.scheduleMode);
-        setWeeklyPlans(merged.weeklyPlans);
-        setActiveWeeklyPlanId(merged.activeWeeklyPlanId);
-        setActiveWeeklyPlanIdByClassId(merged.activeWeeklyPlanIdByClassId);
-        setGrades(merged.grades);
-        setClasses(merged.classes);
-        setSelectedGradeId(merged.selectedGradeId);
-        setSelectedClassId(merged.selectedClassId);
-        setWeeklyConflictPolicy(merged.weeklyConflictPolicy);
-        setInitialization(merged.initialization);
+        applyRemoteSnapshot(remote, { preserveEmptyMajors: true });
         pendingRef.current = false;
         setSync('saved');
       } else if (pendingSync) {
@@ -250,8 +187,18 @@ export function useAdminSyncEngine(params: {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 开机流程设计为仅执行一次（含取消标记）；其余引用均为稳定 setter/ref，显式列出只会增加噪音。
-  }, [location.search, navigate, pushToServer, pushWeeklyToServer]);
+  }, [
+    location.search,
+    navigate,
+    pushToServer,
+    pushWeeklyToServer,
+    applyRemoteSnapshot,
+    pendingRef,
+    setAdminUser,
+    setCloudReadConfirmed,
+    setReady,
+    setSync,
+  ]);
 
   // 网络状态：回线时自动回推未同步变更
   useEffect(() => {

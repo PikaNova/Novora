@@ -5,6 +5,7 @@ import AnnouncementList from '../AnnouncementList';
 import Mascot from '../Mascot';
 import type { Announcement } from '../../services/announcements';
 import type { BackdropProps } from './AdminConfirmDialogs';
+import Skeleton from '../Skeleton';
 
 export type AdminAnnounceDialogProps = {
   anns: Announcement[];
@@ -38,7 +39,9 @@ export function AdminAnnounceDialog({
         </div>
         <p className="admin-alerts__lead">公告由作者端统一发布，内容以 Markdown 渲染；本页仅供查看。</p>
         {annLoading ? (
-          <div className="admin-announce__empty">公告加载中…</div>
+          <div className="admin-announce__empty" role="status" aria-label="公告加载中">
+            <Skeleton variant="list" rows={3} />
+          </div>
         ) : annError ? (
           <div className="admin-announce__empty">⚠️ {annError}</div>
         ) : anns.length === 0 ? (

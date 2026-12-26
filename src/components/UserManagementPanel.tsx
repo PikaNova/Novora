@@ -29,6 +29,7 @@ import { OwnPasswordModal } from './user-management/OwnPasswordModal';
 import { OwnUsernameModal } from './user-management/OwnUsernameModal';
 import RoleSection from './user-management/RoleSection';
 import UserListSection from './user-management/UserListSection';
+import Skeleton from './Skeleton';
 import {
   generateTemporaryPassword,
   draftScopes,
@@ -797,7 +798,9 @@ export default function UserManagementPanel({
       )}
       {/* 刷新时保留上一次的用户/角色数据，只有「首次加载、手里还没有任何数据」才用占位。 */}
       {loading && users.length === 0 && roles.length === 0 ? (
-        <div className="admin-loading">正在读取用户权限…</div>
+        <div className="admin-loading admin-loading--inline" role="status" aria-label="用户权限加载中">
+          <Skeleton variant="list" rows={5} />
+        </div>
       ) : !canReadUsers ? (
         <section className="user-management__account-card">
           <span>当前账号</span>

@@ -5,6 +5,7 @@ import type { SchoolClass } from '../types/school';
 import { COMMON_EXAM_SUBJECTS, normalizeSubjectName } from '../data/subjects';
 import type { MajorBatchSubjectGroup, MajorBatchTimeGroup } from '../utils/appSettings';
 import { APP_SETTINGS_CHANGED_EVENT, getAppSettings } from '../utils/appSettings';
+import { notify } from '../services/notify';
 import { classesInMajorScope, computeAutoTrackClassIds } from '../utils/trackClassIds';
 import AdminModalPortal from './AdminModalPortal';
 import {
@@ -308,7 +309,7 @@ export default function MajorBatchAddModal({
     const value = customSubject.trim();
     if (!value || subjects.includes(value)) return;
     if (subjectCap && subjects.length >= subjectCap) {
-      setError(`当前科目组最多选择 ${subjectCap} 门科目，请先取消一门再添加。`);
+      notify('error', `当前科目组最多选择 ${subjectCap} 门科目，请先取消一门再添加。`);
       return;
     }
     setSubjects((items) => [...items, value]);
@@ -321,7 +322,7 @@ export default function MajorBatchAddModal({
     setSubjects((items) => {
       const selected = items.includes(subject);
       if (!selected && subjectCap && items.length >= subjectCap) {
-        setError(`当前科目组最多选择 ${subjectCap} 门科目，请先取消一门再选择。`);
+        notify('error', `当前科目组最多选择 ${subjectCap} 门科目，请先取消一门再选择。`);
         return items;
       }
       setTemplateId('manual-subjects');
@@ -476,7 +477,6 @@ export default function MajorBatchAddModal({
               }
             />
             <div className="admin-workflow-content">
-              {error && <div className="admin-error">{error}</div>}
               {step === 0 && (
                 <div className="admin-workflow-pane">
                   <div className="admin-warning-banner admin-warning-banner--structured">
@@ -825,6 +825,7 @@ export default function MajorBatchAddModal({
               )}
             </div>
           </div>
+          {error && <div className="admin-error">{error}</div>}
           <div className="admin-modal__actions">
             <button
               className="admin-btn"

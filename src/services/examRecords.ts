@@ -112,6 +112,8 @@ export type ExamRecordListQuery = {
   includeArchived?: boolean;
   q?: string;
   status?: string;
+  /** status=published 时，把已经实际开考、展示状态为 ongoing 的记录也纳入结果。 */
+  includeOngoing?: boolean;
   gradeId?: string;
   classIds?: string[];
   source?: string;
@@ -229,6 +231,7 @@ export async function fetchExamRecords(query: ExamRecordListQuery): Promise<Exam
   if (query.includeArchived) params.set('includeArchived', '1');
   if (query.q) params.set('q', query.q);
   if (query.status) params.set('status', query.status);
+  if (query.includeOngoing) params.set('includeOngoing', '1');
   if (query.gradeId) {
     params.set('gradeId', query.gradeId);
     if (query.classIds?.length) params.set('classIds', query.classIds.join(','));

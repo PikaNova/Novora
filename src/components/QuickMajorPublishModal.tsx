@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Clock3, X } from 'lucide-react';
 import type { MajorExam } from '../types';
+import type { QuickMajorPublishInput as AdminQuickMajorPublishInput } from '../types/admin';
 import type { SchoolClass, SchoolGrade } from '../types/school';
 import { ALL_TRACK_SUBJECTS, subjectAppliesToClass } from '../types/school';
 import { COMMON_EXAM_SUBJECTS } from '../data/subjects';
@@ -12,15 +13,7 @@ import AdminWizardSteps from './AdminWizardSteps';
 import AdminModalPortal from './AdminModalPortal';
 import { APP_SETTINGS_CHANGED_EVENT, getAppSettings } from '../utils/appSettings';
 
-export interface QuickMajorPublishInput {
-  name: string;
-  targetGradeIds: string[];
-  targetClassIds: string[];
-  subject: string;
-  startTime: string;
-  durationMinutes: number;
-  priorityOverSchedule: boolean;
-}
+export type QuickMajorPublishInput = AdminQuickMajorPublishInput;
 
 interface Props {
   grades: SchoolGrade[];
@@ -297,7 +290,6 @@ export default function QuickMajorPublishModal({
             <X aria-hidden="true" />
           </button>
         </div>
-        {error && <div className="admin-error">{error}</div>}
         <div className="admin-workflow-layout">
           <AdminWizardSteps
             active={step - 1}
@@ -597,6 +589,7 @@ export default function QuickMajorPublishModal({
           </div>
         </div>
 
+        {error && <div className="admin-error">{error}</div>}
         <div className="admin-modal__actions">
           <button
             className="admin-btn"

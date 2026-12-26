@@ -32,7 +32,9 @@ import type { LoginFailureAlert } from '../shared/authContracts';
 import { adminSectionUrl } from '../hooks/admin/adminRoutes';
 import type { SyncState } from '../hooks/admin/adminPageUtils';
 import { getQuickMajorDisplayStatus } from '../utils/majorDisplayStatus';
+import { parseZonedTime } from '../utils/zonedTime';
 import { DEVICE_ONLINE_WINDOW_MS, isDeviceExamPaused, isDeviceInExam } from '../shared/deviceContracts';
+import Skeleton from './Skeleton';
 
 const ONLINE_MS = DEVICE_ONLINE_WINDOW_MS;
 type OverviewDetail = 'online' | 'majors' | 'database' | 'attention';
@@ -119,6 +121,7 @@ function auditSecondaryText(log: AuditLog): string {
 
 function cloudChangeLabel(log: AuditLog) {
   if (log.action === 'exam-data.update') return '同步了考试、班级或系统设置改动';
+  if (log.action.startsWith('exam-data.')) return `${auditActionLabel(log.action)}并同步到学校服务`;
   if (log.action === 'database.reset') return '执行了数据重置';
   return auditActionLabel(log.action);
 }
@@ -241,12 +244,13 @@ export default function OverviewPanel({
   };
   const scopedMajors = liveMajors.filter(majorVisibleToScope);
   const activeMajors = scopedMajors.filter((major) =>
-    major.items.some((item) => item.enabled && new Date(item.endTime).getTime() >= now),
+    major.items.some((item) => item.enabled && parseZonedTime(item.endTime) >= now),
   );
   const scopedPlans = liveWeeklyPlans.filter((plan) => scope.classIds.has(plan.classId));
   const onlineDevices = devices.filter((item) => !item.revoked && now - item.lastSeenAt <= ONLINE_MS);
   const runningDevices = onlineDevices.filter((item) => isDeviceInExam(item.status));
-  const majorConflicts = findMajorConflicts(activeMajors);
+  const conflictClasses = liveClasses.filter((item) => scope.classIds.has(item.id));
+  const majorConflicts = findMajorConflicts(activeMajors, conflictClasses);
   const syncHealthLabel =
     !online || syncState === 'offline'
       ? '等待联网'
@@ -283,7 +287,7 @@ export default function OverviewPanel({
   });
   const canReadAudit = user.permissions.includes('*') || user.permissions.includes('audit.read');
   const cloudChangeLogs = auditLogs
-    .filter((item) => item.action === 'exam-data.update' || item.action === 'database.reset')
+    .filter((item) => item.action.startsWith('exam-data.') || item.action === 'database.reset')
     .slice(0, 12);
   const highRiskLogs = auditLogs.filter((item) => HIGH_RISK_ACTIONS.has(item.action)).slice(0, 12);
   const activeErrorCount =
@@ -482,7 +486,7 @@ export default function OverviewPanel({
           <span>数据大屏</span>
           <small>全校/年级考试总览</small>
         </a>
-        <a className="ovd-quick__card" href={adminSectionUrl({ tab: 'exam', view: 'editor' })}>
+        <a className="ovd-quick__card" href={adminSectionUrl({ tab: 'exam', view: 'schedule' })}>
           <GraduationCap size={18} />
           <span>大型考试</span>
           <small>安排与下发分考试</small>
@@ -568,7 +572,7 @@ export default function OverviewPanel({
               <span>{highRiskLogs.length ? `${highRiskLogs.length} 条` : '暂无'}</span>
             </header>
             {auditLoading && !highRiskLogs.length ? (
-              <p className="ovd-empty">正在读取云端操作记录…</p>
+              <Skeleton variant="list" rows={3} />
             ) : highRiskLogs.length ? (
               <div className="ovd-running">
                 {highRiskLogs.slice(0, 4).map((log) => (
@@ -666,7 +670,7 @@ export default function OverviewPanel({
                     <p>{cloudOverviewError}</p>
                   ) : canReadAudit ? (
                     auditLoading ? (
-                      <p>正在读取最近同步到云端的改动…</p>
+                      <Skeleton variant="list" rows={2} />
                     ) : auditError ? (
                       <p>{auditError}</p>
                     ) : cloudChangeLogs.length ? (
@@ -750,7 +754,7 @@ export default function OverviewPanel({
                     <div className="overview-device-drawer__group">
                       <strong>近期高风险操作</strong>
                       {auditLoading && !highRiskLogs.length ? (
-                        <p>正在读取云端操作记录…</p>
+                        <Skeleton variant="list" rows={3} />
                       ) : highRiskLogs.length ? (
                         highRiskLogs.map((log) => (
                           <article key={log.id}>
@@ -778,7 +782,7 @@ export default function OverviewPanel({
                   进入设备管理
                 </a>
               ) : detailOpen === 'majors' ? (
-                <a className="admin-btn" href={adminSectionUrl({ tab: 'exam', view: 'editor' })}>
+                <a className="admin-btn" href={adminSectionUrl({ tab: 'exam', view: 'schedule' })}>
                   进入大型考试
                 </a>
               ) : null}

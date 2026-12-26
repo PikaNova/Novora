@@ -673,13 +673,15 @@ export async function handlePlatformUsageWorker(req: VercelRequest, res: VercelR
     res.status(405).json({ ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed' });
     return;
   }
-  const secret = (process.env.PLATFORM_USAGE_WORKER_SECRET ?? '').trim();
-  if (secret) {
+  const secrets = [process.env.PLATFORM_USAGE_WORKER_SECRET, process.env.CRON_SECRET]
+    .map((value) => (value ?? '').trim())
+    .filter(Boolean);
+  if (secrets.length) {
     const bearer = String(req.headers.authorization ?? '')
       .replace(/^Bearer\s+/i, '')
       .trim();
     const header = String(req.headers['x-cron-secret'] ?? '').trim();
-    if (bearer !== secret && header !== secret) {
+    if (!secrets.some((secret) => bearer === secret || header === secret)) {
       res.status(401).json({ ok: false, code: 'WORKER_UNAUTHORIZED', error: '采样 worker 密钥不正确' });
       return;
     }

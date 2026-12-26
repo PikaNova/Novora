@@ -19,14 +19,7 @@ import type { ScheduleWindowKey } from './examListFilterMemory';
 export type ScheduleRowKind = 'major' | 'quick' | 'weekly' | 'draft';
 
 export type ScheduleRowStatus =
-  | 'draft'
-  | 'scheduled'
-  | 'imminent'
-  | 'ongoing'
-  | 'paused'
-  | 'ended'
-  | 'archived'
-  | 'suppressed';
+  'draft' | 'scheduled' | 'imminent' | 'ongoing' | 'paused' | 'ended' | 'archived' | 'suppressed';
 
 export type ScheduleRow = {
   key: string;
@@ -36,6 +29,10 @@ export type ScheduleRow = {
   recordId: string | null;
   /** 周测计划 id；其它为空。 */
   planId: string | null;
+  /** 记录层创建人；周测没有创建人。 */
+  createdBy?: number | null;
+  /** 正式 / 快速 / 周测来源；草稿不能只靠 kind 推断来源。 */
+  source?: 'regular' | 'quick' | 'weekly';
   title: string;
   /** 周测的科目名；大型考试为空（科目在 items 里展开看）。 */
   subject: string;
@@ -105,6 +102,7 @@ export type ScheduleRecordLike = {
   targetGradeIds: string[];
   targetClassIds: string[];
   source: 'regular' | 'quick';
+  createdBy?: number | null;
 };
 
 export type BuildScheduleBoardInput = {
@@ -246,11 +244,47 @@ function statusWithoutRecord(session: ExamSession, now: number): ScheduleRowStat
   return timeStatusOf(session.startAt, session.endAt, now);
 }
 
+/**
+ * 延长与暂停顺延只作用于整场考试最后结束的科目，不能把每一科都一起拉长。
+ * 记录窗口跨到后续日期时，本时间窗内的较早科目也不能被错误延长到整场结束。
+ */
+function effectiveSessionEnds(
+  sessions: readonly ExamSession[],
+  recordsById: Map<string, ScheduleRecordLike>,
+): Map<string, number> {
+  const groups = new Map<string, ExamSession[]>();
+  for (const session of sessions) {
+    if (session.kind === 'weekly' || !session.recordId) continue;
+    const group = groups.get(session.recordId);
+    if (group) group.push(session);
+    else groups.set(session.recordId, [session]);
+  }
+
+  const result = new Map<string, number>();
+  for (const [recordId, group] of groups) {
+    const latestItemEnd = Math.max(...group.map((session) => session.endAt));
+    const record = recordsById.get(recordId);
+    const declaredEnd = Math.max(
+      latestItemEnd,
+      record?.endAt ?? 0,
+      ...group.map((session) => (Number.isFinite(session.examEndAt) ? session.examEndAt : 0)),
+    );
+    if (getShanghaiDateKey(declaredEnd) !== getShanghaiDateKey(latestItemEnd)) continue;
+    const pausedMs = Math.max(0, record?.pausedMs ?? Math.max(...group.map((session) => session.pausedMs)));
+    const effectiveEnd = declaredEnd + pausedMs;
+    for (const session of group) {
+      if (session.endAt === latestItemEnd) result.set(session.key, effectiveEnd);
+    }
+  }
+  return result;
+}
+
 function sessionToRow(
   session: ExamSession,
   recordsById: Map<string, ScheduleRecordLike>,
   now: number,
   suppressed: boolean,
+  effectiveEndAt?: number,
 ): ScheduleRow {
   const record = session.recordId ? recordsById.get(session.recordId) : undefined;
   const kind: ScheduleRowKind = session.kind === 'weekly' ? 'weekly' : session.kind === 'temporary' ? 'quick' : 'major';
@@ -275,13 +309,15 @@ function sessionToRow(
     status,
     recordId: session.recordId,
     planId: session.kind === 'weekly' ? session.sourceId : null,
+    createdBy: record?.createdBy ?? session.createdBy ?? null,
+    source: kind === 'quick' ? 'quick' : kind === 'weekly' ? 'weekly' : 'regular',
     title: session.examName,
     subject: session.kind === 'weekly' ? session.subject : '',
     scopeLabel: session.scope.label,
     gradeIds: session.scope.gradeIds,
     classIds: session.scope.classIds,
     startAt,
-    endAt,
+    endAt: Math.max(endAt, effectiveEndAt ?? endAt),
     pausedAt: record?.pausedAt ?? session.pausedAt,
     pausedMs: record?.pausedMs ?? session.pausedMs,
     itemCount: record?.itemCount ?? 0,
@@ -299,6 +335,8 @@ function draftToRow(record: ScheduleRecordLike, grades: SchoolGrade[], classes: 
     status: 'draft',
     recordId: record.id,
     planId: null,
+    createdBy: record.createdBy ?? null,
+    source: record.source,
     title: record.name,
     subject: '',
     scopeLabel: scopeLabelOf(record.targetGradeIds, record.targetClassIds, grades, classes),
@@ -319,16 +357,24 @@ function draftToRow(record: ScheduleRecordLike, grades: SchoolGrade[], classes: 
  * 时间取当天首科的开始到末科的结束，科目清单留给展开区。
  * 周测不合并——「数学周测」和「语文周测」本来就是两件事。
  */
-function mergeMajorRows(rows: ScheduleRow[], recordsById: Map<string, ScheduleRecordLike>): ScheduleRow[] {
+function mergeMajorRows(
+  rows: ScheduleRow[],
+  recordsById: Map<string, ScheduleRecordLike>,
+  grades: SchoolGrade[],
+  classes: SchoolClass[],
+): { rows: ScheduleRow[]; displayKeyBySourceKey: Map<string, string> } {
   const merged: ScheduleRow[] = [];
   const indexByKey = new Map<string, number>();
+  const displayKeyBySourceKey = new Map<string, string>();
   for (const row of rows) {
     const mergeable = row.kind === 'major' || row.kind === 'quick';
     if (!mergeable || row.recordId == null || row.startAt == null || row.endAt == null) {
       merged.push(row);
+      displayKeyBySourceKey.set(row.key, row.key);
       continue;
     }
     const key = `${row.kind}|${row.recordId}|${getShanghaiDateKey(row.startAt)}`;
+    displayKeyBySourceKey.set(row.key, key);
     const existingIndex = indexByKey.get(key);
     if (existingIndex == null) {
       indexByKey.set(key, merged.length);
@@ -336,21 +382,32 @@ function mergeMajorRows(rows: ScheduleRow[], recordsById: Map<string, ScheduleRe
       continue;
     }
     const existing = merged[existingIndex];
+    const gradeIds = [...new Set([...existing.gradeIds, ...row.gradeIds])];
+    const classIds = [...new Set([...existing.classIds, ...row.classIds])];
     merged[existingIndex] = {
       ...existing,
       startAt: Math.min(existing.startAt as number, row.startAt),
       endAt: Math.max(existing.endAt as number, row.endAt),
+      scopeLabel:
+        existing.scopeLabel === row.scopeLabel
+          ? existing.scopeLabel
+          : scopeLabelOf(gradeIds, classIds, grades, classes),
+      gradeIds,
+      classIds,
       daySubjectCount: existing.daySubjectCount + 1,
       itemCount: Math.max(existing.itemCount, recordsById.get(row.recordId)?.itemCount ?? existing.itemCount),
     };
   }
-  return merged;
+  return { rows: merged, displayKeyBySourceKey };
 }
 
 /** 两行的适用范围是否有交集（全校与任何范围都算有交集）。 */
 function scopesOverlap(left: ScheduleRow, right: ScheduleRow): boolean {
   if (!left.gradeIds.length && !left.classIds.length) return true;
   if (!right.gradeIds.length && !right.classIds.length) return true;
+  if (left.classIds.length && right.classIds.length) {
+    return left.classIds.some((id) => right.classIds.includes(id));
+  }
   if (left.gradeIds.some((id) => right.gradeIds.includes(id))) return true;
   if (left.classIds.some((id) => right.classIds.includes(id))) return true;
   return false;
@@ -358,38 +415,68 @@ function scopesOverlap(left: ScheduleRow, right: ScheduleRow): boolean {
 
 /**
  * 冲突判定：同一天、范围有交集、时间真正重叠。
- * 被暂停的周测与草稿不参与（前者当天不考，后者没时间）。
+ * 已结束 / 已归档考试、被暂停的周测与草稿不参与。
  */
 export function findScheduleConflicts(rows: readonly ScheduleRow[]): ScheduleConflict[] {
   const candidates = rows.filter(
     (row) =>
       row.status !== 'suppressed' &&
       row.status !== 'draft' &&
+      row.status !== 'ended' &&
+      row.status !== 'archived' &&
       row.startAt != null &&
       row.endAt != null &&
       row.endAt > row.startAt,
   );
-  const conflicts: ScheduleConflict[] = [];
+  const buckets = new Map<string, { conflict: ScheduleConflict; intervals: Array<[number, number]> }>();
   for (let i = 0; i < candidates.length; i += 1) {
     for (let j = i + 1; j < candidates.length; j += 1) {
       const left = candidates[i];
       const right = candidates[j];
+      if (left.key === right.key) continue;
       const startAt = Math.max(left.startAt as number, right.startAt as number);
       const endAt = Math.min(left.endAt as number, right.endAt as number);
       if (endAt <= startAt) continue;
       if (!scopesOverlap(left, right)) continue;
-      conflicts.push({
-        key: `${left.key}~${right.key}`,
-        aKey: left.key,
-        bKey: right.key,
-        examNames: [left.title, right.title],
-        status: 'unhandled',
-        dateKey: getShanghaiDateKey(startAt),
-        overlapMs: endAt - startAt,
-        scopeLabel: left.scopeLabel === right.scopeLabel ? left.scopeLabel : `${left.scopeLabel} / ${right.scopeLabel}`,
-      });
+      const dateKey = getShanghaiDateKey(startAt);
+      const pairKey = [left.key, right.key].sort().join('~');
+      const bucketKey = `${pairKey}|${dateKey}`;
+      const existing = buckets.get(bucketKey);
+      if (existing) {
+        existing.intervals.push([startAt, endAt]);
+      } else {
+        buckets.set(bucketKey, {
+          conflict: {
+            key: bucketKey,
+            aKey: left.key,
+            bKey: right.key,
+            examNames: [left.title, right.title],
+            status: 'unhandled',
+            dateKey,
+            overlapMs: 0,
+            scopeLabel:
+              left.scopeLabel === right.scopeLabel ? left.scopeLabel : `${left.scopeLabel} / ${right.scopeLabel}`,
+          },
+          intervals: [[startAt, endAt]],
+        });
+      }
     }
   }
+  const conflicts = [...buckets.values()].map(({ conflict, intervals }) => {
+    const sorted = intervals.sort((left, right) => left[0] - right[0]);
+    let overlapMs = 0;
+    let [rangeStart, rangeEnd] = sorted[0];
+    for (let index = 1; index < sorted.length; index += 1) {
+      const [startAt, endAt] = sorted[index];
+      if (startAt <= rangeEnd) rangeEnd = Math.max(rangeEnd, endAt);
+      else {
+        overlapMs += rangeEnd - rangeStart;
+        rangeStart = startAt;
+        rangeEnd = endAt;
+      }
+    }
+    return { ...conflict, overlapMs: overlapMs + rangeEnd - rangeStart };
+  });
   return conflicts.sort((a, b) => a.dateKey.localeCompare(b.dateKey) || b.overlapMs - a.overlapMs);
 }
 
@@ -419,10 +506,11 @@ export function buildScheduleBoard(input: BuildScheduleBoardInput): {
   for (const draft of drafts) draftIds.add(draft.id);
   for (const record of records ?? []) if (record.displayStatus === 'draft') draftIds.add(record.id);
 
+  const effectiveEnds = effectiveSessionEnds(sessions, recordsById);
   const sessionRows = sessions
     .filter((session) => !(session.recordId && draftIds.has(session.recordId)))
-    .map((session) => sessionToRow(session, recordsById, now, false));
-  const mergedRows = mergeMajorRows(sessionRows, recordsById);
+    .map((session) => sessionToRow(session, recordsById, now, false, effectiveEnds.get(session.key)));
+  const { rows: mergedRows, displayKeyBySourceKey } = mergeMajorRows(sessionRows, recordsById, grades, classes);
 
   // 已发布但一个科目时间都没有的考试：以前既不在 sessions 也不在 drafts 里，等于从轴上消失。
   const coveredIds = new Set<string>();
@@ -449,6 +537,8 @@ export function buildScheduleBoard(input: BuildScheduleBoardInput): {
       ),
       recordId: record.id,
       planId: null,
+      createdBy: record.createdBy ?? null,
+      source: record.source,
       title: record.name,
       subject: '',
       scopeLabel: scopeLabelOf(record.targetGradeIds, record.targetClassIds, grades, classes),
@@ -472,7 +562,11 @@ export function buildScheduleBoard(input: BuildScheduleBoardInput): {
   ];
   const rows = input.rowFilter ? allRows.filter(input.rowFilter) : allRows;
 
-  const conflicts = findScheduleConflicts(rows);
+  const visibleRowKeys = new Set(rows.map((row) => row.key));
+  const conflictRows = sessionRows
+    .map((row) => ({ ...row, key: displayKeyBySourceKey.get(row.key) ?? row.key }))
+    .filter((row) => visibleRowKeys.has(row.key));
+  const conflicts = findScheduleConflicts(conflictRows);
   const conflictedKeys = new Set<string>();
   for (const conflict of conflicts) {
     conflictedKeys.add(conflict.aKey);
@@ -545,11 +639,16 @@ export function buildScheduleBoard(input: BuildScheduleBoardInput): {
 export function makeScheduleRowFilter(input: {
   query?: string;
   gradeId?: string;
+  source?: 'regular' | 'quick' | '';
+  createdBy?: string;
   /** 班级 id → 年级 id，用来判断"班级限定"的行是否落到某个年级。 */
   classGradeIds?: Map<string, string> | Record<string, string>;
 }): (row: ScheduleRow) => boolean {
   const query = (input.query ?? '').trim().toLowerCase();
   const gradeId = (input.gradeId ?? '').trim();
+  const source = input.source ?? '';
+  const createdBy = (input.createdBy ?? '').trim();
+  const creatorId = createdBy ? Number(createdBy) : null;
   const classGrade =
     input.classGradeIds instanceof Map ? input.classGradeIds : new Map(Object.entries(input.classGradeIds ?? {}));
   return (row) => {
@@ -557,6 +656,13 @@ export function makeScheduleRowFilter(input: {
       const haystack = `${row.title} ${row.subject}`.toLowerCase();
       if (!haystack.includes(query)) return false;
     }
+    if (source) {
+      const rowSource =
+        row.source ??
+        (row.kind === 'quick' ? 'quick' : row.kind === 'major' || row.kind === 'draft' ? 'regular' : 'weekly');
+      if (rowSource !== source) return false;
+    }
+    if (creatorId != null && row.createdBy !== creatorId) return false;
     if (!gradeId) return true;
     // 全校范围（年级与班级都为空）对所有年级都成立。
     if (!row.gradeIds.length && !row.classIds.length) return true;

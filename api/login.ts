@@ -16,8 +16,10 @@ import { assertRows, isBoolean, isString, rowShape } from './_validation.js';
 import { handleEmailAuth, loadSmtpConfig } from './_emailAuth.js';
 import { opportunisticDrain } from './_emailQueue.js';
 import { requestId, sendDatabaseError, sendRateLimited } from './_apiError.js';
-import { consumeRateLimit } from './_rateLimiter.js';
+import { consumeRequestRateLimit } from './_rateLimiter.js';
+import { ensureTableOnce } from './_exams/db.js';
 import { applyCors } from './_cors.js';
+import { matchesDeviceSecret, readDeviceCredential } from './_exams/deviceCredentials.js';
 
 const AUTH_FAILURE_DELAY_MS = 400;
 const GUEST_LOGIN_WINDOW_MS = 60_000;
@@ -27,7 +29,14 @@ const isGuestLoginDeviceRow = rowShape<{
   grade_id: string;
   class_id: string;
   is_management: boolean;
-}>({ revoked: isBoolean, grade_id: isString, class_id: isString, is_management: isBoolean });
+  device_credential_hash: string;
+}>({
+  revoked: isBoolean,
+  grade_id: isString,
+  class_id: isString,
+  is_management: isBoolean,
+  device_credential_hash: isString,
+});
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   requestId(req, res);
@@ -123,7 +132,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(400).json({ ok: false, error: '缺少设备或班级信息' });
         return;
       }
-      const guestLimit = consumeRateLimit(`guest-login:${instanceId}`, {
+      const guestLimit = await consumeRequestRateLimit('guest-login', req, {
         windowMs: GUEST_LOGIN_WINDOW_MS,
         maxRequests: GUEST_LOGIN_MAX_REQUESTS,
       });
@@ -131,8 +140,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         sendRateLimited(req, res, Math.max(1, Math.ceil(guestLimit.retryAfterMs / 1000)));
         return;
       }
+      await ensureTableOnce();
       const deviceRows = assertRows(
-        await authSql()`SELECT revoked, grade_id, class_id, is_management FROM device_instances WHERE instance_id=${instanceId} LIMIT 1`,
+        await authSql()`SELECT revoked, grade_id, class_id, is_management, device_credential_hash FROM device_instances WHERE instance_id=${instanceId} LIMIT 1`,
         isGuestLoginDeviceRow,
         'device_instances',
       );
@@ -141,11 +151,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(403).json({ ok: false, error: '设备未绑定或不允许访客登录' });
         return;
       }
+      const deviceCredential = readDeviceCredential(req.headers.authorization);
+      if (!matchesDeviceSecret(deviceCredential, device.device_credential_hash)) {
+        res.status(403).json({ ok: false, error: '设备凭据无效，请先完成设备配对' });
+        return;
+      }
       if (String(device.grade_id) !== gradeId || String(device.class_id) !== classId) {
         res.status(403).json({ ok: false, error: '班级信息不匹配' });
         return;
       }
-      const issued = await issueGuestToken(instanceId, gradeId, classId);
+      const issued = await issueGuestToken(instanceId, gradeId, classId, device.device_credential_hash);
       if (!issued) {
         res.status(500).json({ ok: false, error: '访客令牌签发失败' });
         return;

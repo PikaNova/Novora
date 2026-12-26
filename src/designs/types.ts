@@ -4,6 +4,17 @@ import type { ExamNotification } from '../hooks/useExamNotify';
 export type ExamPhaseVM = 'before' | 'live' | 'ended' | 'empty';
 export type Urgency = 'normal' | 'warn' | 'critical';
 
+export interface ExamAgendaItem {
+  id: string;
+  name: string;
+  startHM: string;
+  endHM: string;
+  dayKey: string;
+  dayLabel: string;
+  state: 'done' | 'live' | 'upcoming';
+  focused: boolean;
+}
+
 /**
  * 统一的考试展示视图模型。所有设计方案只消费这个模型，
  * 不直接访问同步 / 校时 / 通知 Hook，便于后续接入多版设计。
@@ -22,6 +33,7 @@ export interface ExamViewModel {
   countdownText: string; // 距开考倒计时 HH:mm:ss
   nextName: string | null;
   nextStartHM: string | null;
+  agenda: ExamAgendaItem[];
   urgency: Urgency;
   timeSynced: boolean;
   /** 当下真实网络在线状态（navigator.onLine + online/offline 事件实时维护）。 */

@@ -108,7 +108,7 @@ test('wildcard-permission administrator sees every account', () => {
   );
 });
 
-test('audit reads are denied to grade and class scoped actors', () => {
+test('audit permission grants access regardless of data scope', () => {
   const gradeActor = makeActor({
     permissions: ['audit.read'],
     scopes: [scope({ type: 'grade', gradeId: 'g1' })],
@@ -117,16 +117,19 @@ test('audit reads are denied to grade and class scoped actors', () => {
     permissions: ['audit.read'],
     scopes: [scope({ type: 'class', gradeId: 'g1', classId: 'c1' })],
   });
-  assert.equal(canReadAuditLog(gradeActor), false);
-  assert.equal(canReadAuditLog(classActor), false);
+  assert.equal(canReadAuditLog(gradeActor), true);
+  assert.equal(canReadAuditLog(classActor), true);
 });
 
-test('audit reads are allowed for wildcard or all-scope actors', () => {
-  const wildcardActor = makeActor({ permissions: ['*'] });
+test('audit reads require the audit permission', () => {
+  const superAdmin = makeActor({ roleId: 'super_admin', permissions: ['*'] });
+  const wildcardActor = makeActor({ roleId: 'custom', permissions: ['*'] });
   const allScopeActor = makeActor({
     permissions: ['audit.read'],
     scopes: [scope({ type: 'all' })],
   });
+  assert.equal(canReadAuditLog(superAdmin), true);
   assert.equal(canReadAuditLog(wildcardActor), true);
   assert.equal(canReadAuditLog(allScopeActor), true);
+  assert.equal(canReadAuditLog(makeActor({ scopes: [scope({ type: 'all' })] })), false);
 });

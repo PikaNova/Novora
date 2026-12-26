@@ -25,6 +25,9 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.035);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-standard),
+    background-color var(--motion-fast) var(--motion-ease-standard);
 }
 .class-picker__toolbar label svg {
   position: absolute;
@@ -49,6 +52,13 @@
   color: inherit;
   font: inherit;
 }
+.class-picker__toolbar label:focus-within {
+  border-color: #3498db;
+}
+.class-picker button:focus-visible {
+  outline: 2px solid #3498db;
+  outline-offset: 2px;
+}
 .class-picker__toolbar button,
 .class-picker__groups header button {
   min-height: 34px;
@@ -59,6 +69,19 @@
   color: inherit;
   font: 600 11px system-ui;
   cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-standard),
+    background-color var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-instant) var(--motion-ease-standard);
+}
+.class-picker__toolbar button:hover:not(:disabled),
+.class-picker__groups header button:hover:not(:disabled) {
+  border-color: rgba(52, 152, 219, 0.55);
+  background: rgba(52, 152, 219, 0.1);
+}
+.class-picker__toolbar button:active:not(:disabled),
+.class-picker__groups header button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .class-picker__toolbar button:disabled {
   opacity: 0.4;
@@ -72,6 +95,7 @@
   gap: 10px;
   max-height: 310px;
   overflow: auto;
+  animation: class-picker-results-in var(--motion-standard) var(--motion-ease-out-expo) both;
 }
 .class-picker__groups > p {
   margin: 0;
@@ -83,6 +107,16 @@
 .class-picker__groups section {
   display: grid;
   gap: 7px;
+  animation: class-picker-group-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
+}
+.class-picker__groups section:nth-child(2) {
+  animation-delay: var(--motion-stagger-lg);
+}
+.class-picker__groups section:nth-child(3) {
+  animation-delay: calc(var(--motion-stagger-lg) + var(--motion-stagger-lg));
+}
+.class-picker__groups section:nth-child(4) {
+  animation-delay: calc(var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg));
 }
 .class-picker__groups header {
   display: flex;
@@ -112,10 +146,42 @@
   color: inherit;
   font: 600 12px system-ui;
   cursor: pointer;
+  animation: class-picker-option-in var(--motion-standard) var(--motion-spring-snappy) backwards;
   transition:
-    transform 0.16s ease,
-    border-color 0.16s ease,
-    background 0.16s ease;
+    transform var(--motion-instant) var(--motion-ease-standard),
+    border-color var(--motion-fast) var(--motion-ease-standard),
+    background-color var(--motion-fast) var(--motion-ease-standard);
+}
+.class-picker__groups section > div > button:nth-child(2) {
+  animation-delay: var(--motion-stagger);
+}
+.class-picker__groups section > div > button:nth-child(3) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger));
+}
+.class-picker__groups section > div > button:nth-child(4) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
+}
+.class-picker__groups section > div > button:nth-child(5) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
+}
+.class-picker__groups section > div > button:nth-child(6) {
+  animation-delay: calc(
+    var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) +
+      var(--motion-stagger)
+  );
+}
+.class-picker__groups section > div > button:nth-child(n + 7) {
+  animation-delay: calc(
+    var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) +
+      var(--motion-stagger) + var(--motion-stagger)
+  );
+}
+.class-picker__groups section > div > button:hover:not(:disabled) {
+  border-color: rgba(52, 152, 219, 0.62);
+  transform: translateY(-1px);
+}
+.class-picker__groups section > div > button:active:not(:disabled) {
+  transform: scale(0.975);
 }
 .class-picker__groups section > div > button span {
   overflow: hidden;
@@ -125,6 +191,7 @@
 .class-picker__groups section > div > button svg {
   width: 14px;
   flex: none;
+  animation: class-picker-check-in var(--motion-medium) var(--motion-spring-pop) both;
 }
 .class-picker__groups section > div > button.is-selected {
   border-color: #3498db;
@@ -149,11 +216,6 @@
   .class-picker__groups section > div > button {
     width: 100%;
     min-height: 46px;
-    transform: scale(0.965);
-  }
-  .class-picker__groups section > div > button.is-selected {
-    transform: scale(1);
-    box-shadow: 0 0 0 1px rgba(113, 205, 255, 0.2);
   }
 }
 .class-picker__groups section > div > button.has-status {
@@ -171,4 +233,62 @@
   color: #f4bd5b;
   font: 700 10px/1.2 system-ui;
   white-space: nowrap;
+}
+
+@keyframes class-picker-results-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes class-picker-group-in {
+  from {
+    transform: translateY(5px);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@keyframes class-picker-option-in {
+  from {
+    transform: translateY(6px) scale(0.98);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@keyframes class-picker-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.45) rotate(-12deg);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='best-effects']) .class-picker__groups,
+  html:not([data-motion='best-effects']) .class-picker__groups section,
+  html:not([data-motion='best-effects']) .class-picker__groups section > div > button,
+  html:not([data-motion='best-effects']) .class-picker__groups section > div > button svg {
+    animation: none;
+  }
+
+  html:not([data-motion='best-effects']) .class-picker button,
+  html:not([data-motion='best-effects']) .class-picker__toolbar label {
+    transition: none;
+  }
 }

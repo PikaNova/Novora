@@ -66,8 +66,8 @@ export async function windowsBackupStatus(offset: number) {
     retention: 0,
     busy: false,
     maxBytes: 0,
-    hasMore: files.length > offset + 50,
-    runs: files.slice(offset, offset + 50).map((file) => ({
+    hasMore: files.length > offset + 10,
+    runs: files.slice(offset, offset + 10).map((file) => ({
       id: file.id,
       kind: 'windows',
       status: 'success',

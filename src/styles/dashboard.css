@@ -50,11 +50,19 @@
   background: rgba(224, 96, 96, 0.08);
   color: #f3a0a0;
   font-size: 13px;
+  animation: dashboard-message-in var(--motion-standard) var(--motion-ease-out-expo) both;
 }
 .dashboard-loading {
-  padding: 80px 0;
-  text-align: center;
-  color: var(--adm-text-3, #5b7185);
+  display: grid;
+  gap: 14px;
+  padding: 8px 0 24px;
+  animation: dashboard-content-in var(--motion-standard) var(--motion-ease-out-expo) both;
+}
+.dashboard-loading .skeleton {
+  min-height: 112px;
+}
+.dashboard-loading .dashboard-cols .skeleton {
+  min-height: 220px;
 }
 
 .dashboard-kpis {
@@ -68,6 +76,25 @@
   border: 1px solid var(--adm-line, rgba(148, 180, 208, 0.12));
   background: var(--adm-card, #0c1219);
   box-shadow: var(--adm-shadow-1, 0 1px 2px rgba(0, 0, 0, 0.3));
+  animation: dashboard-card-in var(--motion-medium) var(--motion-spring-snappy) backwards;
+}
+.dashboard-kpi:nth-child(2) {
+  animation-delay: var(--motion-stagger);
+}
+.dashboard-kpi:nth-child(3) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger));
+}
+.dashboard-kpi:nth-child(4) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
+}
+.dashboard-kpi:nth-child(5) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
+}
+.dashboard-kpi:nth-child(6) {
+  animation-delay: calc(
+    var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) +
+      var(--motion-stagger)
+  );
 }
 .dashboard-kpi__icon {
   display: inline-flex;
@@ -105,6 +132,24 @@
   background: var(--adm-card, #0c1219);
   box-shadow: var(--adm-shadow-1, 0 1px 2px rgba(0, 0, 0, 0.3));
   min-width: 0;
+  animation: dashboard-panel-in var(--motion-medium) var(--motion-ease-out-expo) backwards;
+}
+.dashboard-cols--primary .dashboard-panel {
+  animation-delay: calc(var(--motion-stagger-lg) + var(--motion-stagger-lg));
+}
+.dashboard-cols--primary .dashboard-panel:nth-child(2) {
+  animation-delay: calc(var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg));
+}
+.dashboard-cols--secondary .dashboard-panel {
+  animation-delay: calc(
+    var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg)
+  );
+}
+.dashboard-cols--secondary .dashboard-panel:nth-child(2) {
+  animation-delay: calc(
+    var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg) +
+      var(--motion-stagger-lg)
+  );
 }
 .dashboard-panel > header {
   display: flex;
@@ -150,10 +195,26 @@
   border-radius: 8px;
   border: 1px solid var(--adm-line, rgba(148, 180, 208, 0.1));
   background: var(--adm-bg2, #10171f);
-  transition: border-color var(--adm-dur-fast, 140ms);
+  animation: dashboard-row-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
+  transition:
+    border-color var(--adm-dur-fast, 140ms),
+    transform var(--motion-fast) var(--motion-ease-standard);
+}
+.dashboard-entry:nth-child(3) {
+  animation-delay: var(--motion-stagger);
+}
+.dashboard-entry:nth-child(4) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger));
+}
+.dashboard-entry:nth-child(5) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
+}
+.dashboard-entry:nth-child(n + 6) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
 }
 .dashboard-entry:hover {
   border-color: var(--adm-line-strong, rgba(148, 180, 208, 0.24));
+  transform: translateX(2px);
 }
 .dashboard-entry__main {
   display: grid;
@@ -187,6 +248,7 @@
   text-align: center;
   color: var(--adm-text-3, #5b7185);
   font-size: 13px;
+  animation: dashboard-empty-in var(--motion-medium) var(--motion-ease-out-expo) backwards;
 }
 
 .dashboard-bars {
@@ -198,6 +260,7 @@
   grid-template-columns: 92px 1fr auto;
   align-items: center;
   gap: 10px;
+  animation: dashboard-row-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
 }
 .dashboard-bar__label {
   font-size: 13px;
@@ -217,6 +280,8 @@
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, #2e86c1, #3b8fd0);
+  transform-origin: left;
+  animation: dashboard-bar-in var(--motion-slow) var(--motion-ease-out-expo) backwards;
 }
 .dashboard-bar__meta {
   font-size: 12px;
@@ -230,6 +295,11 @@
   text-align: center;
   color: var(--adm-text-3, #5b7185);
   font-size: 12px;
+  animation: dashboard-foot-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
+  animation-delay: calc(
+    var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg) +
+      var(--motion-stagger-lg)
+  );
 }
 
 @media (max-width: 900px) {
@@ -260,10 +330,23 @@
   border: 1px solid var(--adm-line, rgba(148, 180, 208, 0.1));
   background: var(--adm-bg2, #10171f);
   min-width: 0;
-  transition: border-color var(--adm-dur-fast, 140ms);
+  animation: dashboard-row-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
+  transition:
+    border-color var(--adm-dur-fast, 140ms),
+    transform var(--motion-fast) var(--motion-ease-standard);
+}
+.dashboard-device:nth-child(2) {
+  animation-delay: var(--motion-stagger);
+}
+.dashboard-device:nth-child(3) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger));
+}
+.dashboard-device:nth-child(n + 4) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
 }
 .dashboard-device:hover {
   border-color: var(--adm-line-strong, rgba(148, 180, 208, 0.24));
+  transform: translateX(2px);
 }
 .dashboard-device__dot {
   flex: none;
@@ -295,4 +378,106 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@keyframes dashboard-content-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dashboard-message-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dashboard-card-in {
+  from {
+    transform: translateY(10px) scale(0.985);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@keyframes dashboard-panel-in {
+  from {
+    transform: translateY(12px);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@keyframes dashboard-row-in {
+  from {
+    transform: translateX(-6px);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@keyframes dashboard-empty-in {
+  from {
+    transform: scale(0.98);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@keyframes dashboard-bar-in {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes dashboard-foot-in {
+  from {
+    transform: translateY(4px);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='best-effects']) .dashboard-loading,
+  html:not([data-motion='best-effects']) .dashboard__error,
+  html:not([data-motion='best-effects']) .dashboard-kpi,
+  html:not([data-motion='best-effects']) .dashboard-panel,
+  html:not([data-motion='best-effects']) .dashboard-entry,
+  html:not([data-motion='best-effects']) .dashboard-device,
+  html:not([data-motion='best-effects']) .dashboard-empty,
+  html:not([data-motion='best-effects']) .dashboard-bar,
+  html:not([data-motion='best-effects']) .dashboard-bar__track i,
+  html:not([data-motion='best-effects']) .dashboard__foot {
+    animation: none;
+  }
+
+  html:not([data-motion='best-effects']) .dashboard-entry,
+  html:not([data-motion='best-effects']) .dashboard-device {
+    transition: none;
+  }
 }

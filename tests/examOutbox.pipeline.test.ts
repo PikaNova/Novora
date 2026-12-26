@@ -119,7 +119,7 @@ test('continuous edits keep the latest payload, then network recovery merges the
   };
 
   queuePendingExamSync(pending(firstPayload, base, 1000));
-  queuePendingExamSync(pending(latestPayload, base, 2000));
+  queuePendingExamSync({ ...pending(latestPayload, base, 2000), publishMajorId: 'major-local-latest' });
 
   const requests: Array<Record<string, unknown>> = [];
   const responses = [
@@ -135,6 +135,7 @@ test('continuous edits keep the latest payload, then network recovery merges the
   try {
     const result = await flushPendingExamSync();
     assert.equal(result.kind, 'saved');
+    assert.equal(requests[0]?.publishMajorId, 'major-local-latest');
     assert.equal(
       requests[0]?.majors &&
         (requests[0].majors as unknown[])[0] &&
@@ -142,6 +143,7 @@ test('continuous edits keep the latest payload, then network recovery merges the
       'major-local-latest',
     );
     assert.equal(requests[1]?.baseUpdatedAt, 150);
+    assert.equal(requests[1]?.publishMajorId, 'major-local-latest');
     const retryMajors = requests[1]?.majors as Array<{ id: string }> | undefined;
     assert.ok(retryMajors?.some((major) => major.id === 'major-remote'));
     assert.ok(retryMajors?.some((major) => major.id === 'major-local-latest'));

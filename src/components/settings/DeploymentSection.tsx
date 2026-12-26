@@ -232,7 +232,7 @@ export default function DeploymentSection({ adminUser }: { adminUser: AdminUserC
               </li>
             </ol>
           )}
-          <a href="https://docs.pikachu2026.space/guide/12-maintenance" target="_blank" rel="noopener noreferrer">
+          <a href="https://docs.novorahub.top/guide/12-maintenance" target="_blank" rel="noopener noreferrer">
             打开详细维护文档
           </a>
         </div>

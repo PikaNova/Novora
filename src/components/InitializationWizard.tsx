@@ -12,6 +12,7 @@ import AdminWizardSteps from './AdminWizardSteps';
 import '../styles/initialization-wizard.css';
 import '../styles/settings.css';
 import EmailServicePanel, { type EmailServicePanelHandle } from './EmailServicePanel';
+import Skeleton from './Skeleton';
 
 export type InitializationPasswordChange = { currentPassword: string; newPassword: string };
 export type InitializationCompletion = { ok: boolean; error?: string; recoveryKey?: string };
@@ -507,7 +508,7 @@ export default function InitializationWizard({ open, onClose, onComplete, onFina
                   建议在继续前查看使用文档。此步骤不强制打开链接；若浏览器阻止弹窗，可稍后从“系统公告 → 文档”手动获取。
                 </p>
                 {documentsLoading ? (
-                  <div className="init-documents__state">正在加载文档…</div>
+                  <Skeleton variant="list" rows={3} />
                 ) : validDocuments.length ? (
                   <>
                     <div className="init-documents__list">

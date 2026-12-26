@@ -89,14 +89,13 @@ test('叠层阶梯：每一层都不低于它下面那层，且打印预览在�
   );
 });
 
-test('提醒层：toast / 草稿提示 / 更新提示 / 未完成提示用同一档，且高于整条阶梯', () => {
+test('提醒层：toast / 更新提示 / 未完成提示用同一档，且高于整条阶梯', () => {
   const reminder = Number(/--z-reminder:\s*(\d+)/.exec(readFile(...styleUrl('admin-design.css')))?.[1]);
   assert.ok(reminder > 0, 'admin-design.css 必须定义 --z-reminder');
   assert.ok(reminder > zIndexOf(transitions, '.help-tip__panel'), '提醒层必须高于帮助提示，也就是高于整条弹窗阶梯');
 
   const users: Array<[string, string]> = [
     ['notice.css', '.notice-host'],
-    ['exam-records.css', '.admin-draft-hint'],
     ['pwa-update.css', '.pwa-update-notice'],
     ['admin.css', '.admin-incomplete-prompt'],
   ];
@@ -107,11 +106,25 @@ test('提醒层：toast / 草稿提示 / 更新提示 / 未完成提示用同一
   }
 });
 
-test('提醒层：必须走 portal 挂到 body（挂在页面树里会被弹窗的层叠上下文压住）', () => {
+test('考试编辑：保持考试中心路由并由居中弹窗承载分步流程', () => {
   const portal = readFile(...srcUrl('components/NoticePortal.tsx'));
   assert.match(portal, /createPortal\(children, document\.body\)/, 'NoticePortal 必须 portal 到 document.body');
 
   const adminPage = readFile(...srcUrl('pages/AdminPage.tsx'));
-  assert.match(adminPage, /<NoticePortal>[\s\S]{0,400}admin-draft-hint/, '草稿提示条要包在 NoticePortal 里');
+  const editorModal = readFile(...srcUrl('components/major/MajorEditorModal.tsx'));
+  assert.match(
+    adminPage,
+    /const \[editorPanelOpen, setEditorPanelOpen\] = useState\(false\)/,
+    '编辑面板用本地 UI 状态控制',
+  );
+  assert.doesNotMatch(adminPage, /examViewActive === 'editor'/, '编辑面板不能依赖废弃的 editor 路由');
+  assert.match(
+    adminPage,
+    /editorContent=\{majorModal\.mode === 'add' && wizardDraftCreated \? majorTabPanelElement : undefined\}/,
+    '新建草稿后应在向导第 2 步直接承载 MajorTabPanel',
+  );
+  assert.match(editorModal, /className="admin-modal-overlay"/, '编辑器应使用基础弹窗遮罩');
+  assert.match(editorModal, /className="admin-modal admin-modal--editor admin-editor-dialog"/, '编辑器应使用统一居中弹窗壳');
+  assert.doesNotMatch(adminPage, /admin-draft-hint/, '流程不再依赖草稿提示条返回确认');
   assert.match(adminPage, /<NoticePortal>[\s\S]{0,300}AdminIncompletePrompt/, '未完成提示要包在 NoticePortal 里');
 });

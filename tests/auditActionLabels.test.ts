@@ -175,6 +175,7 @@ test('动作中文名没有重复到同一个词条上', () => {
 
 test('资源类型与短 ID 也走中文口径', () => {
   assert.equal(auditResourceLabel('exam_record'), '考试记录');
+  assert.equal(auditResourceLabel('backup'), '备份');
   assert.equal(auditResourceLabel('unknown_type'), '');
   assert.equal(auditResourceText('user', '12'), '管理员账号 12');
   assert.equal(auditResourceText('exam_record', '0f3d1c9a-2b7e-4c11-9f00-abcdef123456'), '考试记录 0f3d1c9a-2…');

@@ -138,6 +138,24 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
+.sann-auto-close__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--adm-ctl-h, 36px);
+}
+.sann-auto-close__duration {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+}
+.sann-auto-close__input {
+  width: 82px;
+  min-width: 0;
+}
 .sann-compose__actions {
   display: flex;
   gap: 10px;

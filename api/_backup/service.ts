@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { authSql, ensureAuthTables, writeAudit, type AdminActor } from '../_auth.js';
+import { authSql, ensureAuthTables, writeAuditTx, type AdminActor } from '../_auth.js';
 import { invalidateAuthConfigCache } from '../_auth/db.js';
 import { ensureTableOnce } from '../_exams/db.js';
 import type { SqlTx } from '../_dbAdapter.js';
@@ -7,6 +7,7 @@ import {
   BACKUP_TABLES,
   BackupError,
   backupDay,
+  backupScheduleSlot,
   CHUNK_BYTES,
   digest,
   pack,
@@ -16,6 +17,16 @@ import {
   sanitizeData,
 } from './format.js';
 import { windowsBackupStatus } from './windows.js';
+import {
+  ensureGitHubBackupTable,
+  getGitHubBackupConfig,
+  listGitHubBackups,
+  publishGitHubBackup,
+  readGitHubBackup,
+  updateBackupDelivery,
+} from './github.js';
+import { ensureEmailBackupTable, getEmailBackupConfig, publishEmailBackup } from './email.js';
+import { decryptBackup, verifyEncryptedBackupChecksum } from './crypto.js';
 import { storageMode, backupPlatform, maxBackupBytes, saveFile, readStoredFile, deleteFile } from './storage.js';
 
 // SQL text here is constructed exclusively from the fixed table list and database catalog.
@@ -31,20 +42,31 @@ function query(sql: SqlTx, text: string, values: unknown[] = []) {
   parts.push(text.slice(end));
   return sql(Object.assign(parts, { raw: [...parts] }) as unknown as TemplateStringsArray, ...args);
 }
-const GUARDED_TABLES = [...BACKUP_TABLES, 'app_auth', 'device_commands', 'email_verification_codes', 'email_outbox'];
+const GUARDED_TABLES = [
+  ...BACKUP_TABLES,
+  'app_auth',
+  'device_commands',
+  'device_pairing_codes',
+  'email_verification_codes',
+  'email_outbox',
+];
 let setup: Promise<void> | undefined;
 export function ensureBackupTables(): Promise<void> {
   if (!setup)
     setup = (async () => {
       await ensureAuthTables();
       await ensureTableOnce();
+      await ensureGitHubBackupTable();
+      await ensureEmailBackupTable();
       const sql = authSql();
       await sql.transaction((tx) => [
         tx`SELECT pg_advisory_xact_lock(1649236847)`,
         tx`CREATE TABLE IF NOT EXISTS app_backup_settings (
         id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT FALSE,
-        retention INTEGER NOT NULL DEFAULT 14, lease_owner TEXT NOT NULL DEFAULT '', lease_until BIGINT NOT NULL DEFAULT 0,
+        retention INTEGER NOT NULL DEFAULT 14, frequency TEXT NOT NULL DEFAULT 'daily',
+        lease_owner TEXT NOT NULL DEFAULT '', lease_until BIGINT NOT NULL DEFAULT 0,
         restore_until BIGINT NOT NULL DEFAULT 0)`,
+        tx`ALTER TABLE app_backup_settings ADD COLUMN IF NOT EXISTS frequency TEXT NOT NULL DEFAULT 'daily'`,
         tx`INSERT INTO app_backup_settings(id, namespace) VALUES(1, ${randomUUID()}) ON CONFLICT DO NOTHING`,
         tx`CREATE TABLE IF NOT EXISTS app_backup_runs (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, day TEXT, status TEXT NOT NULL,
@@ -87,19 +109,29 @@ export async function backupStatus(offset = 0) {
   const mode = storageMode();
   await authSql()`DELETE FROM app_backup_uploads WHERE expires_at<${Date.now()}`;
   await authSql()`UPDATE app_backup_runs SET status='failed',error='即时下载已过期；请重新生成' WHERE kind IN ('manual','protection') AND status='running' AND created_at<${Date.now() - 1_800_000}`;
-  const schedulerReady = mode === 'local' && process.env.BACKUP_WORKER_ENABLED === '1';
+  const schedulerReady =
+    (mode === 'local' && process.env.BACKUP_WORKER_ENABLED === '1') ||
+    (mode === 'vercel' && Boolean(process.env.CRON_SECRET));
   const runs =
-    await authSql()`SELECT id, kind, status, created_at, size_bytes, checksum, file_sha256, error FROM app_backup_runs ORDER BY created_at DESC LIMIT 51 OFFSET ${offset}`;
+    await authSql()`SELECT r.id, r.kind, r.status, r.created_at, r.size_bytes, r.checksum, r.file_sha256, r.error,
+      d.status AS github_status,d.path AS github_path,d.commit_sha AS github_commit_sha,d.error AS github_error,
+      e.status AS email_status,e.error AS email_error
+      FROM app_backup_runs r LEFT JOIN app_backup_deliveries d ON d.backup_id=r.id AND d.destination='github'
+      LEFT JOIN app_backup_deliveries e ON e.backup_id=r.id AND e.destination='email'
+      ORDER BY r.created_at DESC LIMIT 11 OFFSET ${offset}`;
   return {
     mode,
     platform: backupPlatform(),
-    enabled: mode === 'local' && state.enabled,
+    github: await getGitHubBackupConfig(),
+    email: await getEmailBackupConfig(),
+    enabled: ['local', 'vercel'].includes(mode) && state.enabled,
     retention: state.retention,
+    frequency: state.frequency === 'weekly' ? 'weekly' : 'daily',
     schedulerReady,
     busy: Number(state.lease_until) > Date.now(),
     maxBytes: maxBackupBytes(),
-    hasMore: runs.length > 50,
-    runs: runs.slice(0, 50).map((run) => ({
+    hasMore: runs.length > 10,
+    runs: runs.slice(0, 10).map((run) => ({
       ...run,
       id: String(run.id),
       kind: String(run.kind),
@@ -110,13 +142,106 @@ export async function backupStatus(offset = 0) {
     })),
   };
 }
-export async function configureBackup(enabled: unknown, retention: unknown) {
+
+async function deliverGitHub(id: string, createdAt: number, text: string) {
+  try {
+    const config = await getGitHubBackupConfig();
+    if (!config.enabled || !config.configured) return;
+    await updateBackupDelivery(id, 'github', 'pending');
+    const result = await publishGitHubBackup(id, createdAt, text);
+    await updateBackupDelivery(id, 'github', 'success', result);
+  } catch (error) {
+    const message = error instanceof BackupError ? error.message : 'GitHub 投递失败，请检查仓库配置与服务端日志';
+    await updateBackupDelivery(id, 'github', 'failed', {
+      error: message,
+      attempts: 1,
+      nextAttemptAt: Date.now() + 60_000,
+    }).catch(() => console.error('GitHub delivery failure recording failed'));
+  }
+}
+
+async function deliverEmail(id: string, createdAt: number, text: string) {
+  try {
+    const config = await getEmailBackupConfig();
+    if (!config.enabled || !config.configured) return;
+    await updateBackupDelivery(id, 'email', 'pending');
+    const result = await publishEmailBackup(id, createdAt, text);
+    await updateBackupDelivery(id, 'email', 'success', { path: result.filename, fileSha256: result.fileSha256 });
+  } catch (error) {
+    const message = error instanceof BackupError ? error.message : '邮件备份发送失败，请检查 SMTP 配置与服务端日志';
+    await updateBackupDelivery(id, 'email', 'failed', {
+      error: message,
+      attempts: 1,
+      nextAttemptAt: Date.now() + 60_000,
+    }).catch(() => console.error('email backup failure recording failed'));
+  }
+}
+
+async function deliverBackupDestinations(id: string, createdAt: number, text: string) {
+  await Promise.all([deliverGitHub(id, createdAt, text), deliverEmail(id, createdAt, text)]);
+}
+
+export async function retryBackupDeliveries(limit = 3) {
+  if (storageMode() !== 'local') return { retried: 0 };
+  await ensureBackupTables();
+  const now = Date.now();
+  await authSql()`UPDATE app_backup_deliveries SET status='failed',attempts=attempts+1,next_attempt_at=${now},updated_at=${now}
+    WHERE status='pending' AND updated_at<${now - 10 * 60_000}`;
+  const due = await authSql()`SELECT d.backup_id,d.destination,d.attempts,r.created_at FROM app_backup_deliveries d
+    JOIN app_backup_runs r ON r.id=d.backup_id
+    WHERE d.status='failed' AND d.attempts<5 AND d.next_attempt_at<=${Date.now()}
+      AND r.status='success'
+    ORDER BY d.next_attempt_at ASC LIMIT ${Math.max(1, Math.min(10, Math.floor(limit)))}`;
+  for (const row of due) {
+    const id = String(row.backup_id);
+    const attempts = Number(row.attempts) + 1;
+    const claimed =
+      await authSql()`UPDATE app_backup_deliveries SET status='pending',attempts=${attempts},updated_at=${Date.now()}
+      WHERE backup_id=${id} AND destination=${String(row.destination)} AND status='failed'
+        AND attempts=${Number(row.attempts)} AND next_attempt_at<=${Date.now()} RETURNING backup_id`;
+    if (!claimed.length) continue;
+    try {
+      const text = await readBackup(id);
+      const result =
+        String(row.destination) === 'github'
+          ? await publishGitHubBackup(id, Number(row.created_at), text)
+          : await publishEmailBackup(id, Number(row.created_at), text);
+      await updateBackupDelivery(id, String(row.destination) as 'github' | 'email', 'success', {
+        path: 'path' in result ? result.path : result.filename,
+        commitSha: 'commitSha' in result ? result.commitSha : '',
+        fileSha256: result.fileSha256,
+      });
+    } catch (error) {
+      const message = error instanceof BackupError ? error.message : '备份目标投递失败，请检查配置与服务端日志';
+      const retryDelays = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
+      await updateBackupDelivery(id, String(row.destination) as 'github' | 'email', 'failed', {
+        error: message,
+        attempts,
+        nextAttemptAt: Date.now() + (retryDelays[attempts - 1] ?? 0),
+      });
+    }
+  }
+  return { retried: due.length };
+}
+export async function configureBackup(enabled: unknown, retention: unknown, frequency: unknown = 'daily') {
   if (typeof enabled !== 'boolean' || !Number.isInteger(retention) || Number(retention) < 1 || Number(retention) > 365)
     throw new BackupError('保留份数应为 1–365');
+  if (frequency !== 'daily' && frequency !== 'weekly') throw new BackupError('自动备份频率无效');
   const status = await backupStatus();
-  if (enabled && storageMode() !== 'local') throw new BackupError('每日自动备份仅支持 Linux 自部署的持久目录', 409);
-  if (enabled && !status.schedulerReady) throw new BackupError('请先配置备份存储和自动任务运行器', 409);
-  await authSql()`UPDATE app_backup_settings SET enabled=${enabled}, retention=${Number(retention)} WHERE id=1`;
+  if (enabled && !status.schedulerReady)
+    throw new BackupError(
+      storageMode() === 'vercel' ? '请先配置 CRON_SECRET 和 Vercel Cron' : '请先配置 Linux 持久存储和自动任务运行器',
+      409,
+    );
+  if (enabled && storageMode() === 'vercel') {
+    const github = await getGitHubBackupConfig();
+    const email = await getEmailBackupConfig();
+    const destinationReady =
+      (github.enabled && github.configured && github.encryptionReady) ||
+      (email.enabled && email.configured && email.encryptionReady);
+    if (!destinationReady) throw new BackupError('Vercel 自动备份需要先启用并配置 GitHub 或邮件投递', 409);
+  }
+  await authSql()`UPDATE app_backup_settings SET enabled=${enabled}, retention=${Number(retention)}, frequency=${frequency} WHERE id=1`;
 }
 async function acquire(restore = false): Promise<string> {
   await ensureBackupTables();
@@ -159,17 +284,17 @@ export async function snapshot(owner?: string): Promise<string> {
 async function persist(kind: string, source: string | (() => Promise<string>), day: string | null = null) {
   const id = randomUUID();
   const at = Date.now();
+  let text = '';
   let namespace: string | undefined;
   await authSql()`INSERT INTO app_backup_runs(id,kind,day,status,created_at) VALUES(${id},${kind},${day},'running',${at})`;
   try {
-    const text = typeof source === 'string' ? source : await source();
+    text = typeof source === 'string' ? source : await source();
     const file = unpack(text, maxBackupBytes());
     const state = await settings();
     namespace = String(state.namespace);
     await saveFile(namespace, id, text);
     const fileSha256 = createHash('sha256').update(text, 'utf8').digest('hex');
     await authSql()`UPDATE app_backup_runs SET status='success',size_bytes=${Buffer.byteLength(text)},checksum=${file.checksum},file_sha256=${fileSha256} WHERE id=${id}`;
-    return id;
   } catch (error) {
     if (namespace) await deleteFile(namespace, id).catch(() => console.error('backup incomplete file cleanup failed'));
     await authSql()`UPDATE app_backup_runs SET status='failed',error='备份未完成，请检查存储配置、权限与容量后重试' WHERE id=${id}`.catch(
@@ -177,6 +302,8 @@ async function persist(kind: string, source: string | (() => Promise<string>), d
     );
     throw error;
   }
+  if (kind !== 'protection') await deliverBackupDestinations(id, at, text);
+  return id;
 }
 async function prune() {
   const state = await settings();
@@ -184,14 +311,15 @@ async function prune() {
     await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND status='success' ORDER BY created_at DESC OFFSET ${Number(state.retention)}`;
   for (const row of expired) {
     await deleteFile(String(state.namespace), String(row.id));
+    await authSql()`DELETE FROM app_backup_deliveries WHERE backup_id=${row.id}`;
     await authSql()`DELETE FROM app_backup_runs WHERE id=${row.id}`;
   }
 }
-export async function createBackup(kind: 'manual' | 'automatic' = 'manual') {
+export async function createBackup(kind: 'manual' | 'automatic' = 'manual', scheduledDay?: string) {
   if (storageMode() !== 'local') throw new BackupError('Linux 自部署才支持保存到本地目录', 409);
   const owner = await acquire();
   try {
-    const day = kind === 'automatic' ? backupDay() : null;
+    const day = kind === 'automatic' ? (scheduledDay ?? backupDay()) : null;
     if (day) {
       const done =
         await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND day=${day} AND status='success'`;
@@ -207,11 +335,90 @@ export async function createBackup(kind: 'manual' | 'automatic' = 'manual') {
     await release(owner).catch(() => console.error('backup lease cleanup failed'));
   }
 }
-export async function runAutomaticBackup() {
-  if (storageMode() !== 'local') return { skipped: true };
+type BackupScheduleResult = { skipped: true } | { skipped?: false; id: string; alreadyCompleted?: boolean };
+export async function runAutomaticBackup(): Promise<BackupScheduleResult> {
+  await retryBackupDeliveries();
+  if (!['local', 'vercel'].includes(storageMode())) return { skipped: true };
   const state = await settings();
   if (state.enabled !== true) return { skipped: true };
-  return { id: await createBackup('automatic') };
+  const slot = backupScheduleSlot(state.frequency);
+  if (storageMode() === 'local') return { id: await createBackup('automatic', slot) };
+  return runScheduledBackup(slot);
+}
+
+export async function runScheduledBackup(slot?: string): Promise<BackupScheduleResult> {
+  if (storageMode() === 'local') return runAutomaticBackup();
+  if (storageMode() !== 'vercel') return { skipped: true };
+  const state = await settings();
+  if (state.enabled !== true) return { skipped: true };
+  const target = await getGitHubBackupConfig();
+  const email = await getEmailBackupConfig();
+  if (
+    (!target.enabled || !target.configured || !target.encryptionReady) &&
+    (!email.enabled || !email.configured || !email.encryptionReady)
+  )
+    return { skipped: true };
+  await ensureBackupTables();
+  const day = slot ?? backupScheduleSlot(state.frequency);
+  const existing =
+    await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND day=${day} AND status='success' LIMIT 1`;
+  if (existing.length) return { id: String(existing[0].id), alreadyCompleted: true };
+  const owner = await acquire();
+  let id = '';
+  try {
+    const completed =
+      await authSql()`SELECT id FROM app_backup_runs WHERE kind='automatic' AND day=${day} AND status='success' LIMIT 1`;
+    if (completed.length) return { id: String(completed[0].id), alreadyCompleted: true };
+    id = randomUUID();
+    const at = Date.now();
+    await authSql()`INSERT INTO app_backup_runs(id,kind,day,status,created_at) VALUES(${id},'automatic',${day},'running',${at})`;
+    const text = await snapshot(owner);
+    const file = unpack(text, maxBackupBytes());
+    const fileSha256 = createHash('sha256').update(text, 'utf8').digest('hex');
+    await authSql()`UPDATE app_backup_runs SET size_bytes=${Buffer.byteLength(text)},checksum=${file.checksum},file_sha256=${fileSha256} WHERE id=${id}`;
+    await deliverBackupDestinations(id, at, text);
+    const delivered = await authSql()`SELECT destination,status,error FROM app_backup_deliveries WHERE backup_id=${id}`;
+    if (!delivered.some((item) => item.status === 'success'))
+      throw new BackupError(
+        String(delivered.find((item) => item.status !== 'success')?.error ?? '备份目标投递未完成'),
+        502,
+      );
+    await authSql()`UPDATE app_backup_runs SET status='success' WHERE id=${id}`;
+    return { id };
+  } catch (error) {
+    if (id)
+      await authSql()`UPDATE app_backup_runs SET status='failed',error='Vercel 自动备份未完成，请检查备份目标配置和服务端日志' WHERE id=${id}`;
+    throw error;
+  } finally {
+    await release(owner).catch(() => console.error('scheduled backup lease cleanup failed'));
+  }
+}
+
+export async function getRemoteGitHubBackups() {
+  return listGitHubBackups();
+}
+
+export async function stageGitHubBackupForRestore(ownerId: number, path: string, commitSha: string) {
+  const { text, fileSha256 } = await readGitHubBackup(path, commitSha);
+  if (Buffer.byteLength(text) > maxBackupBytes()) throw new BackupError('GitHub 备份超过当前部署的恢复上限', 413);
+  const bytes = Buffer.from(text, 'utf8');
+  const uploadId = randomUUID();
+  const total = Math.ceil(bytes.length / CHUNK_BYTES);
+  try {
+    for (let part = 0; part < total; part++)
+      await uploadPart(ownerId, {
+        id: uploadId,
+        part,
+        total,
+        content: bytes.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES).toString('base64'),
+      });
+  } catch (error) {
+    await authSql()`DELETE FROM app_backup_uploads WHERE id=${uploadId} AND owner_id=${ownerId} AND purpose='restore'`.catch(
+      () => console.error('GitHub restore staging cleanup failed'),
+    );
+    throw error;
+  }
+  return { uploadId, fileSha256 };
 }
 export async function readBackup(id: string) {
   validId(id);
@@ -227,6 +434,7 @@ export async function removeBackup(id: string) {
   validId(id);
   if (storageMode() === 'vercel') {
     await authSql()`DELETE FROM app_backup_uploads WHERE id=${id} AND purpose='export'`;
+    await authSql()`DELETE FROM app_backup_deliveries WHERE backup_id=${id}`;
     await authSql()`DELETE FROM app_backup_runs WHERE id=${id}`;
     return;
   }
@@ -234,6 +442,7 @@ export async function removeBackup(id: string) {
   try {
     const state = await settings();
     await deleteFile(String(state.namespace), id);
+    await authSql()`DELETE FROM app_backup_deliveries WHERE backup_id=${id}`;
     await authSql()`DELETE FROM app_backup_runs WHERE id=${id}`;
   } finally {
     await release(owner).catch(() => console.error('backup lease cleanup failed'));
@@ -294,6 +503,7 @@ async function stageTransientFile(ownerId: number, kind: 'manual' | 'protection'
       await authSql()`INSERT INTO app_backup_uploads(id,owner_id,part,total,content,expires_at,purpose)
         VALUES(${id},${ownerId},${part},${total},${bytes.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES).toString('base64')},${expiresAt},'export')`;
     }
+    if (kind === 'manual') await deliverBackupDestinations(id, Date.now(), text);
     return {
       id,
       checksum: file.checksum,
@@ -358,8 +568,7 @@ export async function completeTransientDownload(ownerId: number, id: string, fil
   await authSql()`DELETE FROM app_backup_uploads WHERE id=${id} AND owner_id=${ownerId} AND purpose='export'`;
   return { ok: true };
 }
-export async function previewBackup(ownerId: number, input: { uploadId?: string; id?: string }) {
-  const text = input.uploadId ? await uploadText(ownerId, input.uploadId) : await readBackup(validId(input.id));
+async function previewText(text: string) {
   const file = unpack(text, maxBackupBytes());
   const shape = await schema();
   if (file.schema !== shape.fingerprint) throw new BackupError('备份数据库结构与当前版本不兼容，请使用相同版本恢复');
@@ -386,6 +595,28 @@ export async function previewBackup(ownerId: number, input: { uploadId?: string;
         .map((user) => String(user.username)),
     },
   };
+}
+export async function previewBackup(ownerId: number, input: { uploadId?: string; id?: string }) {
+  const text = input.uploadId ? await uploadText(ownerId, input.uploadId) : await readBackup(validId(input.id));
+  return previewText(text);
+}
+export async function previewEncryptedBackup(
+  ownerId: number,
+  input: { uploadId: string; checksumFile: string; filename: string },
+) {
+  const encrypted = await uploadText(ownerId, input.uploadId);
+  const sourceFileSha256 = verifyEncryptedBackupChecksum(encrypted, input.checksumFile, input.filename);
+  const text = await decryptBackup(encrypted);
+  const result = await previewText(text);
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length > maxBackupBytes()) throw new BackupError('备份超过当前部署的文件上限', 413);
+  const total = Math.ceil(bytes.length / CHUNK_BYTES);
+  const sql = authSql();
+  await sql`DELETE FROM app_backup_uploads WHERE id=${input.uploadId} AND owner_id=${ownerId} AND purpose='restore'`;
+  for (let part = 0; part < total; part++)
+    await sql`INSERT INTO app_backup_uploads(id,owner_id,part,total,content,expires_at,purpose)
+      VALUES(${input.uploadId},${ownerId},${part},${total},${bytes.subarray(part * CHUNK_BYTES, (part + 1) * CHUNK_BYTES).toString('base64')},${Date.now() + 1800_000},'restore')`;
+  return { ...result, sourceFileSha256 };
 }
 export async function restoreBackup(
   actor: AdminActor,
@@ -422,12 +653,11 @@ export async function restoreBackup(
   const owner = await acquire(true);
   try {
     if (storageMode() === 'local') protectionId = await persist('protection', () => snapshot(owner));
-    await applyRestore(file, owner);
+    await applyRestore(file, owner, { actor, resourceId: input.id ?? input.uploadId ?? '', protectionId });
     invalidateAuthConfigCache();
     // Cleanup errors after COMMIT must not be reported as a rollback.
     try {
       await authSql()`DELETE FROM app_backup_uploads WHERE owner_id=${actor.id} AND purpose='restore'`;
-      await writeAudit(actor, 'backup.restore', 'backup', input.id ?? input.uploadId ?? '', { protectionId });
     } catch {
       console.error('backup post-restore cleanup failed');
     }
@@ -445,7 +675,11 @@ export async function restoreBackup(
     await release(owner, true).catch(() => console.error('backup restore lease cleanup failed'));
   }
 }
-export async function applyRestore(file: BackupFile, owner: string) {
+export async function applyRestore(
+  file: BackupFile,
+  owner: string,
+  audit?: { actor: AdminActor; resourceId: string; protectionId?: string },
+) {
   const sql = authSql();
   const now = Date.now();
   const data = sanitizeData(structuredClone(file.data));
@@ -457,6 +691,7 @@ export async function applyRestore(file: BackupFile, owner: string) {
     // Trigger also verifies the owner on every write while maintenance is active.
     tx`UPDATE app_auth SET session_secret=${randomBytes(32).toString('base64url')},token_version=token_version+1,updated_at=${now} WHERE id=1`,
     tx`DELETE FROM device_commands`,
+    tx`DELETE FROM device_pairing_codes`,
     tx`DELETE FROM email_outbox`,
     tx`DELETE FROM email_verification_codes`,
     ...[...BACKUP_TABLES].reverse().map((table) => query(tx, `DELETE FROM ${table}`)),
@@ -474,5 +709,6 @@ export async function applyRestore(file: BackupFile, owner: string) {
         `SELECT setval(pg_get_serial_sequence('${table}','id'), GREATEST(COALESCE((SELECT MAX(id) FROM ${table}),1), (SELECT last_value FROM ${table}_id_seq)), true)`,
       ),
     ),
+    ...(audit ? [writeAuditTx(tx, audit.actor, 'backup.restore', 'backup', audit.resourceId, { protectionId: audit.protectionId })] : []),
   ]);
 }

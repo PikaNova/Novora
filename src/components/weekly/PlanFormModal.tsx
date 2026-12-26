@@ -78,7 +78,6 @@ export default function PlanFormModal({
             {creationMessage}；大型考试结束后可恢复新建。
           </div>
         )}
-        {planError && <div className="admin-error">{planError}</div>}
         <div className="admin-workflow-layout">
           <AdminWizardSteps
             active={planWizardStep}
@@ -284,6 +283,7 @@ export default function PlanFormModal({
             )}
           </div>
         </div>
+        {planError && <div className="admin-error">{planError}</div>}
         <div className="admin-modal__actions">
           <button
             className="admin-btn"

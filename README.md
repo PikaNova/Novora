@@ -1,4 +1,4 @@
-# Novora v2.8.4
+# Novora v2.8.5
 
 Novora 是面向学校教室大屏的考试与周测安排系统，包含客户端大屏、管理后台、设备管理、网页预览和 A4 PDF 下载。技术栈为 React、TypeScript、Vite、Vercel Functions 与 Neon Postgres。
 
@@ -7,9 +7,9 @@ Novora 是面向学校教室大屏的考试与周测安排系统，包含客户�
 
 ![项目预览](https://raw.githubusercontent.com/PikaNova/Novora/refs/heads/main/background.png)
 
-完整零基础教程：[Novora 部署文档](https://docs.pikachu2026.space)
+完整零基础教程：[Novora 部署文档](https://docs.novorahub.top)
 
-项目预览:[Novora](https://novora.pikachu2026.space)
+项目预览:[Novora](https://novora.novorahub.top)
 
 考试看板Classisland插件仓库[插件仓库](https://github.com/PikaNova/ClassIsland.ExamReminder)
 
@@ -242,12 +242,10 @@ Vercel Pro 可在控制台挂 Cron 每分钟调用一次 `GET /api/diagnostic-wo
 
 ## 更新日志
 
-### V2.8.4
+### V2.8.5
 
-- **全量备份与恢复**：设置页支持备份文件校验、内容预览和恢复；恢复前会先校验文件并生成保护备份。
-- **按部署平台处理备份**：Linux 自部署保存到本地目录；Vercel 生成后即时下载并保留备份记录，不提供历史文件再次下载；Windows 引导到控制中心管理备份。
-- **校验文件**：所有可下载备份同时生成 SHA-256 校验文件，恢复前必须通过完整性校验。
-- [2.8.4 更新日志：全量备份与恢复](docs/CHANGELOG-2.8.4.md)
+- 审计日志、大型考试编辑、考试安排、设备绑定和 Windows 安装更新体验全面改进。
+- [v2.8.5 完整更新日志](docs/CHANGELOG-2.8.5.md)
 
 ### V2.8.3
 
@@ -258,6 +256,12 @@ Vercel Pro 可在控制台挂 Cron 每分钟调用一次 `GET /api/diagnostic-wo
 - Windows 签名在线更新、安装初始化流程收口、维护互斥与控制中心稳定性改进。
 - 局域网 HTTP 登录、ClassIsland 条件同步与公告代理缓存、上海时区展示和跨天考试修复。
 - [v2.8.2 完整更新日志](docs/CHANGELOG-2.8.2.md)
+
+### V2.8.1
+
+- [v2.8.1 开发资料、文件分类与发布检查](docs/2.8.1/README.md)
+- [v2.8.1 完整更新日志](docs/CHANGELOG-2.8.1.md)
+- [v2.8.1 新功能介绍](docs/FEATURES-2.8.1.md)
 
 ### V2.8.0
 
@@ -298,7 +302,7 @@ Vercel Pro 可在控制台挂 Cron 每分钟调用一次 `GET /api/diagnostic-wo
 - SEO 与标题定制：初始化向导第 1 步新增学校图标上传与站点信息（浏览器标题后缀 / SEO 描述 / 关键词 / 站点公开地址），系统设置“学校信息”内可随时修改；浏览器标题 = 校名 · 页面名；首页与登录页显示校名；自托管部署服务端注入 title/description/og/canonical（含 robots.txt 与 sitemap.xml）；搜索引擎结果图标保持 Novora 图标。
 - 初始化流程：新增“分科模式”选择器（默认关闭，新部署生效）；使用文档支持页内嵌预览 + 新窗口兜底，阅读确认可勾选也可跳过。
 - 批量预设：科目组与时间组统一写入数据库（学校云端），取消“本机预设”；旧本机数据弹确认框按名称去重导入后清空本地。
-- 部署与更新：Dockerfile 统一 Node 24，npm ci 固化国内镜像源（默认 registry.npmmirror.com，含重试）；本地/内网部署接入标准 pg 驱动直连 PostgreSQL（Neon 云端路径不变）；更新检查改为 GitHub 优先（8 秒超时）→ 作者端回退；版本与更新界面按部署平台显示（Vercel 步骤 / 本地一键复制命令）；维护文档统一指向 docs.pikachu2026.space，界面不再跳转 GitHub。
+- 部署与更新：Dockerfile 统一 Node 24，npm ci 固化国内镜像源（默认 registry.npmmirror.com，含重试）；本地/内网部署接入标准 pg 驱动直连 PostgreSQL（Neon 云端路径不变）；更新检查改为 GitHub 优先（8 秒超时）→ 作者端回退；版本与更新界面按部署平台显示（Vercel 步骤 / 本地一键复制命令）；维护文档统一指向 docs.novorahub.top，界面不再跳转 GitHub。
 - 班级访客：登录页新增“使用班级访客身份查看”（未登录设备），权限同原巡考员；内置角色“巡考员”改名为“班级访客”；访客令牌按设备绑定班级签发、长期有效，解绑/撤销即失效。
 - 系统设置按权限隐藏不可更改板块，班级访客隐藏“系统设置”入口并提供空态兜底。
 - 导入入口改造：大型考试页新增“AI智能导入考试”（从“我的账户”菜单移出），周测入口更名为“AI智能导入周测”。
@@ -406,3 +410,7 @@ Vercel Pro 可在控制台挂 Cron 每分钟调用一次 `GET /api/diagnostic-wo
 - Docker Compose 一键启动：应用 + 内嵌 PostgreSQL 16
 - 无 Docker：Node 22 + 本机 PostgreSQL，npm run serve
 - 与云端部署共存于同一仓库，互不冲突；server/ 适配器复用全部 api/* handler
+
+### Windows 控制中心
+
+Windows 安装包现使用自包含 WPF 控制中心作为 `NovoraLauncher.exe`，提供服务和数据库状态、局域网地址、日志、备份及 Windows 设置；原 WinForms 托盘和服务宿主继续沿用。Windows 安装器、控制中心和更新器的独立源码、构建及验证方式见 [Novora Windows 仓库](https://github.com/PikaNova/novora-windows)。

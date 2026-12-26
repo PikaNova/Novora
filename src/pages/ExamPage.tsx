@@ -33,6 +33,7 @@ import Watermark from '../components/Watermark';
 import BrandMark from '../components/BrandMark';
 import SubjectIcon from '../components/SubjectIcon';
 import { getDesign, isMobileReadyDesign } from '../designs/registry';
+import { resolveSchoolLogo } from '../utils/settings/school';
 import { getDesignId, resolveManagedDesign, setDesignId } from '../utils/designPref';
 import { getCachedDeviceBinding, getClassBindingInstanceId } from '../services/classBinding';
 import DesignSwitcher from '../components/DesignSwitcher';
@@ -53,7 +54,7 @@ import {
   readShownAnnouncementIds,
 } from '../utils/schoolAnnouncementState';
 import type { AnnouncementSeenItem } from '../shared/examAnnouncementContracts.js';
-import type { ExamViewModel, ExamPhaseVM, Urgency } from '../designs/types';
+import type { ExamAgendaItem, ExamViewModel, ExamPhaseVM, Urgency } from '../designs/types';
 import { sortExamItemsByTime } from '../utils/examSchedule';
 import '../styles/exam.css';
 import TemporaryExamLauncher from '../components/TemporaryExamLauncher';
@@ -88,7 +89,6 @@ const FS_HINT_AUTO_HIDE_MS = 20 * 1000; // 提示条无人操作 20 秒后自动
 const FS_HINT_SNOOZE_MS = 10 * 60 * 1000; // “稍后”本次静默 10 分钟
 const FS_HINT_DISABLED_KEY = 'novora_fs_hint_disabled';
 const FS_HINT_SNOOZE_KEY = 'novora_fs_hint_snooze_until';
-const ENDED_DIALOG_MS = 6 * 1000; // 结束弹窗数秒后收缩为常驻提醒条
 const DOUBLE_TAP_WINDOW_MS = 320;
 const DOUBLE_TAP_DISTANCE_PX = 40;
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -226,6 +226,27 @@ function fmtDateText(ms: number): string {
   return `北京时间 · 星期${WEEKDAY_CN[p.weekday]} · ${p.year}.${pad2(p.month)}.${pad2(p.day)}`;
 }
 
+function buildAgenda(items: ExamItem[], currentId: string | undefined, nowTs: number): ExamAgendaItem[] {
+  return getActiveExams(items).flatMap((item) => {
+    const start = parseZonedTime(item.startTime);
+    const end = parseZonedTime(item.endTime);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return [];
+    const day = getZonedParts(start, DISPLAY_TIME_ZONE);
+    return [
+      {
+        id: item.id,
+        name: item.name,
+        startHM: fmtHM(start),
+        endHM: fmtHM(end),
+        dayKey: `${day.year}-${pad2(day.month)}-${pad2(day.day)}`,
+        dayLabel: `${day.month}月${day.day}日 · 星期${WEEKDAY_CN[day.weekday]}`,
+        state: nowTs > end ? 'done' : nowTs >= start ? 'live' : 'upcoming',
+        focused: item.id === currentId,
+      },
+    ];
+  });
+}
+
 function computeUrgency(phase: ExamPhaseVM, remainingMs: number): Urgency {
   if (phase !== 'live') return 'normal';
   if (remainingMs <= 5 * 60000) return 'critical';
@@ -277,7 +298,14 @@ function BoundExamPage() {
     const initialization = getAppSettings().exam.initialization;
     return initialization.schoolFullName || initialization.schoolName || '';
   });
-  const [schoolLogo, setSchoolLogo] = useState<string>(() => getAppSettings().exam.initialization.schoolLogo ?? '');
+  const [schoolLogo, setSchoolLogo] = useState<string>(() => {
+    const initialization = getAppSettings().exam.initialization;
+    return resolveSchoolLogo(initialization, getDesign(designId).theme === 'light' ? 'light' : 'dark');
+  });
+  useEffect(() => {
+    const initialization = getAppSettings().exam.initialization;
+    setSchoolLogo(resolveSchoolLogo(initialization, getDesign(designId).theme === 'light' ? 'light' : 'dark'));
+  }, [designId]);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   /** 作者端系统公告窗口。 */
   const [announcementsOpen, setAnnouncementsOpen] = useState(false);
@@ -312,7 +340,6 @@ function BoundExamPage() {
       if (newAlerts) setAlerts(newAlerts);
       const initialization = getAppSettings().exam.initialization;
       setSchoolName(initialization.schoolFullName || initialization.schoolName || '');
-      setSchoolLogo(initialization.schoolLogo ?? '');
       const current = getAppSettings().exam;
       const assigned = resolveManagedDesign(
         current.designPolicy,
@@ -320,6 +347,8 @@ function BoundExamPage() {
         current.selectedClassId,
         getClassBindingInstanceId(),
       );
+      const previewDesign = assigned || designId;
+      setSchoolLogo(resolveSchoolLogo(initialization, getDesign(previewDesign).theme === 'light' ? 'light' : 'dark'));
       setManagedDesign(Boolean(assigned));
       if (assigned) setDesign(assigned);
     },
@@ -590,6 +619,7 @@ function BoundExamPage() {
     countdownText: fmtCountdown(raw.startToNowMs),
     nextName: raw.nextExam?.name ?? null,
     nextStartHM: raw.nextExam ? fmtHM(parseZonedTime(raw.nextExam.startTime)) : null,
+    agenda: buildAgenda(items, raw.currentExam?.id, nowTick),
     urgency: computeUrgency(raw.phase, raw.remainingMs),
     timeSynced: isTimeSyncReady(),
     online,
@@ -666,7 +696,6 @@ function BoundExamPage() {
   const { isFullscreen, enter: enterFullscreen, exit: exitFullscreen } = useFullscreen();
   const [fsHintOpen, setFsHintOpen] = useState(false);
   const [fsHintError, setFsHintError] = useState('');
-  const [endExitStage, setEndExitStage] = useState<'hidden' | 'dialog' | 'bar'>('hidden');
   const [endExitBarCollapsed, setEndExitBarCollapsed] = useState(false);
   const [guide, setGuide] = useState<{ point: Point; target: Rect } | null>(null);
   const [viewport, setViewport] = useState(() => ({
@@ -675,7 +704,6 @@ function BoundExamPage() {
   }));
   const [fullscreenExitHintOpen, setFullscreenExitHintOpen] = useState(false);
   const fullscreenExitHintTimer = useRef<number | null>(null);
-  const endedExitBtnRef = useRef<HTMLButtonElement | null>(null);
   const lastTapRef = useRef<{ at: number; x: number; y: number } | null>(null);
   const isMobile = useIsMobile();
   const [mobileNoticeDismissed, setMobileNoticeDismissed] = useState(false);
@@ -730,24 +758,12 @@ function BoundExamPage() {
     return () => window.clearTimeout(id);
   }, [fsHintOpen]);
 
-  // 考试结束 + 仍全屏：先弹中央 alertdialog，数秒后收缩为常驻提醒条，
-  // 提醒条一直保留到真正退出全屏（含 Esc / 系统手势，由 fullscreenchange 驱动）。
+  // 退出全屏或结束提醒过期时，重置提醒条的收起状态。
   useEffect(() => {
     if (!isFullscreen || !showEndedExit) {
-      setEndExitStage('hidden');
       setEndExitBarCollapsed(false);
-      return;
     }
-    setEndExitStage('dialog');
-    setEndExitBarCollapsed(false);
-    const id = window.setTimeout(() => setEndExitStage('bar'), ENDED_DIALOG_MS);
-    return () => window.clearTimeout(id);
   }, [isFullscreen, showEndedExit]);
-
-  // alertdialog 打开时自动聚焦退出按钮，键盘用户可以直接回车确认。
-  useEffect(() => {
-    if (endExitStage === 'dialog') endedExitBtnRef.current?.focus();
-  }, [endExitStage]);
 
   // ?autofs=1：同源 window.open 打开的场景由打开方保留用户手势，加载后立即尝试一次。
   useEffect(() => {
@@ -1035,36 +1051,8 @@ function BoundExamPage() {
           </div>
         </div>
       )}
-      {/* 考试结束 + 仍全屏：第一层中央高对比弹窗，自动聚焦退出按钮 */}
-      {isFullscreen && showEndedExit && endExitStage === 'dialog' && (
-        <div
-          className="exam-ended-dialog"
-          role="alertdialog"
-          aria-modal="true"
-          aria-labelledby="exam-ended-dialog-title"
-          aria-describedby="exam-ended-dialog-desc"
-        >
-          <p className="exam-ended-dialog__title" id="exam-ended-dialog-title">
-            本场考试已结束
-          </p>
-          <p className="exam-ended-dialog__desc" id="exam-ended-dialog-desc">
-            若画面仍全屏，请按 Esc 或 F11 退出。
-          </p>
-          <button
-            ref={endedExitBtnRef}
-            type="button"
-            className="exam-ended-dialog__btn"
-            onClick={() => {
-              void exitFullscreenWithBrowserGuidance().catch(() => {});
-            }}
-          >
-            <LogOut aria-hidden="true" />
-            退出全屏
-          </button>
-        </div>
-      )}
-      {/* 第二层：数秒后收缩为常驻提醒条，保留到真正退出全屏；关闭只收起、可重新展开 */}
-      {isFullscreen && showEndedExit && endExitStage === 'bar' && (
+      {/* 考试结束后直接显示提醒条；关闭只收起，可重新展开。 */}
+      {isFullscreen && showEndedExit && (
         <>
           {endExitBarCollapsed ? (
             <button
@@ -1077,26 +1065,23 @@ function BoundExamPage() {
               <LogOut aria-hidden="true" />
             </button>
           ) : (
-            <div className="exam-ended-exit" role="status">
-              <span className="exam-ended-exit__text">本场考试已结束</span>
-              <button
-                type="button"
-                className="exam-ended-exit__btn"
-                onClick={() => {
-                  void exitFullscreenWithBrowserGuidance().catch(() => {});
-                }}
-              >
-                <LogOut aria-hidden="true" />
-                退出全屏
-              </button>
-              <button
-                type="button"
-                className="exam-ended-exit__collapse"
-                aria-label="收起提醒"
-                onClick={() => setEndExitBarCollapsed(true)}
-              >
-                <X aria-hidden="true" />
-              </button>
+            <div className="exam-fs-hint" role="status">
+              <span className="exam-fs-hint__title">本场考试已结束</span>
+              <div className="exam-fs-hint__actions">
+                <button
+                  type="button"
+                  className="exam-fs-hint__go"
+                  onClick={() => {
+                    void exitFullscreenWithBrowserGuidance().catch(() => {});
+                  }}
+                >
+                  <LogOut aria-hidden="true" />
+                  退出全屏
+                </button>
+                <button type="button" onClick={() => setEndExitBarCollapsed(true)}>
+                  收起
+                </button>
+              </div>
             </div>
           )}
         </>

@@ -150,6 +150,46 @@ test('历史公告用紧凑卡（同网格里一屏放更多条）', async () =>
   assert.equal(compact.length, 2, '历史卡片都要带紧凑类');
 });
 
+test('公告按设置的最长秒数自动关闭，未设置的公告阻止自动关闭', async () => {
+  let closed = 0;
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const timers: Array<{ callback: () => void; delay: number }> = [];
+  globalThis.setTimeout = ((callback: TimerHandler, delay?: number) => {
+    timers.push({ callback: callback as () => void, delay: delay ?? 0 });
+    return 1 as unknown as NodeJS.Timeout;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = (() => undefined) as typeof clearTimeout;
+  try {
+    await render(
+      React.createElement(SchoolAnnouncementOverlay, {
+        open: true,
+        announcements: [announcement({ autoCloseSeconds: 2 }), announcement({ id: 'ann_2', autoCloseSeconds: 5 })],
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    );
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].delay, 5000);
+    timers[0].callback();
+    assert.equal(closed, 1);
+    await render(
+      React.createElement(SchoolAnnouncementOverlay, {
+        open: true,
+        announcements: [announcement({ level: 'urgent', autoCloseSeconds: 2 }), announcement({ id: 'old' })],
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    );
+    assert.equal(timers.length, 1, '未设置自动关闭的公告保持展示');
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
+});
+
 test('空态不占网格：没有公告时只有一条提示', async () => {
   const renderer = await render(
     React.createElement(SchoolAnnouncementOverlay, { open: true, announcements: [], onClose: () => undefined }),

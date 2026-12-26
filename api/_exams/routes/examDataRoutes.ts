@@ -1,6 +1,8 @@
 // 核心考试数据读写路由：初始化引导信息、带 ETag 的读取、乐观并发写入。
 // 从 api/exams.ts 拆分而来，逻辑与对外行为保持不变。
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { hashDeviceSecret, readDeviceCredential } from '../deviceCredentials.js';
+import { projectClassroomSnapshot, projectScopedSnapshot } from '../classroomSnapshot.js';
 import {
   acquireWriteSlotOrReject,
   database,
@@ -10,7 +12,7 @@ import {
   updatedAtIntegerOverflow,
 } from '../db.js';
 import { examPayload } from '../payload.js';
-import { examEtag, isCurrentSnapshotRequest, matchesIfNoneMatch } from '../../../src/shared/examContracts.js';
+import { examEtag, matchesIfNoneMatch } from '../../../src/shared/examContracts.js';
 import { examSnapshotDelta, parseSinceRevisions } from '../../../src/shared/examSnapshotDelta.js';
 import {
   EXAM_REVISION_DOMAINS,
@@ -19,7 +21,6 @@ import {
   parseExamRevisions,
   type ExamRevisionDomain,
 } from '../../../src/shared/examSaveDiff.js';
-import { isEdgeDeployment } from '../../_deployTarget.js';
 import {
   freezeArchivedMajors,
   isolateQuickMajorCreate,
@@ -37,9 +38,9 @@ import {
   type AdminActor,
   authSql,
   ensureGeneratedRecoveryKey,
+  hasPermission,
   isPasswordRequired,
   requireActor,
-  writeAudit,
 } from '../../_auth.js';
 
 export async function handleBootstrap(req: VercelRequest, res: VercelResponse, startedAt: number): Promise<void> {
@@ -59,11 +60,7 @@ export async function handleBootstrap(req: VercelRequest, res: VercelResponse, s
   const selectBootstrap = async (): Promise<ExamRow[]> =>
     (await sql`
       SELECT items, title, majors, active_major_id, alerts, weekly_plans, schedule_mode,
-             active_weekly_plan_id, active_weekly_plan_by_class, weekly_conflict_policy, grades, classes, initialization, design_policy, major_batch_presets, exam_metadata, lifecycle, revisions, updated_at,
-             (SELECT grade_id FROM device_instances WHERE instance_id = ${instanceId}) AS bound_grade_id,
-             (SELECT class_id FROM device_instances WHERE instance_id = ${instanceId}) AS bound_class_id,
-             (SELECT revoked FROM device_instances WHERE instance_id = ${instanceId}) AS binding_revoked,
-             (SELECT is_management FROM device_instances WHERE instance_id = ${instanceId}) AS binding_is_management
+             active_weekly_plan_id, active_weekly_plan_by_class, weekly_conflict_policy, grades, classes, initialization, design_policy, major_batch_presets, exam_metadata, lifecycle, revisions, updated_at
       FROM exam_data
       WHERE id = 1
     `) as unknown as ExamRow[];
@@ -76,23 +73,104 @@ export async function handleBootstrap(req: VercelRequest, res: VercelResponse, s
     rows = await selectBootstrap();
   }
   const row = rows[0] ?? {};
+  let payload = examPayload(row);
+  let binding = null;
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (credential) {
+    await ensureTableOnce();
+    const [device] = await sql`SELECT grade_id, class_id, is_management FROM device_instances
+      WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${hashDeviceSecret(credential)}`;
+    if (!device) {
+      res.status(401).json({ ok: false, error: 'Invalid device credential' });
+      return;
+    }
+    binding = {
+      gradeId: device.grade_id,
+      classId: device.class_id,
+      isManagement: device.is_management,
+      revoked: false,
+    };
+    if (!device.is_management) {
+      payload = projectClassroomSnapshot(
+        payload,
+        String(device.grade_id ?? ''),
+        String(device.class_id ?? ''),
+        instanceId,
+      );
+    } else {
+      payload = projectClassroomSnapshot(payload, '', '', instanceId);
+    }
+  } else {
+    // Bootstrap is also used before pairing; it may identify a device, but must not disclose school data.
+    payload = projectClassroomSnapshot(payload, '', '', instanceId);
+  }
   res.setHeader('Server-Timing', `app;dur=${Date.now() - startedAt}`);
-  const hasDeviceBinding = row.bound_class_id != null || row.binding_is_management === true;
-  res.status(200).json({
-    ...examPayload(row),
-    binding: hasDeviceBinding
-      ? {
-          gradeId: row.bound_grade_id ?? '',
-          classId: row.bound_class_id ?? '',
-          revoked: row.binding_revoked === true,
-          isManagement: row.binding_is_management === true,
-        }
-      : null,
-  });
+  res.status(200).json({ ...payload, binding });
   return;
 }
 
+export async function handleClassroomSnapshot(
+  req: VercelRequest,
+  res: VercelResponse,
+  startedAt: number,
+): Promise<void> {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (req.method !== 'GET') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  const instanceId = String(req.query?.instanceId ?? '')
+    .trim()
+    .slice(0, 128);
+  const credential = readDeviceCredential(req.headers.authorization);
+  if (!instanceId || !credential) {
+    res.status(401).json({ ok: false, error: 'Device authentication required' });
+    return;
+  }
+  const sql = database();
+  await ensureTableOnce();
+  const devices = (await sql`SELECT grade_id, class_id, is_management FROM device_instances
+    WHERE instance_id=${instanceId} AND revoked=FALSE AND device_credential_hash=${hashDeviceSecret(credential)}
+    LIMIT 1`) as unknown as Array<{ grade_id?: string | null; class_id?: string | null; is_management?: boolean }>;
+  const device = devices[0];
+  if (!device || device.is_management || !device.grade_id || !device.class_id) {
+    res.status(403).json({ ok: false, error: 'Device is not bound to a classroom' });
+    return;
+  }
+  const rows =
+    (await sql`SELECT items, title, majors, active_major_id, alerts, weekly_plans, schedule_mode, active_weekly_plan_id, active_weekly_plan_by_class, weekly_conflict_policy, grades, classes, initialization, design_policy, major_batch_presets, exam_metadata, lifecycle, revisions, updated_at FROM exam_data WHERE id=1`) as unknown as ExamRow[];
+  const payload = projectClassroomSnapshot(
+    examPayload(rows[0] ?? {}),
+    String(device.grade_id),
+    String(device.class_id),
+    instanceId,
+  );
+  res.setHeader('Server-Timing', `app;dur=${Date.now() - startedAt}`);
+  res.status(200).json(payload);
+}
+
 export async function handleExamDataGet(req: VercelRequest, res: VercelResponse, startedAt: number): Promise<void> {
+  const deviceCredential = readDeviceCredential(req.headers.authorization);
+  let deviceBinding: { instanceId: string; gradeId: string; classId: string } | null = null;
+  if (deviceCredential) {
+    const deviceSql = database();
+    await ensureTableOnce();
+    const devices = (await deviceSql`SELECT instance_id, grade_id, class_id FROM device_instances
+      WHERE device_credential_hash=${hashDeviceSecret(deviceCredential)} AND revoked=FALSE AND is_management=FALSE
+      LIMIT 1`) as unknown as Array<{ instance_id: string; grade_id: string | null; class_id: string | null }>;
+    const device = devices[0];
+    if (!device?.grade_id || !device.class_id) {
+      res.status(401).json({ ok: false, error: 'Invalid classroom device credential' });
+      return;
+    }
+    deviceBinding = { instanceId: device.instance_id, gradeId: device.grade_id, classId: device.class_id };
+  }
+  const actor = deviceBinding ? null : await requireActor(req, res);
+  if (!deviceBinding && !actor) return;
+  if (actor && actor.id !== 0 && !hasPermission(actor, 'major.read')) {
+    res.status(403).json({ ok: false, code: 'PERMISSION_DENIED', error: '当前账号没有查看考试数据的权限' });
+    return;
+  }
   const sql = database();
   // 已移除按实例内存缓存 GET 响应体的机制（原 getCache/GET_CACHE_MS）：
   // Vercel 上同一部署会有多个独立的“热”函数实例，写入只会让
@@ -115,17 +193,9 @@ export async function handleExamDataGet(req: VercelRequest, res: VercelResponse,
     versionRows = await selectUpdatedAt();
   }
   const currentVersion = versionRows[0]?.updated_at;
-  const edgeDeployment = isEdgeDeployment();
-  const snapshotRequest = String(req.query?.resource ?? '') === 'snapshot';
-  if (isCurrentSnapshotRequest({ edgeDeployment, requestedVersion: req.query?.v, currentVersion })) {
-    // 版本化快照（仅 Vercel）：URL 里带着版本号，数据变化后客户端会换用新 URL，
-    // 所以这一份内容可以交给边缘长期缓存，命中时既不进函数也不查 Neon。
-    // 不使用 ETag 协商：这里要的就是「边缘直接返回整份快照」。
-    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=86400, stale-while-revalidate=3600');
-  } else {
-    // 改造前的行为：只做 ETag 协商缓存。版本已过期的快照请求也落到这里，
-    // 并显式 no-store，避免把当前内容错误地缓存到旧版本 URL 下。
-    if (edgeDeployment && snapshotRequest) res.setHeader('Cache-Control', 'private, no-store');
+  // Authenticated snapshots must never enter a shared edge cache.
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!deviceBinding && actor?.id !== 0) {
     const etag = examEtag(currentVersion);
     res.setHeader('ETag', etag);
     // 用弱比较：反代 gzip 后会把强 ETag 改写成 W/ 形式，严格相等会让 304 永远不命中。
@@ -158,6 +228,26 @@ export async function handleExamDataGet(req: VercelRequest, res: VercelResponse,
     updated_at: 0,
   };
   const payload = examPayload(row);
+  if (deviceBinding || actor?.id === 0) {
+    const scope = deviceBinding ?? actor?.scopes.find((scope) => scope.type === 'class');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res
+      .status(200)
+      .json(
+        projectClassroomSnapshot(
+          payload,
+          scope?.gradeId ?? '',
+          scope?.classId ?? '',
+          deviceBinding?.instanceId ?? actor?.username ?? '',
+        ),
+      );
+    return;
+  }
+  if (actor && !actor.permissions.includes('*') && !actor.scopes.some((scope) => scope.type === 'all')) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.status(200).json(projectScopedSnapshot(payload, actor.scopes));
+    return;
+  }
   // 域级增量读：客户端带着「我手上各域的修订号」来时，只回真的变了的域。
   // 整份快照 ~135KB，改个提醒设置也要重下整份（线上实测 1.17s），这里用写路径同一把尺子收敛。
   const since = parseSinceRevisions(req.query?.since);
@@ -245,6 +335,42 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
     )
   )
     return;
+  if (
+    invalidField(
+      'publishMajorId',
+      (value) => typeof value === 'string' && value.trim().length <= 128,
+      'must be a string',
+    )
+  )
+    return;
+  const publishMajorId = typeof requestBody.publishMajorId === 'string' ? requestBody.publishMajorId.trim() : '';
+  const publishAt = publishMajorId ? Date.now() : 0;
+  if (publishMajorId) {
+    const submittedMajors = Array.isArray(requestBody.majors) ? requestBody.majors : [];
+    if (!submittedMajors.some((major) => String((major as Record<string, unknown>)?.id ?? '') === publishMajorId)) {
+      res.status(400).json({ ok: false, error: 'publishMajorId must reference a submitted major exam' });
+      return;
+    }
+    if (actor && !hasPermission(actor, 'major.edit')) {
+      res.status(403).json({ ok: false, code: 'PERMISSION_DENIED', error: '当前账号没有发布大型考试的权限' });
+      return;
+    }
+  }
+  const attachPublishTimestamp = (body: Record<string, unknown>): Record<string, unknown> => {
+    if (!publishMajorId || !Array.isArray(body.majors)) return body;
+    return {
+      ...body,
+      majors: body.majors.map((raw) => {
+        const major =
+          raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : raw;
+        return major &&
+          typeof major === 'object' &&
+          String((major as Record<string, unknown>).id ?? '') === publishMajorId
+          ? { ...(major as Record<string, unknown>), publishedAt: publishAt }
+          : major;
+      }),
+    };
+  };
   // 快速考试走本地优先保存管道，没有显式动作；这里留下旧 majors 以便保存后补记生命周期转换。
   let priorMajors: unknown = null;
   let currentPayload: ReturnType<typeof examPayload> | null = null;
@@ -320,11 +446,14 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
       // 运行期字段（暂停/延长/发布/结束/归档…）是服务端后台动作写的，客户端整份保存不能覆盖：
       // 否则一次普通编辑就会把它们抹掉，教室端（读权威快照）永远看不到这些更改。
       // 放在权限校验之后：权限判定看的是客户端意图，不该被这次存储层修正影响。
-      req.body = Array.isArray(sanitized.majors)
-        ? { ...sanitized, majors: preserveServerLifecycleFields(currentPayload!.majors, sanitized.majors) }
-        : sanitized;
+      req.body = attachPublishTimestamp(
+        Array.isArray(sanitized.majors)
+          ? { ...sanitized, majors: preserveServerLifecycleFields(currentPayload!.majors, sanitized.majors) }
+          : sanitized,
+      );
     }
   }
+  if (publishMajorId && !actor) req.body = attachPublishTimestamp((req.body ?? {}) as Record<string, unknown>);
   const {
     items,
     title,
@@ -453,6 +582,9 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
   const runUpdate = async (): Promise<UpdatedRow[]> => {
     const results = await sql.transaction((transaction) => [
       transaction`
+      WITH prior AS (SELECT id AS prior_id, revisions AS prior_revisions, majors AS prior_majors,
+        weekly_plans AS prior_weekly_plans, grades AS prior_grades, classes AS prior_classes
+        FROM exam_data WHERE id = 1 FOR UPDATE), updated AS (
       UPDATE exam_data
       SET items = CASE WHEN ${hasItems}::boolean THEN ${itemsJson}::jsonb ELSE items END,
           title = CASE WHEN ${hasTitle}::boolean THEN ${titleText} ELSE title END,
@@ -467,7 +599,12 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
           grades = COALESCE(${gradesJson}::jsonb, grades),
           classes = COALESCE(${classesJson}::jsonb, classes),
           initialization = COALESCE(${initializationJson}::jsonb, initialization),
-          exam_metadata = COALESCE(${metadata && typeof metadata === 'object' ? JSON.stringify(metadata) : null}::jsonb, exam_metadata),
+          exam_metadata = CASE WHEN ${metadata && typeof metadata === 'object' ? JSON.stringify(metadata) : null}::jsonb IS NULL THEN exam_metadata
+            ELSE (${metadata && typeof metadata === 'object' ? JSON.stringify(metadata) : null}::jsonb - 'devicePairingCodesEnabled' - 'devicePairingCodeMinutes' - 'devicePairingAllowReplacement' - 'deviceBindingAllowReplacement')
+              || jsonb_build_object('devicePairingCodesEnabled', COALESCE(exam_metadata->'devicePairingCodesEnabled', 'false'::jsonb),
+                'devicePairingCodeMinutes', COALESCE(exam_metadata->'devicePairingCodeMinutes', '10'::jsonb),
+                'devicePairingAllowReplacement', COALESCE(exam_metadata->'devicePairingAllowReplacement', 'false'::jsonb),
+                'deviceBindingAllowReplacement', COALESCE(exam_metadata->'deviceBindingAllowReplacement', 'false'::jsonb)) END,
           lifecycle = COALESCE(${lifecycle && typeof lifecycle === 'object' ? JSON.stringify(lifecycle) : null}::jsonb, lifecycle),
           weekly_conflict_policy = COALESCE(${weeklyConflictPolicyJson}::jsonb, weekly_conflict_policy),
           -- 域级修订号：只有该域的列真的变了才 +1（IS DISTINCT FROM 读的是本语句更新前的旧值）。
@@ -504,7 +641,8 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
           updated_at = GREATEST(${updatedAt}::BIGINT, updated_at + 1)
       -- 携带 baseRevisions 时按域判定并发（只看本次要写的域），否则沿用整行版本比较。
       -- 显式 BIGINT：毫秒级 baseUpdatedAt 不能在与字面量 0 比较时被 PostgreSQL 推断为 INTEGER。
-      WHERE id = 1 AND CASE WHEN ${usesRevisions}::boolean THEN (
+      FROM prior
+      WHERE id = prior.prior_id AND CASE WHEN ${usesRevisions}::boolean THEN (
               (NOT ${guardsRevisionDomain('major')}::boolean OR COALESCE((revisions->>'major')::bigint, 0) = ${baseRevisionOf('major')}::bigint)
           AND (NOT ${guardsRevisionDomain('alerts')}::boolean OR COALESCE((revisions->>'alerts')::bigint, 0) = ${baseRevisionOf('alerts')}::bigint)
           AND (NOT ${guardsRevisionDomain('weekly')}::boolean OR COALESCE((revisions->>'weekly')::bigint, 0) = ${baseRevisionOf('weekly')}::bigint)
@@ -513,7 +651,63 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
           AND (NOT ${guardsRevisionDomain('classes')}::boolean OR COALESCE((revisions->>'classes')::bigint, 0) = ${baseRevisionOf('classes')}::bigint)
           AND (NOT ${guardsRevisionDomain('initialization')}::boolean OR COALESCE((revisions->>'initialization')::bigint, 0) = ${baseRevisionOf('initialization')}::bigint)
         ) ELSE (${expectedVersion}::BIGINT <= 0 OR updated_at = ${expectedVersion}::BIGINT) END
-      RETURNING updated_at, revisions
+      RETURNING updated_at, revisions, prior.prior_revisions, prior.prior_majors,
+        prior.prior_weekly_plans, prior.prior_grades, prior.prior_classes,
+        majors, weekly_plans, grades, classes
+      ), audit_insert AS (
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${actor?.id ?? null}, ${actor?.username ?? ''}, 'exam-data.update', 'exam_data', '1',
+          jsonb_build_object('updatedAt', updated.updated_at), 'success', ${updatedAt} FROM updated
+      ), domains AS (
+        SELECT u.updated_at, u.revisions, d.*
+        FROM updated u CROSS JOIN LATERAL (VALUES
+          ('major', 'exam-data.major.update', 'exam_record', 'exam-data.major', u.prior_majors, CASE WHEN ${hasMajors} THEN u.majors ELSE NULL END),
+          ('weekly', 'exam-data.weekly.update', 'weekly_plan', 'exam-data.weekly', u.prior_weekly_plans, CASE WHEN ${hasWeeklyPlans} THEN u.weekly_plans ELSE NULL END),
+          ('grades', 'exam-data.grades.update', 'grade', 'exam-data.grade', u.prior_grades, CASE WHEN ${hasGrades} THEN u.grades ELSE NULL END),
+          ('classes', 'exam-data.classes.update', 'class', 'exam-data.class', u.prior_classes, CASE WHEN ${hasClasses} THEN u.classes ELSE NULL END),
+          ('alerts', 'exam-data.alerts.update', NULL, NULL, NULL::jsonb, NULL::jsonb),
+          ('schedule', 'exam-data.schedule.update', NULL, NULL, NULL::jsonb, NULL::jsonb),
+          ('initialization', 'exam-data.initialization.update', NULL, NULL, NULL::jsonb, NULL::jsonb)
+        ) AS d(domain, fallback_action, resource_type, action_prefix, old_rows, new_rows)
+        WHERE ${actor != null} AND COALESCE((u.revisions->>d.domain)::bigint, 0) > COALESCE((u.prior_revisions->>d.domain)::bigint, 0)
+      ), valid_domains AS (
+        SELECT d.*, jsonb_typeof(old_rows) = 'array' AND jsonb_typeof(new_rows) = 'array'
+          AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(old_rows) = 'array' THEN old_rows ELSE '[]'::jsonb END
+              || CASE WHEN jsonb_typeof(new_rows) = 'array' THEN new_rows ELSE '[]'::jsonb END) AS e(item)
+            WHERE jsonb_typeof(item) <> 'object' OR jsonb_typeof(item->'id') IS DISTINCT FROM 'string' OR item->>'id' = ''
+          ) AS valid FROM domains d
+      ), object_events AS (
+        SELECT d.domain, d.resource_type, d.action_prefix, d.updated_at, d.revisions,
+          COALESCE(n.id, o.id) AS resource_id, o.item AS old_item, n.item AS new_item,
+          CASE WHEN o.id IS NULL THEN 'create' WHEN n.id IS NULL THEN 'delete' ELSE 'edit' END AS operation
+        FROM valid_domains d CROSS JOIN LATERAL (
+          SELECT old_objects.id AS old_id, old_objects.item AS old_item, new_objects.id AS new_id, new_objects.item AS new_item
+          FROM (SELECT DISTINCT ON (item->>'id') item->>'id' AS id, item FROM jsonb_array_elements(CASE WHEN d.valid THEN d.old_rows ELSE '[]'::jsonb END) WITH ORDINALITY e(item, ord) ORDER BY item->>'id', ord DESC) old_objects
+          FULL JOIN (SELECT DISTINCT ON (item->>'id') item->>'id' AS id, item FROM jsonb_array_elements(CASE WHEN d.valid THEN d.new_rows ELSE '[]'::jsonb END) WITH ORDINALITY e(item, ord) ORDER BY item->>'id', ord DESC) new_objects ON old_objects.id = new_objects.id
+        ) pairs
+        CROSS JOIN LATERAL (SELECT pairs.old_id AS id, pairs.old_item AS item) o
+        CROSS JOIN LATERAL (SELECT pairs.new_id AS id, pairs.new_item AS item) n
+        WHERE d.valid AND o.item IS DISTINCT FROM n.item
+      ), detail_audit AS (
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${actor?.id ?? null}::bigint, ${actor?.username ?? ''}::text, action_prefix || '.' || operation, resource_type, resource_id,
+          jsonb_strip_nulls(jsonb_build_object('updatedAt', updated_at, 'revision', COALESCE((revisions->>domain)::bigint, 0),
+            'oldName', CASE WHEN jsonb_typeof(old_item->'name') = 'string' AND length(old_item->>'name') <= 120 THEN old_item->>'name' END,
+            'newName', CASE WHEN jsonb_typeof(new_item->'name') = 'string' AND length(new_item->>'name') <= 120 THEN new_item->>'name' END,
+            'oldEnabled', CASE WHEN jsonb_typeof(old_item->'enabled') = 'boolean' THEN old_item->'enabled' END,
+            'newEnabled', CASE WHEN jsonb_typeof(new_item->'enabled') = 'boolean' THEN new_item->'enabled' END)), 'success', ${updatedAt}::bigint FROM object_events
+        UNION ALL
+        SELECT ${actor?.id ?? null}::bigint, ${actor?.username ?? ''}::text, d.fallback_action, 'exam_data', '1',
+          jsonb_build_object('updatedAt', d.updated_at, 'revision', COALESCE((d.revisions->>d.domain)::bigint, 0)), 'success', ${updatedAt}::bigint
+        FROM valid_domains d WHERE NOT EXISTS (SELECT 1 FROM object_events e WHERE e.domain = d.domain)
+      ), publish_audit AS (
+        INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, result, created_at)
+        SELECT ${actor?.id ?? null}::bigint, ${actor?.username ?? ''}::text, 'exam.record.publish', 'exam_record', ${publishMajorId},
+          jsonb_build_object('updatedAt', updated.updated_at, 'combinedWithSnapshot', true), 'success', ${updatedAt}::bigint
+        FROM updated
+        WHERE ${Boolean(publishMajorId)}
+      ) SELECT updated_at, revisions, prior_revisions, prior_majors, prior_weekly_plans, prior_grades, prior_classes FROM updated
     `,
       projectCurrentExamRecords(transaction),
     ]);
@@ -591,10 +785,6 @@ export async function handleExamDataPost(req: VercelRequest, res: VercelResponse
       ),
     );
   }
-  if (actor)
-    await writeAudit(actor, 'exam-data.update', 'exam_data', '1', {
-      updatedAt: persistedUpdatedAt,
-    });
   res.setHeader('Server-Timing', `app;dur=${Date.now() - startedAt}`);
   res.status(200).json({
     ok: true,

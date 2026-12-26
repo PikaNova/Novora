@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createHash, randomUUID } from 'node:crypto';
-import { database, ensureTableOnce } from './_exams/db.js';
+import { database } from './_db/client.js';
+import { ensureTableOnce } from './_exams/db.js';
 import { requireActor, writeAudit } from './_auth.js';
 import { handleRuntimeLogs } from './_runtimeLogs/handler.js';
 import {
@@ -220,7 +221,7 @@ async function handleSend(req: VercelRequest, res: VercelResponse): Promise<void
     fromTs,
     toTs,
     status: sent.ok ? 'sent' : 'failed',
-  });
+  }, '', '', sent.ok ? 'success' : 'failed');
   res
     .status(202)
     .json({ ok: true, bundleId, status: sent.ok ? 'sent' : 'failed', detail: sent.ok ? undefined : sent.detail });

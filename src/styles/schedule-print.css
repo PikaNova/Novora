@@ -115,7 +115,7 @@
   width: 15mm;
   height: 15mm;
   border-radius: 3mm;
-  object-fit: cover;
+  object-fit: contain;
 }
 .schedule-sheet__head span {
   color: #53616c;

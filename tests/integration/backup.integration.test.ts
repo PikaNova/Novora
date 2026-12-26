@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateUser, authSql, getActor } from '../../api/_auth.js';
+import { createDeviceCredential, hashDeviceSecret } from '../../api/_exams/deviceCredentials.js';
 import { pack, unpack } from '../../api/_backup/format.js';
+import { backupEncryptionKey, encryptBackup, decryptBackup } from '../../api/_backup/crypto.js';
+import { backupKeyStatus } from '../../api/_backup/keyStore.js';
 import {
   applyRestore,
   backupStatus,
@@ -61,15 +64,66 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
   const folder = await mkdtemp(join(tmpdir(), 'novora-backup-integration-'));
   delete process.env.VERCEL;
   delete process.env.NOVORA_BACKUP_MODE;
+  delete process.env.BACKUP_ENCRYPTION_KEY;
   process.env.BACKUP_STORAGE_DIR = folder;
   process.env.BACKUP_WORKER_ENABLED = '1';
   const sql = authSql();
   try {
     await ensureBackupTables();
     await sql`UPDATE app_backup_settings SET lease_until=0,restore_until=0,enabled=FALSE WHERE id=1`;
-    await sql`TRUNCATE app_backup_runs,app_backup_uploads,app_audit_logs,app_user_scopes,app_users,app_auth,exam_announcement_images,exam_records RESTART IDENTITY CASCADE`;
+    await sql`TRUNCATE app_backup_runs,app_backup_uploads,app_audit_logs,app_user_scopes,app_users,app_auth,
+      device_pairing_codes,device_instances,exam_announcement_images,exam_records RESTART IDENTITY CASCADE`;
     const login = await authenticateUser('admin', process.env.ADMIN_PASSWORD ?? '');
     assert.ok(login, 'disposable database must bootstrap the test administrator');
+    await backupKeyStatus();
+    await sql`DELETE FROM app_backup_keys`;
+    await sql`UPDATE app_backup_key_settings SET active_key_id='' WHERE id=1`;
+    const emptyStatus = await call(login.token);
+    assert.equal((emptyStatus.body.backupKey as { source: string }).source, 'missing');
+    const generatedResponse = await call(login.token, 'POST', { action: 'key-generate' });
+    assert.equal(generatedResponse.status, 200);
+    const firstKeyFile = String(generatedResponse.body.content);
+    const firstKey = JSON.parse(firstKeyFile) as { format: string; id: string; key: string };
+    assert.equal(firstKey.format, 'novora-backup-key-v1');
+    assert.match(firstKey.key, /^[a-f0-9]{64}$/);
+    assert.equal(firstKey.id, createHash('sha256').update(Buffer.from(firstKey.key, 'hex')).digest('hex').slice(0, 24));
+    const repeated = await call(login.token, 'POST', { action: 'key-generate' });
+    assert.equal((JSON.parse(String(repeated.body.content)) as { key: string }).key, firstKey.key);
+    const encrypted = await encryptBackup('key lifecycle test');
+    assert.equal(JSON.parse(encrypted).keyId, firstKey.id);
+    assert.equal(await decryptBackup(encrypted), 'key lifecycle test');
+    await sql`DELETE FROM app_backup_keys`;
+    await sql`UPDATE app_backup_key_settings SET active_key_id='' WHERE id=1`;
+    const migrated = await call(login.token, 'POST', { action: 'key-import', content: firstKeyFile });
+    assert.equal(migrated.status, 200);
+    assert.deepEqual(await backupKeyStatus(), { ready: true, source: 'managed' });
+    assert.equal(await decryptBackup(encrypted), 'key lifecycle test');
+    const extraKey = randomBytes(32);
+    const extraKeyId = createHash('sha256').update(extraKey).digest('hex').slice(0, 24);
+    const imported = await call(login.token, 'POST', {
+      action: 'key-import',
+      content: JSON.stringify({ format: 'novora-backup-key-v1', id: extraKeyId, key: extraKey.toString('hex') }),
+    });
+    assert.equal(imported.status, 200);
+    assert.equal((await backupEncryptionKey(extraKeyId)).key.toString('hex'), extraKey.toString('hex'));
+    const keyringContent = String((await call(login.token, 'POST', { action: 'key-export' })).body.content);
+    const keyring = JSON.parse(keyringContent) as { format: string; keys: Array<{ id: string; key: string }> };
+    assert.equal(keyring.format, 'novora-backup-keyring-v1');
+    assert.deepEqual(keyring.keys.map((entry) => entry.id).sort(), [firstKey.id, extraKeyId].sort());
+    await sql`DELETE FROM app_backup_keys`;
+    await sql`UPDATE app_backup_key_settings SET active_key_id='' WHERE id=1`;
+    const importedKeyring = await call(login.token, 'POST', { action: 'key-import', content: keyringContent });
+    assert.equal(importedKeyring.status, 200);
+    assert.equal((await backupEncryptionKey(firstKey.id)).key.toString('hex'), firstKey.key);
+    assert.equal((await backupEncryptionKey(extraKeyId)).key.toString('hex'), extraKey.toString('hex'));
+    assert.equal(await decryptBackup(encrypted), 'key lifecycle test');
+    process.env.BACKUP_ENCRYPTION_KEY = 'a'.repeat(64);
+    assert.equal((await backupEncryptionKey()).key.toString('hex'), 'a'.repeat(64));
+    delete process.env.BACKUP_ENCRYPTION_KEY;
+    const deviceCredential = createDeviceCredential();
+    await sql`INSERT INTO device_instances(instance_id,grade_id,class_id,revoked,is_management,
+      device_credential_hash,updated_at)
+      VALUES('backup-restore-device','backup-grade','backup-class',FALSE,FALSE,${hashDeviceSecret(deviceCredential)},${Date.now()})`;
     await sql`UPDATE exam_data SET title='备份学校',revisions='{"school":1}'::jsonb WHERE id=1`;
     const image = Buffer.from([0, 255, 128, 10, 13, 0, 42]);
     await sql`INSERT INTO exam_announcement_images(filename,mime_type,data,size_bytes,created_at) VALUES('中文.png','image/png',${image},${image.length},${Date.now()})`;
@@ -172,6 +226,7 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
           /事务已回滚/,
         );
         assert.equal((await sql`SELECT title FROM exam_data WHERE id=1`)[0].title, '恢复前数据');
+        assert.equal(Number((await sql`SELECT COUNT(*) AS count FROM app_audit_logs WHERE action='backup.restore'`)[0].count), 0);
         assert.deepEqual(
           (await sql`SELECT token_secret,session_secret,token_version FROM app_auth WHERE id=1`)[0],
           secrets,
@@ -188,6 +243,11 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
       'successful restore replaces data, keeps encryption secret, invalidates sessions and advances sequences',
       async () => {
         const oldSecret = (await sql`SELECT token_secret FROM app_auth WHERE id=1`)[0].token_secret;
+        const expectedCredentialHash = hashDeviceSecret(deviceCredential);
+        await sql`INSERT INTO device_pairing_codes(code_hash,grade_id,class_id,created_by,created_at,expires_at)
+          VALUES('restore-clears-pairing-code','backup-grade','backup-class',${login.actor.id},${Date.now()},${Date.now() + 60_000})`;
+        await sql`UPDATE device_instances SET revoked=TRUE,device_credential_hash='rotated-after-backup'
+          WHERE instance_id='backup-restore-device'`;
         await sql`UPDATE exam_announcement_images SET data=${Buffer.from('changed')}`;
         await sql`SELECT setval('app_users_id_seq',1000,true)`;
         const preview = await previewBackup(login.actor.id, { id: manual });
@@ -200,9 +260,23 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
           confirm: 'RESTORE',
         });
         assert.equal(response.status, 200, JSON.stringify(response.body));
+        const audit = await sql`SELECT username, resource_id FROM app_audit_logs WHERE action='backup.restore'`;
+        assert.equal(audit.length, 1);
+        assert.equal(audit[0].username, 'admin');
+        assert.equal(audit[0].resource_id, manual);
         assert.equal((await sql`SELECT title FROM exam_data WHERE id=1`)[0].title, '备份学校');
         assert.deepEqual((await sql`SELECT data FROM exam_announcement_images`)[0].data, image);
         assert.equal((await sql`SELECT token_secret FROM app_auth WHERE id=1`)[0].token_secret, oldSecret);
+        assert.deepEqual(
+          (await sql`SELECT revoked,device_credential_hash FROM device_instances WHERE instance_id='backup-restore-device'`)[0],
+          { revoked: false, device_credential_hash: expectedCredentialHash },
+          'restore must preserve the enrolled credential hash and binding from the backup',
+        );
+        assert.equal(
+          Number((await sql`SELECT COUNT(*)::int AS count FROM device_pairing_codes WHERE code_hash='restore-clears-pairing-code'`)[0].count),
+          0,
+          'restore must discard unconsumed pairing codes',
+        );
         assert.equal(await getActor(login.token), null);
         assert.equal((await call(login.token)).status, 401);
         await sql`UPDATE app_backup_settings SET restore_until=0 WHERE id=1`;
@@ -238,7 +312,13 @@ test('backup integration: persisted downloads, scheduling, guards and transactio
       () => undefined,
     );
     await rm(folder, { recursive: true, force: true });
-    for (const key of ['BACKUP_STORAGE_DIR', 'BACKUP_WORKER_ENABLED', 'VERCEL', 'NOVORA_BACKUP_MODE']) {
+    for (const key of [
+      'BACKUP_STORAGE_DIR',
+      'BACKUP_WORKER_ENABLED',
+      'VERCEL',
+      'NOVORA_BACKUP_MODE',
+      'BACKUP_ENCRYPTION_KEY',
+    ]) {
       if (originalEnv[key] === undefined) delete process.env[key];
       else process.env[key] = originalEnv[key];
     }

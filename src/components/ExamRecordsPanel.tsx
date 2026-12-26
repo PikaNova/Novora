@@ -12,9 +12,11 @@ import { CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Plus, Search }
 import type { SchoolClass, SchoolGrade } from '../types/school';
 import type { MajorExam } from '../types';
 import type { ExamRecordDisplayStatus } from '../shared/examRecordContracts.js';
+import Skeleton from './Skeleton';
 import {
   fetchExamRecord,
   fetchExamRecords,
+  type ExamRecordListQuery,
   type ExamRecordListEntry,
   type ExamRecordPreset,
 } from '../services/examRecords';
@@ -270,39 +272,75 @@ export default function ExamRecordsPanel({
 
   // 「考试安排」的时间窗：今天 / 明天 / 本周 / 未来两周 / 全部。
   const window = useMemo(() => resolveScheduleWindow(scheduleWindow, now), [scheduleWindow, now]);
-  // 日程轴与班级网格共用同一套取数与行模型（时间窗、草稿、冲突），只有呈现方式不同。
+  // 日程轴与班级网格共享完整状态；表格按同一时间窗读取已发布考试。
   const boardActive = preset === 'schedule' && viewMode !== 'exam';
   const boardTimeline = preset === 'schedule' && viewMode === 'timeline';
+  const tableSchedule = preset === 'schedule' && viewMode === 'exam';
+  const tableWindow = useMemo(
+    () =>
+      tableSchedule
+        ? {
+            from: window.from ?? parseZonedTime(`${window.dayKey}T00:00:00`),
+            to: window.to ?? parseZonedTime(`${addDaysToDateKey(window.dayKey, window.daysForward)}T00:00:00`),
+          }
+        : null,
+    [tableSchedule, window.dayKey, window.daysForward, window.from, window.to],
+  );
+
+  const recordsQuery = useMemo<ExamRecordListQuery>(
+    () => ({
+      page: boardActive ? 1 : page,
+      pageSize: boardActive ? 100 : pageSize,
+      preset: boardActive || tableSchedule ? undefined : preset,
+      status: tableSchedule ? 'published' : undefined,
+      includeOngoing: tableSchedule,
+      includeArchived: boardActive ? true : preset === 'history' && showArchived,
+      q: query.trim() || undefined,
+      gradeId: gradeId || undefined,
+      classIds: gradeId ? classIdsByGrade.get(gradeId) : undefined,
+      source: source || undefined,
+      createdBy: createdBy.trim() || undefined,
+      ...(boardActive && window.from && window.to
+        ? { from: window.from, to: window.to, includeUnscheduled: true }
+        : tableWindow
+          ? { ...tableWindow, includeUnscheduled: true }
+          : {}),
+    }),
+    [
+      boardActive,
+      tableSchedule,
+      tableWindow,
+      classIdsByGrade,
+      createdBy,
+      gradeId,
+      page,
+      pageSize,
+      preset,
+      query,
+      showArchived,
+      source,
+      window.from,
+      window.to,
+    ],
+  );
+  const recordsQueryKey = JSON.stringify(recordsQuery);
 
   const requestSeqRef = useRef(0);
+  // Keep rows from a prior view/filter out of the next result while its query is loading.
+  const [loadedRecordsQueryKey, setLoadedRecordsQueryKey] = useState('');
+  const recordsMatchCurrentQuery = loadedRecordsQueryKey === recordsQueryKey;
 
   const loadRecords = useCallback(async () => {
     const seq = ++requestSeqRef.current;
     setLoading(true);
     setError('');
     try {
-      const result = await fetchExamRecords({
-        // 日程轴按时间窗一次取全：窗口内不再分页，避免同一个日期分组被切到两页。
-        page: boardActive ? 1 : page,
-        pageSize: boardActive ? 100 : pageSize,
-        // 日程轴 / 班级网格的行来自本地快照，状态要按记录层的最新生命周期给：板块预设会把
-        // 已结束、已归档的记录挡在返回之外，只按计划时间猜就会把刚归档的考试显示成「进行中」。
-        // 所以这里只按时间窗取数、不套预设，让暂停 / 延长 / 结束 / 归档都能落到行状态上。
-        preset: boardActive ? undefined : preset,
-        includeArchived: boardActive ? true : preset === 'history' && showArchived,
-        q: query.trim() || undefined,
-        gradeId: gradeId || undefined,
-        classIds: gradeId ? classIdsByGrade.get(gradeId) : undefined,
-        source: source || undefined,
-        createdBy: createdBy.trim() || undefined,
-        ...(boardActive && window.from && window.to
-          ? { from: window.from, to: window.to, includeUnscheduled: true }
-          : {}),
-      });
+      const result = await fetchExamRecords(recordsQuery);
       if (seq !== requestSeqRef.current) return;
       setRecords(result.data);
       setTotal(result.total);
       setTotalPages(result.totalPages);
+      setLoadedRecordsQueryKey(recordsQueryKey);
     } catch (caught) {
       if (seq !== requestSeqRef.current) return;
       // 刷新失败保留上一批数据：清空会让整张列表消失再回来（列表与文案都由这些状态驱动）。
@@ -310,20 +348,7 @@ export default function ExamRecordsPanel({
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
     }
-  }, [
-    boardActive,
-    classIdsByGrade,
-    createdBy,
-    gradeId,
-    page,
-    pageSize,
-    preset,
-    query,
-    showArchived,
-    source,
-    window.from,
-    window.to,
-  ]);
+  }, [recordsQuery, recordsQueryKey]);
 
   useEffect(() => {
     void loadRecords();
@@ -495,10 +520,10 @@ export default function ExamRecordsPanel({
             grades,
             classes,
             now,
-            rowFilter: makeScheduleRowFilter({ query, gradeId, classGradeIds }),
+            rowFilter: makeScheduleRowFilter({ query, gradeId, source, createdBy, classGradeIds }),
           })
         : null,
-    [boardActive, collected, drafts, records, grades, classes, query, gradeId, classGradeIds, now],
+    [boardActive, collected, drafts, records, grades, classes, query, gradeId, source, createdBy, classGradeIds, now],
   );
 
   /** 班级网格的日期列（最多 7 天）与列头文案。 */
@@ -975,11 +1000,12 @@ export default function ExamRecordsPanel({
       ) : (
         <>
           {error && <div className="exam-records-feedback is-error">{error}</div>}
-          {/* 刷新时保留上一批数据：只有「第一次加载、手上还没有任何行」才用占位替换列表。
-              否则关闭创建向导 / 点刷新都会让列表瞬间变空（巡检 P1-1：用户以为考试没了）。 */}
-          {loading && records.length === 0 ? (
-            <div className="exam-records-feedback">正在读取考试记录…</div>
-          ) : records.length === 0 ? (
+          {/* 同一查询刷新时保留已有行；切换视图或筛选后先等新口径结果，避免旧行短暂冒充当前结果。 */}
+          {loading && (!recordsMatchCurrentQuery || records.length === 0) ? (
+            <div className="exam-records-feedback" role="status" aria-label="考试记录加载中">
+              <Skeleton variant="table" rows={6} columns={6} />
+            </div>
+          ) : !recordsMatchCurrentQuery ? null : records.length === 0 ? (
             <div className="exam-records-empty">
               <ClipboardList size={30} aria-hidden="true" />
               <strong>{copy.empty}</strong>
@@ -1142,7 +1168,7 @@ export default function ExamRecordsPanel({
           </button>
           {draftsOpen &&
             (draftsLoading ? (
-              <p className="exam-records-drafts__hint">正在读取草稿…</p>
+              <Skeleton variant="list" rows={3} />
             ) : drafts.length === 0 ? (
               <p className="exam-records-drafts__hint">没有草稿。复制一场考试生成的副本会先落在这里。</p>
             ) : (
@@ -1191,7 +1217,9 @@ export default function ExamRecordsPanel({
       */}
       {!boardActive && (
         <footer className="exam-records-pagination">
-          <span>共 {total} 场</span>
+          <span>
+            {recordsMatchCurrentQuery ? `共 ${total} 场` : error && !loading ? '列表暂不可用' : '正在加载考试…'}
+          </span>
           <label className="exam-records-pagination__size">
             <span>每页</span>
             <InlineSelect
@@ -1219,7 +1247,7 @@ export default function ExamRecordsPanel({
             >
               <ChevronLeft size={16} aria-hidden="true" />
             </button>
-            <strong>{totalPages ? `${page} / ${totalPages}` : '1 / 1'}</strong>
+            <strong>{recordsMatchCurrentQuery && totalPages ? `${page} / ${totalPages}` : '1 / 1'}</strong>
             <button
               className="admin-btn admin-btn--ghost"
               type="button"

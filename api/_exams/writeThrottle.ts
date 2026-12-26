@@ -2,6 +2,7 @@ const WRITE_ACTIONS = new Set([
   '',
   'initialize',
   'device-binding',
+  'device-pair',
   'managed-device-setup',
   'device-role-update',
   'device-command',

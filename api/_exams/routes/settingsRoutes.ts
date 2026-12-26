@@ -3,7 +3,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { acquireWriteSlotOrReject, database, ensureTableOnce, missingRelation } from '../db.js';
 import { allScope } from '../permissions.js';
-import { type AdminActor, isPasswordRequired, requireActor, writeAudit } from '../../_auth.js';
+import { type AdminActor, isPasswordRequired, requireActor, writeAudit, writeAuditTx } from '../../_auth.js';
+import { readPairingSettings, MIN_PAIRING_MINUTES, MAX_PAIRING_MINUTES } from '../../../src/shared/devicePairing.js';
 
 export type DesignPolicyRule = {
   id: string;
@@ -11,6 +12,76 @@ export type DesignPolicyRule = {
   scopeId: string;
   designId: string;
 };
+
+export async function handleDevicePairingSettings(req: VercelRequest, res: VercelResponse): Promise<void> {
+  const permission = req.method === 'GET' ? 'settings.read' : 'settings.edit';
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  const actor = req.method === 'POST' ? await requireActor(req, res, permission) : null;
+  if (req.method === 'POST' && !actor) return;
+  const sql = database();
+  await ensureTableOnce();
+  if (req.method === 'GET') {
+    const rows = (await sql`SELECT exam_metadata FROM exam_data WHERE id=1`) as unknown as Array<{
+      exam_metadata?: unknown;
+    }>;
+    const metadata = rows[0]?.exam_metadata;
+    res.status(200).json({
+      ok: true,
+      ...readPairingSettings(metadata),
+    });
+    return;
+  }
+  const enabled = req.body?.enabled;
+  const minutes = req.body?.expiresInMinutes;
+  const allowReplacement = req.body?.allowDeviceReplacement;
+  const allowDirectBindingReplacement = req.body?.allowDirectBindingReplacement;
+  if (
+    typeof enabled !== 'boolean' ||
+    (allowReplacement !== undefined && typeof allowReplacement !== 'boolean') ||
+    (allowDirectBindingReplacement !== undefined && typeof allowDirectBindingReplacement !== 'boolean') ||
+    (minutes !== undefined &&
+      (typeof minutes !== 'number' ||
+        !Number.isInteger(minutes) ||
+        minutes < MIN_PAIRING_MINUTES ||
+        minutes > MAX_PAIRING_MINUTES))
+  ) {
+    res.status(400).json({ ok: false, error: '配对开关和替换设置必须为布尔值，有效期需为 1–1440 分钟的整数' });
+    return;
+  }
+  if (!(await acquireWriteSlotOrReject(req, res))) return;
+  const now = Date.now();
+  const transactionResults = await sql.transaction((transaction) => [
+    transaction`SELECT pg_advisory_xact_lock(780214031)`,
+    transaction`
+      UPDATE exam_data
+      SET exam_metadata=COALESCE(exam_metadata, '{}'::jsonb) || jsonb_build_object('devicePairingCodesEnabled', ${enabled}::boolean)
+            || CASE WHEN ${minutes !== undefined} THEN jsonb_build_object('devicePairingCodeMinutes', ${minutes ?? 10}::integer) ELSE '{}'::jsonb END
+            || CASE WHEN ${allowReplacement !== undefined} THEN jsonb_build_object('devicePairingAllowReplacement', ${allowReplacement ?? false}::boolean) ELSE '{}'::jsonb END
+            || CASE WHEN ${allowDirectBindingReplacement !== undefined} THEN jsonb_build_object('deviceBindingAllowReplacement', ${allowDirectBindingReplacement ?? false}::boolean) ELSE '{}'::jsonb END,
+          updated_at=GREATEST(${now}::BIGINT, updated_at + 1)
+      WHERE id=1
+      RETURNING exam_metadata
+    `,
+    transaction`UPDATE device_pairing_codes SET invalidated_at=${now} WHERE consumed_at IS NULL AND invalidated_at IS NULL AND ${!enabled}`,
+    transaction`UPDATE device_pairing_codes SET expires_at=LEAST(expires_at, ${now}) WHERE consumed_at IS NULL AND ${!enabled}`,
+  ]);
+  const rows = transactionResults[1] as unknown as Array<{ exam_metadata?: unknown }>;
+  if (!rows.length) {
+    res.status(404).json({ ok: false, error: '系统设置尚未初始化' });
+    return;
+  }
+  await writeAudit(actor!, 'settings.device-pairing-codes', 'exam_data', '1', {
+    enabled,
+    expiresInMinutes: minutes,
+    allowDeviceReplacement: allowReplacement,
+    allowDirectBindingReplacement,
+  });
+  res.status(200).json({ ok: true, ...readPairingSettings(rows[0].exam_metadata) });
+}
 
 type SnapshotUpdateRow = { updated_at?: number | string; design_policy?: unknown; major_batch_presets?: unknown };
 
@@ -208,13 +279,11 @@ export async function handleResetData(req: VercelRequest, res: VercelResponse): 
     ...(resetDevices
       ? [transaction`DELETE FROM device_instances`, transaction`DELETE FROM classisland_plugin_instances`]
       : []),
+    writeAuditTx(transaction, resetActor, 'database.reset', 'exam_data', '1', { categories }),
   ]);
   const persistedUpdatedAt = Number(
     ((resetResults[0] ?? []) as unknown as Array<{ updated_at?: number | string }>)[0]?.updated_at ?? at,
   );
-  await writeAudit(resetActor, 'database.reset', 'exam_data', '1', {
-    categories,
-  });
   res.status(200).json({ ok: true, updatedAt: persistedUpdatedAt });
   return;
 }

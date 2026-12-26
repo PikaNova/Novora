@@ -3,6 +3,7 @@ import type { Announcement } from '../services/announcements';
 import AnnouncementList from './AnnouncementList';
 import { Megaphone } from 'lucide-react';
 import Mascot from './Mascot';
+import Skeleton from './Skeleton';
 import '../styles/exam-announcement-overlay.css';
 
 type Props = {
@@ -83,7 +84,9 @@ export default function ExamAnnouncementOverlay({
         </header>
         <div className="eann-window__body">
           {loading ? (
-            <div className="eann-empty">公告加载中…</div>
+            <div className="eann-empty" role="status" aria-label="公告加载中">
+              <Skeleton variant="list" rows={3} />
+            </div>
           ) : error ? (
             <div className="eann-empty">⚠️ {error}</div>
           ) : announcements.length === 0 ? (

@@ -6,11 +6,9 @@ import { useBackdropDismiss } from '../../hooks/useBackdropDismiss';
 import { hasOpenAppDialog } from '../../services/appDialog';
 
 /**
- * 「分考试编辑器」的弹窗形态。
+ * 「分考试编辑器」的居中编辑弹窗。
  *
- * 面板本体（`MajorTabPanel`）一行不改，整页形态（深链 `/admin/exam/editor`）也保留；
- * 这个壳只负责尺寸、两栏各自滚动与关闭。考试中心的行、日程轴的行、当前考试面板、向导第 2 步
- * 都用它把同一份面板叠在当前视图上——关掉就回到原处，不再换页，筛选与滚动位置自然保留。
+ * 面板本体（`MajorTabPanel`）复用考试中心里的编辑视图；打开和关闭只改变本地 UI 状态，主路由不变。
  */
 export default function MajorEditorModal({
   title,
@@ -42,18 +40,21 @@ export default function MajorEditorModal({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [nestedModalOpen, onClose]);
 
-  return (
-    <AdminModalPortal className="admin-modal-overlay admin-modal-overlay--editor" {...backdropProps(onClose)}>
-      <div className="admin-modal admin-modal--editor" onClick={(event) => event.stopPropagation()}>
-        <div className="admin-editor-modal__head">
-          <div className="admin-editor-modal__title">
-            <strong>{title}</strong>
-            {hint && <small>{hint}</small>}
-          </div>
-          <AdminWorkflowClose onClick={onClose} label="关闭编辑器" />
+  const content = (
+    <section className="admin-modal admin-modal--editor admin-editor-dialog" role="dialog" aria-modal="true">
+      <div className="admin-editor-modal__head">
+        <div className="admin-editor-modal__title">
+          <strong>{title}</strong>
+          {hint && <small>{hint}</small>}
         </div>
-        <div className="admin-editor-modal__body">{children}</div>
+        <AdminWorkflowClose onClick={onClose} label="关闭考试编辑器" />
       </div>
+      <div className="admin-editor-modal__body admin-editor-modal__body--workspace">{children}</div>
+    </section>
+  );
+  return (
+    <AdminModalPortal className="admin-modal-overlay" aria-label="考试编辑器" {...backdropProps(onClose)}>
+      {content}
     </AdminModalPortal>
   );
 }

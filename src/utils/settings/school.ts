@@ -4,6 +4,7 @@ import type { SchoolClass, SchoolGrade } from '../../types/school.js';
 import { normalizeSubjectList } from '../../data/subjects.js';
 
 export interface SeoSettings {
+  siteTitle: string;
   titleSuffix: string;
   description: string;
   keywords: string;
@@ -11,6 +12,7 @@ export interface SeoSettings {
 }
 
 export const DEFAULT_SEO_SETTINGS: SeoSettings = {
+  siteTitle: '',
   titleSuffix: '',
   description: '',
   keywords: '',
@@ -20,6 +22,7 @@ export const DEFAULT_SEO_SETTINGS: SeoSettings = {
 export function normalizeSeoSettings(raw: unknown): SeoSettings {
   const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<SeoSettings>;
   return {
+    siteTitle: String(src.siteTitle ?? '').trim(),
     titleSuffix: String(src.titleSuffix ?? '').trim(),
     description: String(src.description ?? '').trim(),
     keywords: String(src.keywords ?? '').trim(),
@@ -37,8 +40,38 @@ export interface InitializationState {
   schoolName: string;
   schoolFullName: string;
   schoolLogo?: string;
+  /** Optional variants; absent values use schoolLogo. */
+  schoolLogoOnDark?: string;
+  schoolLogoOnLight?: string;
+  schoolPrintLogo?: string;
+  filing?: SiteFiling;
   subjectTrackModeEnabled: boolean;
   seo: SeoSettings;
+}
+
+export interface SiteFiling {
+  icp: string;
+  publicSecurity: string;
+  showIcon: boolean;
+}
+
+export function normalizeSiteFiling(raw: unknown): SiteFiling {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Partial<SiteFiling>;
+  return {
+    icp: typeof src.icp === 'string' ? src.icp.trim() : '',
+    publicSecurity: typeof src.publicSecurity === 'string' ? src.publicSecurity.trim() : '',
+    showIcon: src.showIcon === true,
+  };
+}
+
+export function resolveSchoolLogo(init: InitializationState, background: 'dark' | 'light' | 'print'): string {
+  const variant =
+    background === 'print'
+      ? init.schoolPrintLogo
+      : background === 'dark'
+        ? init.schoolLogoOnDark
+        : init.schoolLogoOnLight;
+  return variant || init.schoolLogo || '';
 }
 
 export const DEFAULT_INITIALIZATION: InitializationState = {
@@ -96,6 +129,10 @@ export function normalizeInitialization(raw: unknown): InitializationState {
     schoolName: String(src.schoolName ?? '').trim(),
     schoolFullName: String(src.schoolFullName ?? src.schoolName ?? '').trim(),
     schoolLogo: typeof src.schoolLogo === 'string' ? src.schoolLogo : '',
+    ...(typeof src.schoolLogoOnDark === 'string' ? { schoolLogoOnDark: src.schoolLogoOnDark } : {}),
+    ...(typeof src.schoolLogoOnLight === 'string' ? { schoolLogoOnLight: src.schoolLogoOnLight } : {}),
+    ...(typeof src.schoolPrintLogo === 'string' ? { schoolPrintLogo: src.schoolPrintLogo } : {}),
+    ...(src.filing !== undefined ? { filing: normalizeSiteFiling(src.filing) } : {}),
     subjectTrackModeEnabled: src.subjectTrackModeEnabled === true,
     seo: normalizeSeoSettings(src.seo),
   };

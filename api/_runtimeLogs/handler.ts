@@ -2,11 +2,12 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createHash, randomUUID } from 'node:crypto';
 import { requireActor, writeAudit, type AdminActor } from '../_auth.js';
 import { hasAllScope } from '../../src/shared/permissionRules.js';
-import { database, ensureTableOnce } from '../_exams/db.js';
+import { database } from '../_db/client.js';
+import { ensureTableOnce } from '../_exams/db.js';
 import { sanitizeRuntimeEvent, RUNTIME_BATCH_SIZE, type RuntimeEvent } from '../../src/shared/runtimeLog.js';
 import { ensureRuntimeTables, insertRuntimeEvents, purgeRuntimeEvents } from './store.js';
 import { runtimeStorageStatus } from './serverJournal.js';
-import { consumeRateLimit, getRateLimitKey } from '../_rateLimiter.js';
+import { consumeRequestRateLimit } from '../_rateLimiter.js';
 
 type Row = Record<string, unknown>;
 class InputError extends Error {
@@ -101,7 +102,10 @@ export async function handleRuntimeLogs(req: VercelRequest, res: VercelResponse,
     };
     if (!methods[resource]) throw new InputError('接口不存在', 404);
     if (req.method !== methods[resource]) throw new InputError('请求方法不支持', 405);
-    const rateDecision = consumeRateLimit(`runtime:${getRateLimitKey(req)}`, { windowMs: 60000, maxRequests: 120 });
+    const rateDecision = await consumeRequestRateLimit('runtime', req, {
+      windowMs: 60000,
+      maxRequests: 120,
+    });
     if (!rateDecision.allowed) {
       res.setHeader('Retry-After', String(Math.ceil(rateDecision.retryAfterMs / 1000)));
       throw new InputError('日志请求过于频繁，请稍后重试', 429, 'RUNTIME_RATE_LIMITED');

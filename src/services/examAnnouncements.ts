@@ -1,5 +1,7 @@
 import { apiErrorFromResponse, networkApiError } from './apiError';
 import { authHeaders as sessionAuthHeaders } from './auth/session';
+import { deviceAuthHeaders } from './auth/session';
+import { getDeviceCredential } from './classBinding';
 import {
   ANNOUNCEMENT_LEVELS,
   ANNOUNCEMENT_SCOPE_TYPES,
@@ -41,6 +43,7 @@ export type SchoolExamAnnouncement = {
   style: AnnouncementStyle;
   /** 静默发布：只进公告列表，不自动弹。 */
   silent: boolean;
+  autoCloseSeconds?: number | null;
   /** 管理端最近一次"提醒未读教室"的时间。 */
   remindAt: number | null;
   remindScope: AnnouncementRemindScope;
@@ -66,6 +69,7 @@ export type SendExamAnnouncementInput = {
   style?: AnnouncementStyle;
   /** 静默发布（只进列表、不自动弹）。 */
   silent?: boolean;
+  autoCloseSeconds?: number | null;
   scopeType: AnnouncementScopeType;
   scopeIds?: string[];
   examId?: string;
@@ -151,6 +155,7 @@ function parseAnnouncement(raw: unknown): SchoolExamAnnouncement | null {
     level,
     style: parseAnnouncementStyle(row.style),
     silent: row.silent === true,
+    autoCloseSeconds: typeof row.autoCloseSeconds === 'number' && Number.isInteger(row.autoCloseSeconds) && row.autoCloseSeconds >= 1 && row.autoCloseSeconds <= 3600 ? row.autoCloseSeconds : null,
     remindAt: typeof row.remindAt === 'number' && row.remindAt > 0 ? row.remindAt : null,
     remindScope: parseAnnouncementRemindScope(row.remindScope),
     seenAt: typeof row.seenAt === 'number' && row.seenAt > 0 ? row.seenAt : null,
@@ -186,7 +191,10 @@ export async function fetchDeviceExamAnnouncements(
   if (options.limit) params.set('limit', String(options.limit));
   let response: Response;
   try {
-    response = await fetch(`/api/exams?${params.toString()}`, { cache: 'no-store' });
+    response = await fetch(`/api/exams?${params.toString()}`, {
+      cache: 'no-store',
+      headers: deviceAuthHeaders(getDeviceCredential()),
+    });
   } catch {
     return [];
   }
@@ -334,7 +342,7 @@ export async function sendAnnouncementAck(input: {
   try {
     response = await fetch('/api/exams', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...deviceAuthHeaders(getDeviceCredential()) },
       body: JSON.stringify({ action: 'announce-ack', instanceId: input.instanceId, seen: input.seen }),
     });
   } catch {

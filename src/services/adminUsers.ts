@@ -35,6 +35,7 @@ export type AuditLog = {
   gradeId: string;
   classId: string;
   detail: unknown;
+  result?: 'success' | 'failed' | 'rejected' | null;
   createdAt: number;
 };
 
@@ -106,6 +107,7 @@ function parseAuditLog(data: unknown): AuditLog | null {
     gradeId: a.gradeId,
     classId: a.classId,
     detail: a.detail,
+    result: a.result === 'success' || a.result === 'failed' || a.result === 'rejected' ? a.result : null,
     createdAt: typeof a.createdAt === 'number' && Number.isFinite(a.createdAt) ? a.createdAt : 0,
   };
 }
@@ -262,6 +264,17 @@ export async function deleteManagedRole(id: string): Promise<ManagedRole[]> {
 export async function fetchAuditLogs(): Promise<AuditLog[]> {
   const data = await request('/api/users?resource=audit');
   return parseList(data.logs, parseAuditLog);
+}
+
+export async function searchAuditLogs(
+  filters: Record<string, string>,
+): Promise<{ logs: AuditLog[]; nextCursor: string | null }> {
+  const query = new URLSearchParams({ resource: 'audit-search', ...filters });
+  const data = await request(`/api/users?${query}`);
+  return {
+    logs: parseList(data.logs, parseAuditLog),
+    nextCursor: typeof data.nextCursor === 'string' ? data.nextCursor : null,
+  };
 }
 
 export async function fetchAuditOverview(): Promise<{ logs: AuditLog[]; loginFailureAlerts: LoginFailureAlert[] }> {

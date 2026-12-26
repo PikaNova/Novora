@@ -1,7 +1,7 @@
 // 邮件出站队列：把 SMTP 发送从请求链路剥离，提供重试/退避/全局节流，防止慢 SMTP 打爆 Serverless 实例。
 // 主路径：send-code 入队并同步首送（全局节流串行化）；失败进入队列，由 /api/email-worker（Cron，Pro）
 // 或 opportunisticDrain（任意请求顺带消费，Hobby 兜底）重试。
-import { sendVerificationCode, type SmtpConfig } from '../src/services/emailSender.js';
+import { sendVerificationCode, type SmtpConfig } from './_email/emailSender.js';
 import { authSql, ensureAuthTables } from './_auth.js';
 import { assertRows, rowShape, isString, isDatabaseInt8, type DatabaseInt8 } from './_validation.js';
 

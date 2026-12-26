@@ -92,7 +92,7 @@ async function actThroughEntry(
   headers: Record<string, string> = {},
 ) {
   await openWriteSlot();
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const { res, calls } = makeRes();
   await examsHandler(makeReq(token, { action, ...body }, headers) as unknown as VercelRequest, res);
   return calls;
@@ -110,7 +110,7 @@ async function openWriteSlot() {
  * 前端报「考试详情数据不完整」。
  */
 async function getThroughEntry(token: string, query: Record<string, string>) {
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const { res, calls } = makeRes();
   const req = {
     method: 'GET',
@@ -348,7 +348,7 @@ beforeEach(async () => {
   const login = await authenticateUser('admin', adminPassword);
   assert.ok(login, 'the integration runner must bootstrap the disposable super administrator');
   admin = { id: login.actor.id, token: login.token };
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
 });
 
 after(async () => {
@@ -402,6 +402,11 @@ test('考试生命周期：publish → start → pause → resume → extend →
   assert.equal(replayed.statusCode, 200);
   assert.equal(replayed.body.idempotent, true);
   assert.equal(Number(data(replayed).endAt), endAt + 15 * 60_000, '同键重放不能再次叠加时长');
+  const extendAudits = (await database()`
+    SELECT result FROM app_audit_logs
+    WHERE resource_type='exam_record' AND resource_id='lifecycle' AND action='exam.record.extend'
+  `) as unknown as Array<{ result: string }>;
+  assert.deepEqual(extendAudits.map((entry) => entry.result), ['success'], '同键重放不能重复记录成功审计');
 
   const ended = await act(admin.token, 'record-end', { id: 'lifecycle' });
   assert.equal(ended.statusCode, 200);
@@ -680,6 +685,12 @@ test('考试生命周期：权限与作用域都按既有规则收紧', async ()
   const denied = await act(viewer.token, 'record-end', { id: 'scoped-g1' });
   assert.equal(denied.statusCode, 403);
   assert.equal(denied.body.code, 'PERMISSION_DENIED');
+  const deniedAudit = (await database()`
+    SELECT user_id, result FROM app_audit_logs
+    WHERE action='exam.record.end' AND resource_id='scoped-g1' AND result='rejected'
+  `) as unknown as Array<{ user_id: number; result: string }>;
+  assert.equal(deniedAudit.length, 1);
+  assert.equal(Number(deniedAudit[0].user_id), viewer.id);
 
   const outOfScopeEnd = await act(gradeAdmin.token, 'record-end', { id: 'scoped-g2' });
   assert.equal(outOfScopeEnd.statusCode, 404);
@@ -689,6 +700,13 @@ test('考试生命周期：权限与作用域都按既有规则收紧', async ()
 
   const outOfScopePublish = await act(gradeAdmin.token, 'record-pause', { id: 'scoped-g2' });
   assert.equal(outOfScopePublish.statusCode, 404);
+  const rejectedAudits = (await database()`
+    SELECT action, result, user_id FROM app_audit_logs
+    WHERE resource_type='exam_record' AND resource_id='scoped-g2' AND result='rejected'
+    ORDER BY action
+  `) as unknown as Array<{ action: string; result: string; user_id: number }>;
+  assert.deepEqual(rejectedAudits.map((entry) => entry.action), ['exam.record.end', 'exam.record.pause']);
+  assert.ok(rejectedAudits.every((entry) => Number(entry.user_id) === gradeAdmin.id));
 
   const inScope = await act(gradeAdmin.token, 'record-pause', { id: 'scoped-g1' });
   assert.equal(inScope.statusCode, 200);
@@ -707,6 +725,30 @@ test('考试生命周期：权限与作用域都按既有规则收紧', async ()
   assert.equal(Number(paused?.actor_id), gradeAdmin.id, '操作日志要记录真实操作者');
   const autoStart = operations.find((operation) => operation.action === 'auto_start');
   if (autoStart) assert.equal(autoStart.actor_id ?? null, null, '系统自动开考的日志没有操作者');
+});
+
+test('考试生命周期：审计写入失败时复制和控制操作均回滚', async () => {
+  await seedMajors([{ id: 'audit-rollback', startAt: Date.now() - 1_000, endAt: Date.now() + 3_600_000 }]);
+  const beforeRecord = await readRecord('audit-rollback');
+  const beforeMajors = await readSnapshotMajors();
+  const beforeOperations = await readOperations('audit-rollback');
+  const sql = database();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT test_exam_audit_failure
+    CHECK (action NOT IN ('exam.record.copy', 'exam.record.pause')) NOT VALID`;
+  try {
+    await assert.rejects(
+      act(admin.token, 'record-copy', { id: 'audit-rollback' }, { 'idempotency-key': 'rollback-copy' }),
+      /test_exam_audit_failure/,
+    );
+    await assert.rejects(act(admin.token, 'record-pause', { id: 'audit-rollback' }), /test_exam_audit_failure/);
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT test_exam_audit_failure`;
+  }
+  assert.deepEqual(await readSnapshotMajors(), beforeMajors);
+  assert.deepEqual(await readRecord('audit-rollback'), beforeRecord);
+  assert.deepEqual(await readOperations('audit-rollback'), beforeOperations);
+  const records = (await sql`SELECT COUNT(*)::int AS count FROM exam_records`) as unknown as Array<{ count: number }>;
+  assert.equal(records[0]?.count, 1, '复制失败不能留下新记录');
 });
 
 test('考试生命周期：每个动作都写操作日志与审计记录，包含操作者、前后状态与原因', async () => {

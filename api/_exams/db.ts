@@ -3,21 +3,15 @@
 // “关系/列缺失”“INTEGER 溢出”等错误识别，保持单一职责。
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createDbClient, type DbClient } from '../_dbAdapter.js';
+import { database } from '../_db/client.js';
 import { SCHEMA_MIGRATION_LOCK_ID } from '../_auth.js';
 import { sendRateLimited } from '../_apiError.js';
 import { ensureSchemaMigrationTables, recordSchemaMigration } from '../_schemaMigration.js';
 import { projectCurrentExamRecords } from './examRecordProjection.js';
 
-// 性能：缓存 neon 客户端（同一 warm 实例复用）。
-let _sql: DbClient | null = null;
-export function database() {
-  if (_sql) return _sql;
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is not set');
-  _sql = createDbClient(connectionString);
-  return _sql;
-}
+// Compatibility export: exam routes historically imported `database` from this
+// module. New non-exam infrastructure should import `../_db/client.js`.
+export { database } from '../_db/client.js';
 
 // 建表/迁移只需执行一次：用模块级 Promise 缓存，避免每个请求都跑 6 条 DDL。
 // （数据库在新加坡、Vercel 在美国，每条 SQL 都是一次跨洲 HTTP 往返，
@@ -186,6 +180,7 @@ export function ensureTableOnce(): Promise<void> {
           // - silent：发布时选择"只进列表、不自动弹"（静默时段/免打扰）；
           // - remind_at + remind_scope：管理端"提醒未读教室"一次，大屏据此重新弹一次。
           transaction`ALTER TABLE exam_announcements ADD COLUMN IF NOT EXISTS silent BOOLEAN NOT NULL DEFAULT FALSE`,
+          transaction`ALTER TABLE exam_announcements ADD COLUMN IF NOT EXISTS auto_close_seconds INTEGER`,
           transaction`ALTER TABLE exam_announcements ADD COLUMN IF NOT EXISTS remind_at BIGINT`,
           transaction`ALTER TABLE exam_announcements ADD COLUMN IF NOT EXISTS remind_scope TEXT NOT NULL DEFAULT 'unseen'`,
           transaction`CREATE TABLE IF NOT EXISTS exam_announcement_templates (
@@ -208,6 +203,7 @@ export function ensureTableOnce(): Promise<void> {
           management_actor_id BIGINT NOT NULL DEFAULT 0,
           management_role_name TEXT NOT NULL DEFAULT '',
           management_scope_label TEXT NOT NULL DEFAULT '',
+          device_credential_hash TEXT NOT NULL DEFAULT '',
           page TEXT NOT NULL DEFAULT '',
           client_version TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT '',
@@ -224,6 +220,26 @@ export function ensureTableOnce(): Promise<void> {
           last_seen_at BIGINT NOT NULL DEFAULT 0,
           updated_at BIGINT NOT NULL
         )`,
+          transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS device_credential_hash TEXT NOT NULL DEFAULT ''`,
+          transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS guest_token_version BIGINT NOT NULL DEFAULT 1`,
+          transaction`CREATE TABLE IF NOT EXISTS device_pairing_codes (
+          code_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text),
+          code_hash TEXT PRIMARY KEY,
+          grade_id TEXT NOT NULL DEFAULT '',
+          class_id TEXT NOT NULL DEFAULT '',
+          created_by BIGINT NOT NULL,
+          created_at BIGINT NOT NULL,
+          expires_at BIGINT NOT NULL,
+          consumed_at BIGINT,
+          invalidated_at BIGINT
+        )`,
+          transaction`ALTER TABLE device_pairing_codes ADD COLUMN IF NOT EXISTS code_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text)`,
+          transaction`ALTER TABLE device_pairing_codes ADD COLUMN IF NOT EXISTS invalidated_at BIGINT`,
+          transaction`ALTER TABLE device_pairing_codes ADD COLUMN IF NOT EXISTS code_encrypted TEXT NOT NULL DEFAULT ''`,
+          transaction`ALTER TABLE device_pairing_codes ALTER COLUMN code_id SET DEFAULT md5(random()::text || clock_timestamp()::text)`,
+          transaction`UPDATE device_pairing_codes SET code_id=md5(random()::text || clock_timestamp()::text || code_hash) WHERE code_id=''`,
+          transaction`CREATE UNIQUE INDEX IF NOT EXISTS device_pairing_codes_code_id_idx ON device_pairing_codes(code_id)`,
+          transaction`CREATE INDEX IF NOT EXISTS device_pairing_codes_expiry_idx ON device_pairing_codes(expires_at)`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_control_revision BIGINT NOT NULL DEFAULT 0`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_sync_request_id TEXT NOT NULL DEFAULT ''`,
           transaction`ALTER TABLE device_instances ADD COLUMN IF NOT EXISTS time_sync_request_status TEXT NOT NULL DEFAULT ''`,
@@ -257,6 +273,13 @@ export function ensureTableOnce(): Promise<void> {
           next_allowed_at BIGINT NOT NULL DEFAULT 0,
           CHECK (id = 1)
         )`,
+          transaction`CREATE TABLE IF NOT EXISTS api_rate_limit_buckets (
+          bucket_hash TEXT PRIMARY KEY,
+          window_started_at BIGINT NOT NULL,
+          request_count BIGINT NOT NULL,
+          updated_at BIGINT NOT NULL
+        )`,
+          transaction`CREATE INDEX IF NOT EXISTS api_rate_limit_buckets_updated_idx ON api_rate_limit_buckets(updated_at)`,
           transaction`CREATE TABLE IF NOT EXISTS device_commands (
           id TEXT PRIMARY KEY,
           instance_id TEXT NOT NULL REFERENCES device_instances(instance_id) ON DELETE CASCADE,
@@ -362,16 +385,16 @@ export function ensureTableOnce(): Promise<void> {
         await sql.transaction((transaction) => [projectCurrentExamRecords(transaction)]);
         await recordSchemaMigration(sql, {
           component: 'exams',
-          version: 9,
+          version: 14,
           description:
-            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions',
+            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode, auto close and templates, per-domain revisions, hashed device credentials, single-use pairing codes, guest token generations, and shared API rate limits',
           startedAt: migrationStartedAt,
         });
       } catch (error) {
         await recordSchemaMigration(sql, {
           component: 'exams',
           description:
-            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode and templates, per-domain revisions',
+            'exam snapshot, devices, plugins, commands, write throttle, school announcements with styles, images, read receipts, quiet mode, auto close and templates, per-domain revisions, hashed device credentials, single-use pairing codes, guest token generations, and shared API rate limits',
           startedAt: migrationStartedAt,
           error,
         }).catch(() => undefined);

@@ -5,16 +5,43 @@ import {
   BUILTIN_ROLES,
   authenticateUser,
   authSql,
+  changeOwnPassword,
   ensureAuthTables,
   getActor,
   makePasswordHash,
 } from '../../api/_auth.js';
 import { acquireGlobalWriteSlot, database, ensureTableOnce } from '../../api/_exams/db.js';
 import { examPayload } from '../../api/_exams/payload.js';
-import { handleDeviceRevoke, handleManagedDeviceSetup } from '../../api/_exams/routes/deviceAdminRoutes.js';
-import { handleExamDataPost } from '../../api/_exams/routes/examDataRoutes.js';
-import { handleResetData } from '../../api/_exams/routes/settingsRoutes.js';
-import { __resetRateLimiterForTests, readRateLimitSetting } from '../../api/_rateLimiter.js';
+import {
+  handleDevicePairingCode,
+  handleDevicePairingCodes,
+  handleDeviceBindingOptions,
+  handleDeviceCommand,
+  handleDeviceRoleUpdate,
+  handleDeviceRevoke,
+  handleManagedDeviceSetup,
+} from '../../api/_exams/routes/deviceAdminRoutes.js';
+import {
+  handleDeviceBinding,
+  handleDeviceBindingStatus,
+  handleDeviceHeartbeat,
+  handleDevicePair,
+} from '../../api/_exams/routes/deviceSelfRoutes.js';
+import {
+  handleBootstrap,
+  handleClassroomSnapshot,
+  handleExamDataPost,
+} from '../../api/_exams/routes/examDataRoutes.js';
+import { createDeviceCredential, hashDeviceSecret } from '../../api/_exams/deviceCredentials.js';
+import { handleDevicePairingSettings, handleResetData } from '../../api/_exams/routes/settingsRoutes.js';
+import {
+  __resetRateLimiterForTests,
+  consumeRateLimit,
+  consumeRequestRateLimit,
+  readRateLimitSetting,
+} from '../../api/_rateLimiter.js';
+
+import { handleTimeControl } from '../../api/_exams/routes/timeControlRoutes.js';
 import type { ExamRow } from '../../api/_exams/types.js';
 import examsHandler from '../../api/exams.js';
 import usersHandler from '../../api/users.js';
@@ -96,6 +123,7 @@ async function clearDatabase() {
       app_auth,
       app_telemetry_config,
       device_instances,
+      device_pairing_codes,
       classisland_plugin_instances,
       write_throttle,
       exam_data
@@ -252,6 +280,17 @@ async function getAudit(token: string) {
   return calls;
 }
 
+async function searchAudit(token: string, query: Record<string, string> = {}) {
+  const { res, calls } = makeRes();
+  const req = {
+    ...makeReq(token, {}),
+    method: 'GET',
+    query: { resource: 'audit-search', ...query },
+  } as unknown as VercelRequest;
+  await usersHandler(req, res);
+  return calls;
+}
+
 /** 走真实的 GET /api/exams（顶层入口），用于验证 ETag 协商。 */
 async function getSnapshot(token: string, headers: Record<string, string> = {}, query: Record<string, string> = {}) {
   const { res, calls } = makeRes();
@@ -388,7 +427,7 @@ test('快照增量读：带 since 只回变化的域，整份读取行为不变'
 beforeEach(async () => {
   assert.ok(adminPassword.length >= 16, 'the integration runner must inject a strong temporary password');
   admin = await resetDatabase();
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
 });
 
 after(async () => {
@@ -521,7 +560,7 @@ test('database write: stale out-of-scope data cannot block or overwrite an owned
     createdBy: classAdmin.id,
   };
   await releaseWriteSlot();
-  __resetRateLimiterForTests();
+  await __resetRateLimiterForTests();
   const create = await post(
     classAdmin.token,
     bodyFrom(stale, {
@@ -628,6 +667,190 @@ test('database device route: a grade administrator cannot revoke a device in ano
       revoked: boolean;
     }>;
   assert.equal(rows[0]?.revoked, false);
+  const denied =
+    await authSql()`SELECT result FROM app_audit_logs WHERE action='device.revoke' AND resource_id='other-grade-device'`;
+  assert.equal(denied[0]?.result, 'rejected');
+});
+
+test('database audit search: revoking a device is visible to an all-scope administrator', async () => {
+  await database()`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, updated_at)
+    VALUES ('audit-device', 'g1', 'c1', FALSE, ${Date.now()})`;
+  const response = await postDeviceRevoke(admin.token, 'audit-device');
+  assert.equal(response.statusCode, 200);
+  const result = await searchAudit(admin.token, { action: 'device.revoke', target: 'audit-device' });
+  assert.equal(result.statusCode, 200);
+  const logs = Array.isArray(result.body.logs) ? result.body.logs : [];
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].resourceId, 'audit-device');
+  assert.equal(logs[0].username, 'admin');
+  assert.equal(logs[0].result, 'success');
+});
+
+test('database device route: audit failure rolls back device revocation', async () => {
+  const sql = database();
+  await sql`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, updated_at)
+    VALUES ('audit-rollback-device', 'g1', 'c1', FALSE, ${Date.now()})`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_device_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action = 'device.revoke' THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_device_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_device_audit()`;
+  try {
+    await assert.rejects(postDeviceRevoke(admin.token, 'audit-rollback-device'));
+    const rows =
+      await sql`SELECT revoked, grade_id, class_id FROM device_instances WHERE instance_id='audit-rollback-device'`;
+    assert.equal(rows[0]?.revoked, false);
+    assert.equal(rows[0]?.grade_id, 'g1');
+    assert.equal(rows[0]?.class_id, 'c1');
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_device_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_device_audit()`;
+  }
+});
+
+test('exam snapshot audits object changes atomically and rejects conflicts without audit events', async () => {
+  const sql = database();
+  await seedExam({
+    grades: [
+      { id: 'g1', name: 'Old' },
+      { id: 'g2', name: 'Removed' },
+    ],
+  });
+  const before = await readPayload();
+  const saved = await post(admin.token, {
+    grades: [
+      { id: 'g1', name: 'New' },
+      { id: 'g3', name: 'Added' },
+    ],
+    baseUpdatedAt: before.updatedAt,
+  });
+  assert.equal(saved.statusCode, 200);
+  const events = await sql`SELECT action, resource_id, detail FROM app_audit_logs
+    WHERE action LIKE 'exam-data.grade.%' ORDER BY resource_id`;
+  assert.deepEqual(
+    events.map((row) => [row.action, row.resource_id]),
+    [
+      ['exam-data.grade.edit', 'g1'],
+      ['exam-data.grade.delete', 'g2'],
+      ['exam-data.grade.create', 'g3'],
+    ],
+  );
+  assert.equal((events[0].detail as Record<string, unknown>).oldName, 'Old');
+  assert.equal((events[0].detail as Record<string, unknown>).newName, 'New');
+  await releaseWriteSlot();
+  const conflict = await post(admin.token, {
+    grades: [{ id: 'g4', name: 'Conflict' }],
+    baseUpdatedAt: before.updatedAt,
+  });
+  assert.equal(conflict.statusCode, 409);
+  assert.equal((await sql`SELECT id FROM app_audit_logs WHERE action LIKE 'exam-data.grade.%'`).length, 3);
+});
+
+test('exam snapshot rolls back when object audit fails', async () => {
+  const sql = database();
+  await seedExam({ grades: [{ id: 'g1', name: 'Old' }] });
+  const before = await readPayload();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_grade_test CHECK (action <> 'exam-data.grade.edit') NOT VALID`;
+  try {
+    await assert.rejects(post(admin.token, { grades: [{ id: 'g1', name: 'New' }], baseUpdatedAt: before.updatedAt }));
+    const after = await readPayload();
+    assert.deepEqual(after.grades, before.grades);
+    assert.equal(after.updatedAt, before.updatedAt);
+    assert.equal((await sql`SELECT id FROM app_audit_logs WHERE action='exam-data.update'`).length, 0);
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_grade_test`;
+  }
+});
+
+test('database audit failure rolls back device role and time-control changes', async () => {
+  const sql = database();
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  await sql`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, updated_at)
+    VALUES ('role-rollback-device', 'g1', 'c1', FALSE, FALSE, ${Date.now()})`;
+  const beforeTime = await sql`SELECT offset_ms, revision FROM app_time_control WHERE id=1`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_role_time_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action IN ('device.role.management', 'settings.time-sync.offset') THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_role_time_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_role_time_audit()`;
+  try {
+    const roleResponse = makeRes();
+    await assert.rejects(
+      handleDeviceRoleUpdate(
+        makeReq(admin.token, {
+          instanceId: 'role-rollback-device',
+          targetRole: 'management',
+        }),
+        roleResponse.res,
+      ),
+    );
+    const device =
+      await sql`SELECT grade_id, class_id, is_management FROM device_instances WHERE instance_id='role-rollback-device'`;
+    assert.equal(device[0]?.grade_id, 'g1');
+    assert.equal(device[0]?.class_id, 'c1');
+    assert.equal(device[0]?.is_management, false);
+    await releaseWriteSlot();
+    const timeResponse = makeRes();
+    await assert.rejects(
+      handleTimeControl(makeReq(admin.token, { operation: 'set-offset', offsetMs: 5000 }), timeResponse.res),
+    );
+    const afterTime = await sql`SELECT offset_ms, revision FROM app_time_control WHERE id=1`;
+    assert.deepEqual(afterTime, beforeTime);
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_role_time_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_role_time_audit()`;
+  }
+});
+
+test('database audit failure rolls back an own-password change', async () => {
+  const sql = authSql();
+  const before = await sql`SELECT password_hash, password_salt, token_version FROM app_users WHERE id=${admin.id}`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_password_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action = 'user.password.change' THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_password_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_password_audit()`;
+  try {
+    await assert.rejects(changeOwnPassword(admin.id, adminPassword, 'replacement-password'));
+    const after = await sql`SELECT password_hash, password_salt, token_version FROM app_users WHERE id=${admin.id}`;
+    assert.deepEqual(after, before);
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_password_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_password_audit()`;
+  }
+  const result = await changeOwnPassword(admin.id, adminPassword, 'replacement-password');
+  assert.equal(result.ok, true);
+  const audits = await sql`SELECT username, result FROM app_audit_logs WHERE action='user.password.change'`;
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].username, 'admin');
+  assert.equal(audits[0].result, 'success');
+});
+
+test('database audit failure rolls back a new device command', async () => {
+  const sql = database();
+  await sql`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, updated_at)
+    VALUES ('command-rollback-device', 'g1', 'c1', FALSE, FALSE, ${Date.now()})`;
+  await sql`CREATE OR REPLACE FUNCTION test_reject_command_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN IF NEW.action LIKE 'device.command.%' THEN RAISE EXCEPTION 'test audit failure'; END IF; RETURN NEW; END $$`;
+  await sql`CREATE TRIGGER test_reject_command_audit BEFORE INSERT ON app_audit_logs
+    FOR EACH ROW EXECUTE FUNCTION test_reject_command_audit()`;
+  try {
+    await assert.rejects(
+      handleDeviceCommand(
+        makeReq(admin.token, {
+          instanceId: 'command-rollback-device',
+          commandAction: 'pause',
+          idempotencyKey: 'rollback-command',
+        }),
+        makeRes().res,
+      ),
+    );
+    const commands = await sql`SELECT id FROM device_commands WHERE instance_id='command-rollback-device'`;
+    assert.equal(commands.length, 0);
+    const devices =
+      await sql`SELECT temporary_command FROM device_instances WHERE instance_id='command-rollback-device'`;
+    assert.equal(devices[0]?.temporary_command, null);
+  } finally {
+    await sql`DROP TRIGGER IF EXISTS test_reject_command_audit ON app_audit_logs`;
+    await sql`DROP FUNCTION IF EXISTS test_reject_command_audit()`;
+  }
 });
 
 test('database reset route: a scoped actor with reset permission cannot reset school data', async () => {
@@ -644,6 +867,86 @@ test('database reset route: a scoped actor with reset permission cannot reset sc
     persisted.grades.some((grade) => grade.id === 'g1'),
     true,
   );
+});
+
+test('device receipt writes audit once and rolls back when audit fails', async () => {
+  const sql = database();
+  const now = Date.now();
+  const credential = createDeviceCredential();
+  await sql`INSERT INTO device_instances (instance_id, device_credential_hash, updated_at) VALUES ('receipt-test', ${hashDeviceSecret(credential)}, ${now})`;
+  await sql`INSERT INTO device_commands (id, instance_id, action, created_at, status) VALUES ('receipt-1', 'receipt-test', 'pause', ${now}, 'claimed')`;
+  const heartbeat = async () => {
+    const { res, calls } = makeRes();
+    await handleDeviceHeartbeat(
+      makeTopLevelReq(
+        'POST',
+        { instanceId: 'receipt-test', acknowledgedCommandId: 'receipt-1', currentExam: 'active' },
+        { authorization: `Bearer ${credential}` },
+      ),
+      res,
+    );
+    return calls;
+  };
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_receipt_test CHECK (action <> 'device.command.result') NOT VALID`;
+  try {
+    await assert.rejects(heartbeat());
+    assert.equal((await sql`SELECT status FROM device_commands WHERE id='receipt-1'`)[0].status, 'claimed');
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_receipt_test`;
+  }
+  assert.equal((await heartbeat()).statusCode, 200);
+  assert.equal((await heartbeat()).statusCode, 200);
+  assert.equal(
+    (await sql`SELECT id FROM app_audit_logs WHERE action='device.command.result' AND detail->>'commandId'='receipt-1'`)
+      .length,
+    1,
+  );
+  await sql`INSERT INTO device_commands (id, instance_id, action, created_at, status, expires_at) VALUES ('expired-1', 'receipt-test', 'end', ${now}, 'pending', ${now - 1})`;
+  await heartbeat();
+  await heartbeat();
+  assert.equal((await sql`SELECT status FROM device_commands WHERE id='expired-1'`)[0].status, 'expired');
+  assert.equal(
+    (await sql`SELECT id FROM app_audit_logs WHERE action='device.command.result' AND detail->>'commandId'='expired-1'`)
+      .length,
+    1,
+  );
+});
+
+test('database users route: user creation writes scopes and audit together', async () => {
+  const response = await postUser(admin.token, {
+    action: 'create',
+    username: 'new-admin',
+    displayName: 'New admin',
+    password: 'strong-password',
+    roleId: 'grade_admin',
+    scopes: [{ type: 'grade', gradeId: 'g1' }],
+  });
+  assert.equal(response.statusCode, 200);
+  const users = await authSql()`SELECT id FROM app_users WHERE username='new-admin'`;
+  assert.equal(users.length, 1);
+  const scopeRows = await authSql()`SELECT grade_id FROM app_user_scopes WHERE user_id=${users[0].id}`;
+  assert.equal(scopeRows[0].grade_id, 'g1');
+  const audits = await authSql()`SELECT resource_id FROM app_audit_logs WHERE action='user.create'`;
+  assert.equal(audits[0].resource_id, String(users[0].id));
+});
+
+test('database users route: audit failure rolls back user creation', async () => {
+  const sql = authSql();
+  await sql`ALTER TABLE app_audit_logs ADD CONSTRAINT audit_create_test CHECK (action <> 'user.create') NOT VALID`;
+  try {
+    const response = await postUser(admin.token, {
+      action: 'create',
+      username: 'audit-rollback',
+      displayName: 'Rollback',
+      password: 'strong-password',
+      roleId: 'grade_admin',
+      scopes: [{ type: 'grade', gradeId: 'g1' }],
+    });
+    assert.notEqual(response.statusCode, 200);
+    assert.equal((await sql`SELECT id FROM app_users WHERE username='audit-rollback'`).length, 0);
+  } finally {
+    await sql`ALTER TABLE app_audit_logs DROP CONSTRAINT audit_create_test`;
+  }
 });
 
 test('database users route: role changes invalidate the old token', async () => {
@@ -728,6 +1031,100 @@ test('database audit route: an all-scope administrator receives recent login fai
   );
 });
 
+test('database audit search: filters and only exposes whitelisted device command details', async () => {
+  const now = Date.now();
+  await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, created_at)
+    VALUES (NULL, 'audit-search-user', 'exam.publish', 'exam_record', 'audit-exam', '{"secret":"private"}'::jsonb, ${now})`;
+  const filtered = await searchAudit(admin.token, { username: 'audit-search-user', action: 'exam.publish' });
+  assert.equal(filtered.statusCode, 200);
+  const logs = Array.isArray(filtered.body?.logs) ? filtered.body.logs : [];
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0]?.resourceId, 'audit-exam');
+  assert.equal(typeof logs[0]?.id, 'number');
+  assert.equal(logs[0]?.detail, null, 'non-device audit details remain private');
+  const legacy = await getAudit(admin.token);
+  const legacyLogs = Array.isArray(legacy.body.logs) ? legacy.body.logs : [];
+  assert.equal(legacyLogs.find((row: { action: string }) => row.action === 'exam.publish')?.detail, null);
+  await authSql()`INSERT INTO app_audit_logs (user_id, username, action, resource_type, resource_id, detail, created_at)
+    VALUES (NULL, 'device-result-user', 'device.command.result', 'device', 'classroom-1',
+      '{"commandId":"cmd-1","commandAction":"pause","status":"acknowledged","private":"omit"}'::jsonb, ${now + 1})`;
+  const deviceResult = await searchAudit(admin.token, { action: 'device.command.result' });
+  const deviceLogs = Array.isArray(deviceResult.body?.logs) ? deviceResult.body.logs : [];
+  assert.deepEqual(deviceLogs[0]?.detail, {
+    commandId: 'cmd-1',
+    commandAction: 'pause',
+    status: 'acknowledged',
+  });
+  const invalid = await searchAudit(admin.token, { from: String(now), to: String(now - 1) });
+  assert.equal(invalid.statusCode, 400);
+});
+
+test('database audit search filters recorded results and preserves unknown history', async () => {
+  const now = Date.now();
+  for (const result of ['success', 'failed', 'rejected', null]) {
+    await authSql()`INSERT INTO app_audit_logs (username, action, result, created_at)
+      VALUES ('result-filter-test', 'test.result', ${result}, ${now})`;
+  }
+  for (const result of ['success', 'failed', 'rejected', 'unknown']) {
+    const response = await searchAudit(admin.token, { username: 'result-filter-test', result });
+    assert.equal(response.statusCode, 200);
+    const logs = Array.isArray(response.body.logs) ? response.body.logs : [];
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0].result, result === 'unknown' ? null : result);
+  }
+  const invalid = await searchAudit(admin.token, { result: 'unexpected' });
+  assert.equal(invalid.statusCode, 400);
+});
+
+test('database audit search combines categories and result filters', async () => {
+  const now = Date.now();
+  for (const [action, result] of [
+    ['auth.login.failed', 'failed'],
+    ['exam-data.grade.create', 'success'],
+    ['exam.record.pause', 'success'],
+    ['device.command.result', 'failed'],
+    ['backup.restore', 'success'],
+    ['legacy.event', null],
+  ]) {
+    await authSql()`INSERT INTO app_audit_logs (username, action, result, created_at)
+      VALUES ('category-filter-test', ${action}, ${result}, ${now})`;
+  }
+  for (const [category, expected] of [
+    ['account', 1],
+    ['exam', 2],
+    ['device', 1],
+    ['system', 1],
+    ['other', 1],
+  ] as const) {
+    const response = await searchAudit(admin.token, { username: 'category-filter-test', category });
+    assert.equal(response.statusCode, 200);
+    assert.equal(Array.isArray(response.body.logs) ? response.body.logs.length : 0, expected);
+  }
+  const filtered = await searchAudit(admin.token, {
+    username: 'category-filter-test',
+    category: 'device',
+    result: 'failed',
+  });
+  assert.equal(Array.isArray(filtered.body.logs) ? filtered.body.logs.length : 0, 1);
+  assert.equal((await searchAudit(admin.token, { category: 'invalid' })).statusCode, 400);
+});
+
+test('database audit reads follow the assigned role permission', async () => {
+  const now = Date.now();
+  await authSql()`INSERT INTO app_roles (id, name, description, permissions, built_in, created_at, updated_at)
+    VALUES ('audit_all', 'Audit all', '', '["audit.read"]'::jsonb, FALSE, ${now}, ${now})`;
+  const other = await createUser('audit-all-user', 'audit_all', [{ type: 'all' }]);
+  assert.equal((await getAudit(other.token)).statusCode, 200);
+  assert.equal((await searchAudit(other.token)).statusCode, 200);
+  const scoped = await createUser('audit-scoped-user', 'audit_all', [{ type: 'grade', gradeId: 'g1' }]);
+  assert.equal((await getAudit(scoped.token)).statusCode, 200);
+  assert.equal((await searchAudit(scoped.token)).statusCode, 200);
+  const denied = await createUser('audit-denied-user', 'viewer', [{ type: 'all' }]);
+  assert.equal((await getAudit(denied.token)).statusCode, 403);
+  assert.equal((await searchAudit(denied.token)).statusCode, 403);
+  assert.equal((await getAudit(admin.token)).statusCode, 200);
+});
+
 test('database transaction: a later foreign-key failure rolls back the earlier write', async () => {
   const target = await createUser('rollback-target', 'grade_admin', [{ type: 'grade', gradeId: 'g1' }]);
 
@@ -778,6 +1175,7 @@ test('database reset route: a full reset clears exam and device state together',
 });
 
 test('database device route: replacing a class device revokes and unpairs the old binding', async () => {
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
   const first = makeRes();
   await handleManagedDeviceSetup(
     makeReq(admin.token, {
@@ -824,6 +1222,246 @@ test('database device route: replacing a class device revokes and unpairs the ol
   assert.deepEqual(plugins, [{ paired: false, grade_id: '', class_id: '' }]);
 });
 
+test('database device auth: one-time pairing issues a credential and setup rotation invalidates it', async () => {
+  await seedExam({
+    grades: [{ id: 'g1' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1' },
+      { id: 'c2', gradeId: 'g1' },
+    ],
+  });
+  const disabledIssue = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), disabledIssue.res);
+  assert.equal(disabledIssue.calls.statusCode, 403, 'pairing codes are opt-in');
+
+  await releaseWriteSlot();
+  const enabled = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), enabled.res);
+  assert.equal(enabled.calls.statusCode, 200);
+
+  const issued = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), issued.res);
+  assert.equal(issued.calls.statusCode, 200);
+  const code = String(issued.calls.body.code ?? '');
+  assert.match(code, /^\d{6}$/);
+
+  const paired = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'paired-device', code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const credential = String(paired.calls.body.deviceCredential ?? '');
+  assert.ok(credential);
+
+  const nextClassCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c2' }), nextClassCode.res);
+  assert.equal(nextClassCode.calls.statusCode, 200);
+  const rebound = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'paired-device', code: nextClassCode.calls.body.code }),
+    rebound.res,
+  );
+  assert.equal(
+    rebound.calls.statusCode,
+    200,
+    'a valid single-use code authorizes enrollment without the old credential',
+  );
+  assert.deepEqual(rebound.calls.body.binding, { gradeId: 'g1', classId: 'c2', revoked: false, isManagement: false });
+  const rotatedCredential = String(rebound.calls.body.deviceCredential ?? '');
+  assert.ok(rotatedCredential);
+
+  const reusedCode = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'other-device', code }), reusedCode.res);
+  assert.equal(reusedCode.calls.statusCode, 400, 'pairing codes are single use');
+
+  const anonymousHeartbeat = makeRes();
+  await handleDeviceHeartbeat(makeTopLevelReq('POST', { instanceId: 'paired-device' }), anonymousHeartbeat.res);
+  assert.equal(anonymousHeartbeat.calls.statusCode, 401);
+
+  const authenticatedHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${rotatedCredential}` }),
+    authenticatedHeartbeat.res,
+  );
+  assert.equal(authenticatedHeartbeat.calls.statusCode, 200);
+  const previousCredentialHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${credential}` }),
+    previousCredentialHeartbeat.res,
+  );
+  assert.equal(previousCredentialHeartbeat.calls.statusCode, 401, 'pairing rotates the previous credential');
+
+  await releaseWriteSlot();
+  const nextIssued = makeRes();
+  await handleDeviceRevoke(makeReq(admin.token, { instanceId: 'paired-device' }), nextIssued.res);
+  assert.equal(nextIssued.calls.statusCode, 200);
+  await releaseWriteSlot();
+  const anotherCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), anotherCode.res);
+  assert.equal(anotherCode.calls.statusCode, 200);
+  const disabled = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: false }), disabled.res);
+  assert.equal(disabled.calls.statusCode, 200);
+  const afterDisable = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'after-disable', code: anotherCode.calls.body.code }),
+    afterDisable.res,
+  );
+  assert.equal(afterDisable.calls.statusCode, 400, 'disabling pairing invalidates outstanding codes');
+
+  const setup = makeRes();
+  await releaseWriteSlot();
+  await handleManagedDeviceSetup(
+    makeReq(admin.token, { instanceId: 'paired-device', gradeId: 'g1', classId: 'c1' }),
+    setup.res,
+  );
+  assert.equal(setup.calls.statusCode, 200);
+  const oldCredentialHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${credential}` }),
+    oldCredentialHeartbeat.res,
+  );
+  assert.equal(oldCredentialHeartbeat.calls.statusCode, 401, 'setup rotation invalidates the prior credential');
+
+  const newCredential = String(setup.calls.body.deviceCredential);
+  const rotatedHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${newCredential}` }),
+    rotatedHeartbeat.res,
+  );
+  assert.equal(rotatedHeartbeat.calls.statusCode, 200);
+  await releaseWriteSlot();
+  const revoked = makeRes();
+  await handleDeviceRevoke(makeReq(admin.token, { instanceId: 'paired-device' }), revoked.res);
+  assert.equal(revoked.calls.statusCode, 200);
+  const revokedHeartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'paired-device' }, { authorization: `Bearer ${newCredential}` }),
+    revokedHeartbeat.res,
+  );
+  assert.equal(revokedHeartbeat.calls.statusCode, 401);
+});
+
+test('database device pairing setting survives stale exam snapshot writes', async () => {
+  await seedExam({ grades: [], classes: [] });
+  await database()`UPDATE exam_data SET exam_metadata='{"devicePairingCodesEnabled": true, "devicePairingCodeMinutes": 45, "devicePairingAllowReplacement": true}'::jsonb WHERE id=1`;
+  await releaseWriteSlot();
+  const staleSnapshot = await readPayload();
+  const written = await post(admin.token, bodyFrom(staleSnapshot, { metadata: {} }));
+  assert.equal(written.statusCode, 200);
+  const rows =
+    (await database()`SELECT exam_metadata->>'devicePairingCodesEnabled' AS enabled FROM exam_data WHERE id=1`) as unknown as Array<{
+      enabled: string;
+    }>;
+  assert.equal(rows[0]?.enabled, 'true');
+  const metadata = (await database()`SELECT exam_metadata FROM exam_data WHERE id=1`)[0].exam_metadata as Record<
+    string,
+    unknown
+  >;
+  assert.equal(metadata.devicePairingCodeMinutes, 45);
+  assert.equal(metadata.devicePairingAllowReplacement, true, 'stale snapshots cannot overwrite the replacement policy');
+});
+
+test('classroom snapshot authenticates binding and blocks cross-class and anonymous reads', async () => {
+  await seedExam({
+    grades: [{ id: 'g1' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1' },
+      { id: 'c2', gradeId: 'g1' },
+    ],
+    majors: [
+      { id: 'm1', targetClassIds: ['c1'], items: [] },
+      { id: 'm2', targetClassIds: ['c2'], items: [] },
+    ],
+  });
+  const credential = createDeviceCredential();
+  await database()`INSERT INTO device_instances (instance_id, grade_id, class_id, revoked, is_management, device_credential_hash, updated_at)
+    VALUES ('scoped-device', 'g1', 'c1', FALSE, FALSE, ${hashDeviceSecret(credential)}, ${Date.now()})`;
+  const query = { action: 'classroom-snapshot', instanceId: 'scoped-device', gradeId: 'g1', classId: 'c2' };
+  const headers = { authorization: `Bearer ${credential}` };
+  const scoped = makeRes();
+  await handleClassroomSnapshot(makeTopLevelReq('GET', {}, headers, query), scoped.res, Date.now());
+  assert.equal(scoped.calls.statusCode, 200);
+  assert.deepEqual(
+    (scoped.calls.body.classes as Array<{ id: string }>).map(({ id }) => id),
+    ['c1'],
+  );
+  assert.deepEqual(
+    (scoped.calls.body.majors as Array<{ id: string }>).map(({ id }) => id),
+    ['m1'],
+  );
+  assert.equal(scoped.calls.headers['Cache-Control'], 'private, no-store');
+  const ordinaryDeviceRead = makeRes();
+  await examsHandler(makeTopLevelReq('GET', {}, headers, { classId: 'c2', gradeId: 'other' }), ordinaryDeviceRead.res);
+  assert.equal(ordinaryDeviceRead.calls.statusCode, 200);
+  assert.deepEqual(
+    (ordinaryDeviceRead.calls.body.classes as Array<{ id: string }>).map(({ id }) => id),
+    ['c1'],
+    'classroom device scope must come from its database credential binding, not query parameters',
+  );
+  const anonymous = makeRes();
+  await examsHandler(makeTopLevelReq('GET'), anonymous.res);
+  assert.equal(anonymous.calls.statusCode, 401);
+  const bootstrap = makeRes();
+  await handleBootstrap(makeTopLevelReq('GET', {}, {}, { instanceId: 'new-device' }), bootstrap.res, Date.now());
+  assert.deepEqual(bootstrap.calls.body.classes, []);
+  assert.deepEqual(bootstrap.calls.body.majors, []);
+  await database()`UPDATE device_instances SET revoked=TRUE WHERE instance_id='scoped-device'`;
+  const revoked = makeRes();
+  await handleClassroomSnapshot(makeTopLevelReq('GET', {}, headers, query), revoked.res, Date.now());
+  assert.equal(revoked.calls.statusCode, 403);
+});
+
+test('database audit: changed revision domains are classified without attributing stale unrelated changes', async () => {
+  const initial = await readPayload();
+  const baseRevisions = initial.revisions;
+  await releaseWriteSlot();
+  const first = await post(admin.token, {
+    grades: [{ id: 'g1', name: 'Grade one' }],
+    baseUpdatedAt: initial.updatedAt,
+    baseRevisions,
+  });
+  assert.equal(first.statusCode, 200);
+  await releaseWriteSlot();
+  const second = await post(admin.token, {
+    alerts: { enabled: false, durationSec: 8, states: {}, custom: [], silentMode: 'all', updatedAt: Date.now() },
+    baseUpdatedAt: initial.updatedAt,
+    baseRevisions,
+  });
+  assert.equal(second.statusCode, 200);
+  const rows =
+    (await authSql()`SELECT action FROM app_audit_logs WHERE action LIKE 'exam-data.%' AND action <> 'exam-data.update' ORDER BY id`) as Array<{
+      action: string;
+    }>;
+  assert.deepEqual(
+    rows.map((row) => row.action),
+    ['exam-data.grade.create', 'exam-data.alerts.update'],
+  );
+});
+
+test('database audit: grade create, edit and delete identify the changed object', async () => {
+  for (const grades of [[{ id: 'g1', name: 'First' }], [{ id: 'g1', name: 'Changed' }], []]) {
+    const before = await readPayload();
+    await releaseWriteSlot();
+    const response = await post(admin.token, { grades, baseUpdatedAt: before.updatedAt });
+    assert.equal(response.statusCode, 200);
+  }
+  const rows = await authSql()`SELECT action, resource_type, resource_id FROM app_audit_logs
+    WHERE action LIKE 'exam-data.grade.%' ORDER BY id`;
+  assert.deepEqual(
+    rows.map((row) => [row.action, row.resource_type, row.resource_id]),
+    [
+      ['exam-data.grade.create', 'grade', 'g1'],
+      ['exam-data.grade.edit', 'grade', 'g1'],
+      ['exam-data.grade.delete', 'grade', 'g1'],
+    ],
+  );
+  const response = await searchAudit(admin.token, { action: 'exam-data.grade.edit' });
+  const logs = Array.isArray(response.body.logs) ? response.body.logs : [];
+  assert.equal(logs[0]?.detail?.oldName, 'First');
+  assert.equal(logs[0]?.detail?.newName, 'Changed');
+});
+
 test('database write: the global write slot admits exactly one concurrent acquirer', async () => {
   const results = await Promise.all([acquireGlobalWriteSlot(), acquireGlobalWriteSlot()]);
   assert.equal(results.filter(Boolean).length, 1);
@@ -845,7 +1483,7 @@ test('top-level handler: OPTIONS bypasses the rate limiter', async () => {
   );
 
   const next = makeRes();
-  await examsHandler(makeTopLevelReq('GET'), next.res);
+  await examsHandler(makeTopLevelReq('GET', {}, { authorization: `Bearer ${admin.token}` }), next.res);
   assert.equal(next.calls.statusCode, 200);
 });
 
@@ -855,13 +1493,23 @@ test('top-level handler: concurrent reads return the same current snapshot', asy
   });
   let responses = Array.from({ length: 5 }, () => makeRes());
   await Promise.all(
-    responses.map(({ res }) => examsHandler(makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11' }), res)),
+    responses.map(({ res }) =>
+      examsHandler(
+        makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11', authorization: `Bearer ${admin.token}` }),
+        res,
+      ),
+    ),
   );
   if (!responses.every(({ calls }) => calls.statusCode === 200)) {
     // Neon pooler can surface a transient transport 500 under parallel load; retry the batch once.
     responses = Array.from({ length: 5 }, () => makeRes());
     await Promise.all(
-      responses.map(({ res }) => examsHandler(makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11' }), res)),
+      responses.map(({ res }) =>
+        examsHandler(
+          makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.11', authorization: `Bearer ${admin.token}` }),
+          res,
+        ),
+      ),
     );
   }
   assert.deepEqual(
@@ -905,13 +1553,39 @@ test('top-level handler: the general entry limit rejects the request over its bu
   const maximum = readRateLimitSetting(process.env.ENTRY_RATE_LIMIT_MAX_REQUESTS, 30);
   const responses = Array.from({ length: maximum + 1 }, () => makeRes());
   for (const { res } of responses)
-    await examsHandler(makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.12' }), res);
+    await examsHandler(
+      makeTopLevelReq('GET', {}, { 'x-forwarded-for': '203.0.113.12', authorization: `Bearer ${admin.token}` }),
+      res,
+    );
   assert.equal(
     responses.slice(0, maximum).every(({ calls }) => calls.statusCode === 200),
     true,
   );
   assert.equal(responses[maximum].calls.statusCode, 429);
   assert.equal(responses[maximum].calls.body?.code, 'RATE_LIMITED');
+});
+
+test('shared rate limiter: concurrent requests across handlers consume one database-backed budget', async () => {
+  const key = `integration-shared-limit:${Date.now()}:${process.pid}`;
+  const options = { windowMs: 60_000, maxRequests: 4 };
+  const decisions = await Promise.all(Array.from({ length: 12 }, () => consumeRateLimit(key, options)));
+  assert.equal(decisions.filter((decision) => decision.allowed).length, 4);
+  assert.ok(decisions.filter((decision) => !decision.allowed).every((decision) => decision.retryAfterMs > 0));
+});
+
+test('shared rate limiter: rotating bearer tokens still share an IP ceiling', async () => {
+  const reqFor = (token: string) => ({
+    headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': '203.0.113.28' },
+    method: 'POST',
+    body: { action: 'snapshot-save' },
+  });
+  const decisions = await Promise.all(
+    ['arbitrary-token-a', 'arbitrary-token-b', 'arbitrary-token-c', 'arbitrary-token-d'].map((token) =>
+      consumeRequestRateLimit('integration-rotating-token', reqFor(token), { windowMs: 60_000, maxRequests: 1 }, 2),
+    ),
+  );
+  assert.equal(decisions.filter((decision) => decision.allowed).length, 2);
+  assert.equal(decisions.filter((decision) => !decision.allowed).length, 2);
 });
 
 // 域级提交（v2.8.7 / T-287-01）：客户端只发变化的域，服务端未携带的域必须保持原值。
@@ -1067,4 +1741,482 @@ test('database write: 不带 baseRevisions 的老客户端仍按整行版本判�
   assert.equal(legacy.body.remotePartial, undefined, '老客户端仍然拿整份 remote');
   assert.ok((legacy.body.remote as Record<string, unknown>).majors !== undefined, '整份 remote 必须含非冲突域');
   assert.equal((await readPayload()).scheduleMode, 'major-only');
+});
+
+test('pairing batch: configured TTL, scoped status, consumption and disable/re-enable', async () => {
+  await seedExam({
+    grades: [{ id: 'g1', name: '一年级' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1', name: '一班' },
+      { id: 'c2', gradeId: 'g1', name: '二班' },
+    ],
+  });
+  const settings = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true, expiresInMinutes: 25 }), settings.res);
+  assert.equal(settings.calls.statusCode, 200);
+  const batch = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { classIds: ['c1', 'c2'] }), batch.res);
+  assert.equal(batch.calls.statusCode, 200);
+  const codes = batch.calls.body.codes as Array<{
+    id: string;
+    code: string;
+    classId: string;
+    createdAt: number;
+    expiresAt: number;
+  }>;
+  assert.equal(codes.length, 2);
+  assert.equal(new Set(codes.map((c) => c.code)).size, 2);
+  for (const code of codes) {
+    assert.match(code.code, /^\d{6}$/);
+    assert.equal(code.expiresAt - code.createdAt, 25 * 60000);
+    assert.equal('codeHash' in code, false);
+  }
+  await seedRoles();
+  const reader = await createUser('scoped-pairing-reader', 'class_admin', [
+    { type: 'class', gradeId: 'g1', classId: 'c1' },
+  ]);
+  const list = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(reader.token, {}), method: 'GET' } as VercelRequest, list.res);
+  assert.equal(list.calls.statusCode, 200);
+  const records = list.calls.body.codes as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    records.map((c) => c.classId),
+    ['c1'],
+  );
+  assert.equal(records[0].code, codes[0].code, 'authorized readers recover digits after refreshing');
+  assert.equal('code_hash' in records[0], false);
+  assert.equal('code_encrypted' in records[0], false);
+  const storedCodes = await database()`SELECT code_encrypted FROM device_pairing_codes`;
+  assert.ok(storedCodes.every((row) => typeof row.code_encrypted === 'string' && row.code_encrypted.startsWith('v1.')));
+  assert.ok(storedCodes.every((row) => !codes.some((code) => row.code_encrypted === code.code)));
+
+  const disabledCode = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [codes[1].id], operation: 'disable' }), disabledCode.res);
+  assert.equal(disabledCode.calls.statusCode, 200);
+  const disabledList = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(admin.token, {}), method: 'GET' } as VercelRequest, disabledList.res);
+  assert.equal(
+    (disabledList.calls.body.codes as Array<{ id: string; status: string }>).find((code) => code.id === codes[1].id)
+      ?.status,
+    'disabled',
+  );
+  const enabledCode = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [codes[1].id], operation: 'enable' }), enabledCode.res);
+  assert.equal(enabledCode.calls.statusCode, 200);
+  const denied = makeRes();
+  await handleDevicePairingCode(makeReq(reader.token, { classIds: ['c1', 'c2'] }), denied.res);
+  assert.equal(denied.calls.statusCode, 403);
+  const paired = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'batch-classroom', code: codes[0].code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const used = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(admin.token, {}), method: 'GET' } as VercelRequest, used.res);
+  assert.equal(
+    (used.calls.body.codes as Array<{ id: string; status: string }>).find((c) => c.id === codes[0].id)?.status,
+    'used',
+  );
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: false }), makeRes().res);
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), makeRes().res);
+  const old = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'old-code', code: codes[1].code }), old.res);
+  assert.equal(old.calls.statusCode, 400);
+  const deletedCode = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [codes[1].id], operation: 'delete' }), deletedCode.res);
+  assert.equal(deletedCode.calls.statusCode, 200, 'expired pairing codes remain deletable');
+  const afterDelete = makeRes();
+  await handleDevicePairingCodes({ ...makeReq(admin.token, {}), method: 'GET' } as VercelRequest, afterDelete.res);
+  assert.equal(
+    (afterDelete.calls.body.codes as Array<{ id: string }>).some((code) => code.id === codes[1].id),
+    false,
+  );
+});
+
+test('pairing management: scoped atomic batches, disable/enable, deletion and single-use protection', async () => {
+  await seedExam({
+    grades: [{ id: 'g1' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1' },
+      { id: 'c2', gradeId: 'g1' },
+    ],
+  });
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), makeRes().res);
+  const issued = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { classIds: ['c1', 'c2'] }), issued.res);
+  assert.equal(issued.calls.statusCode, 200);
+  const codes = issued.calls.body.codes as Array<{ id: string; code: string }>;
+  const ids = codes.map((code) => code.id);
+  await seedRoles();
+  const scoped = await createUser('pairing-manager', 'class_admin', [{ type: 'class', gradeId: 'g1', classId: 'c1' }]);
+  for (const operation of ['enable', 'disable', 'delete']) {
+    const denied = makeRes();
+    await handleDevicePairingCodes(makeReq(scoped.token, { ids, operation }), denied.res);
+    assert.equal(denied.calls.statusCode, 409);
+    assert.equal(
+      Number(
+        (await database()`SELECT count(*) AS count FROM device_pairing_codes WHERE invalidated_at IS NULL`)[0].count,
+      ),
+      2,
+      'mixed-scope batches cannot partially change records',
+    );
+  }
+  const anonymous = makeRes();
+  await handleDevicePairingCodes(makeTopLevelReq('GET'), anonymous.res);
+  assert.equal(anonymous.calls.statusCode, 401);
+  const disabled = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'disable' }), disabled.res);
+  assert.equal(disabled.calls.statusCode, 200);
+  const cannotPair = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'management-probe', code: codes[0].code }),
+    cannotPair.res,
+  );
+  assert.equal(cannotPair.calls.statusCode, 400);
+  const enabled = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'enable' }), enabled.res);
+  assert.equal(enabled.calls.statusCode, 200);
+  const paired = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'management-probe', code: codes[0].code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const cannotRevive = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'enable' }), cannotRevive.res);
+  assert.equal(cannotRevive.calls.statusCode, 409, 'used codes cannot be revived');
+  await database()`UPDATE device_pairing_codes SET expires_at=0 WHERE code_id=${ids[1]}`;
+  const expired = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids: [ids[1]], operation: 'enable' }), expired.res);
+  assert.equal(expired.calls.statusCode, 409, 'expired codes cannot be revived');
+  const deleted = makeRes();
+  await handleDevicePairingCodes(makeReq(admin.token, { ids, operation: 'delete' }), deleted.res);
+  assert.equal(deleted.calls.statusCode, 200);
+  assert.equal(Number((await database()`SELECT count(*) AS count FROM device_pairing_codes`)[0].count), 0);
+  const heartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq(
+      'POST',
+      { instanceId: 'management-probe' },
+      { authorization: `Bearer ${paired.calls.body.deviceCredential}` },
+    ),
+    heartbeat.res,
+  );
+  assert.equal(heartbeat.calls.statusCode, 200, 'deleting used codes does not revoke the paired device');
+});
+
+test('legacy class selection: occupied markers and authenticated class switches preserve paired plugins', async () => {
+  await seedExam({
+    grades: [{ id: 'g1', name: '一年级' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1', name: '一班' },
+      { id: 'c2', gradeId: 'g1', name: '二班' },
+    ],
+  });
+  const first = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'legacy-classroom', gradeId: 'g1', classId: 'c1' }),
+    first.res,
+  );
+  assert.equal(first.calls.statusCode, 200);
+  const verified = makeRes();
+  await handleDeviceBindingStatus(
+    makeTopLevelReq(
+      'GET',
+      {},
+      { authorization: `Bearer ${first.calls.body.deviceCredential}` },
+      { instanceId: 'legacy-classroom' },
+    ),
+    verified.res,
+  );
+  assert.equal(verified.calls.statusCode, 200);
+  assert.deepEqual(verified.calls.body.binding, { gradeId: 'g1', classId: 'c1', revoked: false, isManagement: false });
+  assert.equal(verified.calls.body.gradeName, '一年级');
+  assert.equal(verified.calls.body.className, '一班');
+  const forged = makeRes();
+  await handleDeviceBindingStatus(
+    makeTopLevelReq(
+      'GET',
+      {},
+      { authorization: `Bearer ${createDeviceCredential()}` },
+      { instanceId: 'legacy-classroom' },
+    ),
+    forged.res,
+  );
+  assert.equal(forged.calls.statusCode, 403, 'knowing an instance ID cannot disclose its binding');
+  assert.equal('binding' in forged.calls.body, false);
+  const options = makeRes();
+  await handleDeviceBindingOptions(makeTopLevelReq('GET', {}, {}, { instanceId: 'another-classroom' }), options.res);
+  assert.deepEqual(options.calls.body.occupiedClassIds, ['c1']);
+  assert.equal('bindings' in options.calls.body, false, 'public options disclose class occupancy only');
+  const now = Date.now();
+  await database()`INSERT INTO classisland_plugin_instances(plugin_instance_id, client_secret_hash, viewer_instance_id, grade_id, class_id, paired, created_at, updated_at)
+    VALUES ('legacy-plugin', 'hash', 'legacy-classroom', 'g1', 'c1', TRUE, ${now}, ${now})`;
+  const switched = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq(
+      'POST',
+      { instanceId: 'legacy-classroom', gradeId: 'g1', classId: 'c2' },
+      { authorization: `Bearer ${first.calls.body.deviceCredential}` },
+    ),
+    switched.res,
+  );
+  assert.equal(switched.calls.statusCode, 200);
+  assert.deepEqual(
+    await database()`SELECT paired,grade_id,class_id FROM classisland_plugin_instances WHERE plugin_instance_id='legacy-plugin'`,
+    [{ paired: true, grade_id: 'g1', class_id: 'c2' }],
+  );
+});
+
+test('direct class selection: public names only, credential protection, independent replacement policy and enabled guard', async () => {
+  await seedExam({
+    grades: [{ id: 'g1', name: '一年级' }],
+    classes: [
+      { id: 'c1', gradeId: 'g1', name: '一班', secret: 'private' },
+      { id: 'c2', gradeId: 'g1', name: '二班' },
+    ],
+  });
+  const options = makeRes();
+  await handleDeviceBindingOptions(makeTopLevelReq('GET', {}, {}, { instanceId: 'new-classroom' }), options.res);
+  assert.equal(options.calls.statusCode, 200);
+  assert.deepEqual(options.calls.body.classes, [
+    { id: 'c1', gradeId: 'g1', name: '一班' },
+    { id: 'c2', gradeId: 'g1', name: '二班' },
+  ]);
+  assert.deepEqual(options.calls.body.occupiedClassIds, []);
+  const first = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-one', gradeId: 'g1', classId: 'c1' }),
+    first.res,
+  );
+  assert.equal(first.calls.statusCode, 200);
+  assert.ok(first.calls.body.deviceCredential);
+  const forged = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-one', gradeId: 'g1', classId: 'c1' }),
+    forged.res,
+  );
+  assert.equal(forged.calls.statusCode, 403);
+  assert.equal(forged.calls.body.code, 'DEVICE_IDENTITY_INVALID');
+  assert.equal(forged.calls.body.error, '无法验证此设备身份，请使用新设备身份或由管理员重新绑定');
+  await database()`INSERT INTO classisland_plugin_instances(plugin_instance_id,client_secret_hash,viewer_instance_id,grade_id,class_id,paired,pair_token_hash,pair_expires_at,created_at,updated_at)
+    VALUES ('direct-plugin','hash','direct-one','g1','c1',TRUE,'direct-pair-token',9999999999999,0,0)`;
+  await database()`INSERT INTO device_commands(id,instance_id,action,created_at,status)
+    VALUES ('direct-command','direct-one','pause',0,'pending')`;
+  const conflict = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-two', gradeId: 'g1', classId: 'c1' }),
+    conflict.res,
+  );
+  assert.equal(conflict.calls.statusCode, 409);
+  assert.equal(conflict.calls.body.code, 'CLASS_DEVICE_EXISTS');
+  const directSettings = makeRes();
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(
+    makeReq(admin.token, { enabled: false, allowDirectBindingReplacement: true }),
+    directSettings.res,
+  );
+  assert.equal(directSettings.calls.statusCode, 200);
+  assert.equal(directSettings.calls.body.allowDeviceReplacement, false);
+  assert.equal(directSettings.calls.body.allowDirectBindingReplacement, true);
+  const replaced = makeRes();
+  await releaseWriteSlot();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-two', gradeId: 'g1', classId: 'c1' }),
+    replaced.res,
+  );
+  assert.equal(replaced.calls.statusCode, 200);
+  assert.equal(replaced.calls.body.replaced, true);
+  assert.deepEqual(await database()`SELECT instance_id,revoked FROM device_instances ORDER BY instance_id`, [
+    { instance_id: 'direct-one', revoked: true },
+    { instance_id: 'direct-two', revoked: false },
+  ]);
+  assert.deepEqual(
+    await database()`SELECT paired,grade_id,class_id,pair_token_hash FROM classisland_plugin_instances WHERE plugin_instance_id='direct-plugin'`,
+    [{ paired: false, grade_id: '', class_id: '', pair_token_hash: null }],
+  );
+  assert.equal((await database()`SELECT status FROM device_commands WHERE id='direct-command'`)[0].status, 'expired');
+  await releaseWriteSlot();
+  const revokedRebind = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-one', gradeId: 'g1', classId: 'c2' }),
+    revokedRebind.res,
+  );
+  assert.equal(revokedRebind.calls.statusCode, 200, 'a revoked old device can enroll into a blank class');
+  assert.ok(revokedRebind.calls.body.deviceCredential);
+  assert.notEqual(revokedRebind.calls.body.deviceCredential, first.calls.body.deviceCredential);
+  assert.equal(revokedRebind.calls.body.replaced, false);
+  assert.deepEqual(await database()`SELECT class_id, revoked FROM device_instances WHERE instance_id='direct-one'`, [
+    { class_id: 'c2', revoked: false },
+  ]);
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), makeRes().res);
+  const blocked = makeRes();
+  await handleDeviceBinding(
+    makeTopLevelReq('POST', { instanceId: 'direct-three', gradeId: 'g1', classId: 'c1', replaceExisting: true }),
+    blocked.res,
+  );
+  assert.equal(blocked.calls.statusCode, 403);
+  assert.equal(blocked.calls.body.code, 'PAIRING_REQUIRED');
+});
+
+test('pairing replacement: default off preserves code; opt-in revokes old terminal, guest generation, plugin and commands', async () => {
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  const defaults = makeRes();
+  await handleDevicePairingSettings(makeTopLevelReq('GET'), defaults.res);
+  assert.equal(defaults.calls.body.allowDeviceReplacement, false);
+  assert.equal(defaults.calls.body.allowDirectBindingReplacement, false);
+  await releaseWriteSlot();
+  const settings = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true }), settings.res);
+  assert.equal(settings.calls.body.allowDeviceReplacement, false);
+  assert.equal(settings.calls.body.allowDirectBindingReplacement, false);
+  const oldCredential = createDeviceCredential();
+  await database()`INSERT INTO device_instances(instance_id,grade_id,class_id,device_credential_hash,updated_at)
+    VALUES ('old-terminal','g1','c1',${hashDeviceSecret(oldCredential)},0)`;
+  await database()`INSERT INTO classisland_plugin_instances(plugin_instance_id,client_secret_hash,viewer_instance_id,grade_id,class_id,paired,pair_token_hash,pair_expires_at,created_at,updated_at)
+    VALUES ('old-plugin','secret-hash','old-terminal','g1','c1',TRUE,'old-pair-token',9999999999999,0,0)`;
+  await database()`INSERT INTO device_commands(id,instance_id,action,created_at,status)
+    VALUES ('old-command','old-terminal','pause',0,'pending')`;
+  const issued = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), issued.res);
+  assert.equal(issued.calls.statusCode, 200);
+  const code = issued.calls.body.code;
+  await releaseWriteSlot();
+  const conflict = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'new-terminal', code, replaceExisting: true }),
+    conflict.res,
+  );
+  assert.equal(conflict.calls.statusCode, 409, 'client flags cannot override the server setting');
+  assert.equal(conflict.calls.body.code, 'CLASS_DEVICE_EXISTS');
+  assert.equal((await database()`SELECT consumed_at FROM device_pairing_codes`)[0].consumed_at, null);
+  assert.equal(
+    (await database()`SELECT revoked FROM device_instances WHERE instance_id='old-terminal'`)[0].revoked,
+    false,
+  );
+  await releaseWriteSlot();
+  const enabled = makeRes();
+  await handleDevicePairingSettings(makeReq(admin.token, { enabled: true, allowDeviceReplacement: true }), enabled.res);
+  assert.equal(enabled.calls.statusCode, 200);
+  assert.equal(enabled.calls.body.allowDeviceReplacement, true);
+  await releaseWriteSlot();
+  const paired = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: 'new-terminal', code }), paired.res);
+  assert.equal(paired.calls.statusCode, 200);
+  const bindings = await database()`SELECT instance_id FROM device_instances WHERE class_id='c1' AND revoked=FALSE`;
+  assert.deepEqual(
+    bindings.map((row) => row.instance_id),
+    ['new-terminal'],
+  );
+  const old = (
+    await database()`SELECT revoked,device_credential_hash,guest_token_version FROM device_instances WHERE instance_id='old-terminal'`
+  )[0];
+  assert.equal(old.revoked, true);
+  assert.equal(old.device_credential_hash, '');
+  assert.equal(Number(old.guest_token_version), 2);
+  const plugin = (
+    await database()`SELECT paired,grade_id,class_id,pair_token_hash FROM classisland_plugin_instances WHERE plugin_instance_id='old-plugin'`
+  )[0];
+  assert.deepEqual(plugin, { paired: false, grade_id: '', class_id: '', pair_token_hash: null });
+  assert.equal((await database()`SELECT status FROM device_commands WHERE id='old-command'`)[0].status, 'expired');
+  const heartbeat = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq('POST', { instanceId: 'old-terminal' }, { authorization: `Bearer ${oldCredential}` }),
+    heartbeat.res,
+  );
+  assert.equal(heartbeat.calls.statusCode, 401);
+  const snapshot = makeRes();
+  await handleClassroomSnapshot(
+    makeTopLevelReq('GET', {}, { authorization: `Bearer ${oldCredential}` }, { instanceId: 'old-terminal' }),
+    snapshot.res,
+    Date.now(),
+  );
+  assert.equal(snapshot.calls.statusCode, 403);
+  const current = makeRes();
+  await handleDeviceHeartbeat(
+    makeTopLevelReq(
+      'POST',
+      { instanceId: 'new-terminal' },
+      { authorization: `Bearer ${paired.calls.body.deviceCredential}` },
+    ),
+    current.res,
+  );
+  assert.equal(current.calls.statusCode, 200);
+});
+
+test('pairing replacement: concurrent codes leave one terminal; management devices and revoked issuers cannot consume codes', async () => {
+  await seedExam({ grades: [{ id: 'g1' }], classes: [{ id: 'c1', gradeId: 'g1' }] });
+  await releaseWriteSlot();
+  await handleDevicePairingSettings(
+    makeReq(admin.token, { enabled: true, allowDeviceReplacement: true }),
+    makeRes().res,
+  );
+  const firstCode = makeRes();
+  const secondCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), firstCode.res);
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), secondCode.res);
+  await releaseWriteSlot();
+  const first = makeRes();
+  const second = makeRes();
+  await Promise.all([
+    handleDevicePair(
+      makeTopLevelReq('POST', { instanceId: 'concurrent-one', code: firstCode.calls.body.code }),
+      first.res,
+    ),
+    handleDevicePair(
+      makeTopLevelReq('POST', { instanceId: 'concurrent-two', code: secondCode.calls.body.code }),
+      second.res,
+    ),
+  ]);
+  assert.equal([first, second].filter(({ calls }) => calls.statusCode === 200).length, 1);
+  assert.equal([first, second].filter(({ calls }) => calls.statusCode === 429).length, 1);
+  const retryId = first.calls.statusCode === 429 ? 'concurrent-one' : 'concurrent-two';
+  const retryCode = first.calls.statusCode === 429 ? firstCode.calls.body.code : secondCode.calls.body.code;
+  await releaseWriteSlot();
+  const retry = makeRes();
+  await handleDevicePair(makeTopLevelReq('POST', { instanceId: retryId, code: retryCode }), retry.res);
+  assert.equal(retry.calls.statusCode, 200);
+  assert.deepEqual(
+    (await database()`SELECT instance_id FROM device_instances WHERE class_id='c1' AND revoked=FALSE`).map(
+      (row) => row.instance_id,
+    ),
+    [retryId],
+  );
+
+  const protectedCode = makeRes();
+  await handleDevicePairingCode(makeReq(admin.token, { gradeId: 'g1', classId: 'c1' }), protectedCode.res);
+  await database()`INSERT INTO device_instances(instance_id,is_management,updated_at) VALUES ('protected-manager',TRUE,0)`;
+  await releaseWriteSlot();
+  const denied = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'protected-manager', code: protectedCode.calls.body.code }),
+    denied.res,
+  );
+  assert.equal(denied.calls.statusCode, 403);
+  assert.equal(denied.calls.body.code, 'MANAGEMENT_DEVICE');
+  assert.equal(
+    (await database()`SELECT consumed_at FROM device_pairing_codes WHERE code_id=${protectedCode.calls.body.id}`)[0]
+      .consumed_at,
+    null,
+  );
+  assert.equal((await database()`SELECT revoked FROM device_instances WHERE instance_id=${retryId}`)[0].revoked, false);
+
+  await database()`UPDATE app_users SET status='disabled' WHERE id=${admin.id}`;
+  await releaseWriteSlot();
+  const issuerDenied = makeRes();
+  await handleDevicePair(
+    makeTopLevelReq('POST', { instanceId: 'issuer-probe', code: protectedCode.calls.body.code }),
+    issuerDenied.res,
+  );
+  assert.equal(issuerDenied.calls.statusCode, 403);
+  assert.equal(
+    (await database()`SELECT consumed_at FROM device_pairing_codes WHERE code_id=${protectedCode.calls.body.id}`)[0]
+      .consumed_at,
+    null,
+  );
 });

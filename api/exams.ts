@@ -7,8 +7,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { requestId, sendDatabaseError, sendRateLimited } from './_apiError.js';
 import { applyCors } from './_cors.js';
-import { consumeRateLimit, getRateLimitKey, isWriteTierExemptAction, readRateLimitSetting } from './_rateLimiter.js';
-import { handleBootstrap, handleExamDataGet, handleExamDataPost } from './_exams/routes/examDataRoutes.js';
+import { consumeRequestRateLimit, isWriteTierExemptAction, readRateLimitSetting } from './_rateLimiter.js';
+import {
+  handleBootstrap,
+  handleClassroomSnapshot,
+  handleExamDataGet,
+  handleExamDataPost,
+} from './_exams/routes/examDataRoutes.js';
 import {
   handlePluginApi,
   handlePluginPairStart,
@@ -20,13 +25,25 @@ import {
 import {
   handleDeviceBindings,
   handleDeviceBindingOptions,
+  handleDevicePairingCode,
+  handleDevicePairingCodes,
   handleManagedDeviceSetup,
   handleDeviceRoleUpdate,
   handleDeviceCommand,
   handleDeviceRevoke,
 } from './_exams/routes/deviceAdminRoutes.js';
-import { handleDeviceBinding, handleDeviceHeartbeat } from './_exams/routes/deviceSelfRoutes.js';
-import { handleDesignPolicy, handleMajorBatchPresets, handleResetData } from './_exams/routes/settingsRoutes.js';
+import {
+  handleDeviceBinding,
+  handleDeviceBindingStatus,
+  handleDeviceHeartbeat,
+  handleDevicePair,
+} from './_exams/routes/deviceSelfRoutes.js';
+import {
+  handleDesignPolicy,
+  handleMajorBatchPresets,
+  handleResetData,
+  handleDevicePairingSettings,
+} from './_exams/routes/settingsRoutes.js';
 import { handleTimeControl } from './_exams/routes/timeControlRoutes.js';
 import { handleDashboard } from './_exams/routes/dashboardRoutes.js';
 import { EXAM_RECORD_GET_RESOURCES, handleExamRecordRoute } from './_exams/routes/examRecordRoutes.js';
@@ -48,10 +65,16 @@ const ACTION_ONLY_ROUTES: Record<string, RouteHandler> = {
   'plugin-bootstrap': (req, res) => handlePluginPairStatusOrBootstrap(req, res, 'plugin-bootstrap'),
   'plugin-viewer-heartbeat': (req, res) => handlePluginViewerHeartbeat(req, res),
   bootstrap: (req, res, startedAt) => handleBootstrap(req, res, startedAt),
+  'classroom-snapshot': (req, res, startedAt) => handleClassroomSnapshot(req, res, startedAt),
   dashboard: (req, res, startedAt) => handleDashboard(req, res, startedAt),
   'device-bindings': (req, res) => handleDeviceBindings(req, res),
   'device-binding-options': (req, res) => handleDeviceBindingOptions(req, res),
+  'device-pairing-code': (req, res) => handleDevicePairingCode(req, res),
+  'device-pairing-settings': (req, res) => handleDevicePairingSettings(req, res),
+  'device-pairing-codes': (req, res) => handleDevicePairingCodes(req, res),
+  'device-binding-status': (req, res) => handleDeviceBindingStatus(req, res),
   'device-binding': (req, res) => handleDeviceBinding(req, res),
+  'device-pair': (req, res) => handleDevicePair(req, res),
   'time-control': (req, res) => handleTimeControl(req, res),
 };
 
@@ -110,12 +133,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     'plugin-pair-status',
     'plugin-bootstrap',
     'plugin-viewer-heartbeat',
-    'device-binding',
-    'device-heartbeat',
   ]);
   const publicRequest =
     req.method === 'OPTIONS' ||
-    (req.method === 'GET' && action !== 'device-bindings') ||
+    (req.method === 'GET' &&
+      !['device-bindings', 'device-binding-options', 'device-binding-status'].includes(action)) ||
     (req.method === 'POST' && publicPostActions.has(action));
   // 只做“协商缓存”（ETag/If-None-Match），不再声明 public 共享缓存：
   // 之前的 `public, s-maxage=3` 允许 Vercel 边缘节点在写入后的几秒内，把旧数据返回给
@@ -127,8 +149,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!applyCors(req, res, { methods: ['GET', 'POST'], public: publicRequest })) return;
 
   try {
-    const rateLimitKey = getRateLimitKey(req);
-    const generalLimit = consumeRateLimit(rateLimitKey, {
+    const generalLimit = await consumeRequestRateLimit('exams:entry', req, {
       windowMs: GENERAL_RATE_LIMIT_WINDOW_MS,
       maxRequests: GENERAL_RATE_LIMIT_MAX_REQUESTS,
     });
@@ -138,7 +159,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (req.method === 'POST' && !isWriteTierExemptAction(action)) {
-      const writeLimit = consumeRateLimit(`${rateLimitKey}:write`, {
+      const writeLimit = await consumeRequestRateLimit('exams:write', req, {
         windowMs: WRITE_RATE_LIMIT_WINDOW_MS,
         maxRequests: WRITE_RATE_LIMIT_MAX_REQUESTS,
       });
