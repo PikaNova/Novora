@@ -71,6 +71,7 @@ export default function ClassMultiPicker({
   const pageCount = paginate ? Math.max(1, Math.ceil(visible.length / pageSize)) : 1;
   const currentPage = Math.min(page, pageCount - 1);
   const pageOptions = paginate ? visible.slice(currentPage * pageSize, (currentPage + 1) * pageSize) : visible;
+  const resultKey = `${gradeId ?? 'all'}:${query.trim().toLowerCase()}:${currentPage}:${pageSize}`;
   const groups = useMemo(
     () => [...new Map(pageOptions.map((item) => [item.gradeId, { id: item.gradeId, name: item.gradeName }])).values()],
     [pageOptions],
@@ -138,7 +139,7 @@ export default function ClassMultiPicker({
           已选择 {selectedIds.length} 个{noun}
         </div>
       )}
-      <div className="class-picker__groups">
+      <div className="class-picker__groups" key={resultKey}>
         {!visible.length && <p>{emptyText}</p>}
         {groups.map((group) => {
           const rows = pageOptions.filter((item) => item.gradeId === group.id);

@@ -23,8 +23,13 @@
   color: #f6f8fa;
   box-shadow: 0 12px 36px #0008;
   pointer-events: auto;
-  animation: notice-in 0.18s ease-out;
+  animation: notice-in var(--motion-fast) var(--motion-ease-out-expo) both;
   overflow: hidden;
+}
+
+.notice-toast.is-closing {
+  pointer-events: none;
+  animation: notice-out var(--motion-fast) var(--motion-ease-in-expo) both;
 }
 
 .notice-toast__progress {
@@ -60,6 +65,7 @@
   color: #c6cdd4;
   font-size: 12px;
   pointer-events: auto;
+  animation: notice-actions-in var(--motion-fast) var(--motion-ease-out-expo) both;
 }
 
 .notice-host__actions button {
@@ -210,6 +216,30 @@
   }
 }
 
+@keyframes notice-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+@keyframes notice-actions-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @keyframes notice-countdown {
   from {
     transform: scaleX(1);
@@ -258,7 +288,11 @@
     max-width: 100%;
     min-width: 0;
     overflow: hidden;
-    animation: notice-in-mobile 0.18s ease-out;
+    animation: notice-in-mobile var(--motion-fast) var(--motion-ease-out-expo) both;
+  }
+
+  .notice-toast.is-closing {
+    animation: notice-out-mobile var(--motion-fast) var(--motion-ease-in-expo) both;
   }
 
   .notice-toast > div {
@@ -297,14 +331,49 @@
   }
 }
 
+@keyframes notice-out-mobile {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+/* Portal 提醒共用轻量入场，避免草稿、初始化和移动端适配提示突然跳出。 */
+.admin-draft-hint,
+.admin-incomplete-prompt,
+.exam-mobile-notice {
+  animation: notice-surface-in var(--motion-standard) var(--motion-ease-out-expo) both;
+}
+
+@keyframes notice-surface-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .notice-toast,
-  .notice-toast.is-queue > svg,
-  .notice-toast__queue-bar::after {
+  html:not([data-motion='best-effects']) .notice-toast,
+  html:not([data-motion='best-effects']) .notice-host__actions,
+  html:not([data-motion='best-effects']) .admin-draft-hint,
+  html:not([data-motion='best-effects']) .admin-incomplete-prompt,
+  html:not([data-motion='best-effects']) .exam-mobile-notice,
+  html:not([data-motion='best-effects']) .notice-toast.is-queue > svg,
+  html:not([data-motion='best-effects']) .notice-toast__queue-bar::after {
     animation: none;
   }
 
-  .notice-toast__progress {
+  html:not([data-motion='best-effects']) .notice-toast__progress {
     animation: none;
     transform: none;
   }

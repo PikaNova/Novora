@@ -1463,12 +1463,38 @@ select.set-input {
 .set-collapse__chevron.is-open {
   transform: rotate(180deg);
 }
+.set-collapse__reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--motion-standard) var(--motion-ease-out-expo),
+    opacity var(--motion-fast) var(--motion-ease-standard),
+    visibility 0s var(--motion-standard);
+}
+.set-collapse__reveal.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.set-collapse__reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+}
 .set-collapse__body {
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 14px 18px 18px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='best-effects']) .set-collapse__reveal,
+  html:not([data-motion='best-effects']) .set-collapse__chevron {
+    transition: none;
+  }
 }
 .set-collapse__body .set-card__lead {
   margin-top: 0;

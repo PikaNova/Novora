@@ -29,6 +29,9 @@
   font-size: 12px;
   line-height: 1.5;
 }
+.major-timeline__empty {
+  animation: major-timeline-empty-in var(--motion-standard) var(--motion-ease-out-expo) both;
+}
 .major-timeline__groups {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -41,6 +44,16 @@
   padding: 12px 12px 4px;
   border-radius: 8px;
   background: linear-gradient(135deg, rgba(59, 143, 208, 0.07), transparent 58%), var(--timeline-surface);
+  animation: major-timeline-day-in var(--motion-medium) var(--motion-ease-out-expo) backwards;
+}
+.major-timeline__day:nth-child(2) {
+  animation-delay: var(--motion-stagger-lg);
+}
+.major-timeline__day:nth-child(3) {
+  animation-delay: calc(var(--motion-stagger-lg) + var(--motion-stagger-lg));
+}
+.major-timeline__day:nth-child(n + 4) {
+  animation-delay: calc(var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg));
 }
 .major-timeline__day-head {
   display: flex;
@@ -86,6 +99,17 @@
   line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transform-origin: left center;
+  animation: major-timeline-block-in var(--motion-medium) var(--motion-spring-snappy) backwards;
+}
+.major-timeline__rail-block:nth-child(2) {
+  animation-delay: var(--motion-stagger);
+}
+.major-timeline__rail-block:nth-child(3) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger));
+}
+.major-timeline__rail-block:nth-child(n + 4) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
 }
 .major-timeline__rail-block.is-overlap {
   background: var(--timeline-danger);
@@ -123,6 +147,16 @@
   min-width: 0;
   padding: 9px 0;
   background: rgba(255, 255, 255, 0.018);
+  animation: major-timeline-row-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
+}
+.major-timeline__day li:nth-child(2) {
+  animation-delay: var(--motion-stagger);
+}
+.major-timeline__day li:nth-child(3) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger));
+}
+.major-timeline__day li:nth-child(n + 4) {
+  animation-delay: calc(var(--motion-stagger) + var(--motion-stagger) + var(--motion-stagger));
 }
 .major-timeline__time {
   color: var(--timeline-text);
@@ -162,6 +196,61 @@
 }
 .major-timeline__warning {
   color: #f3b36b;
+}
+
+@keyframes major-timeline-empty-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes major-timeline-day-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes major-timeline-block-in {
+  from {
+    opacity: 0;
+    transform: scaleX(0.25);
+  }
+
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes major-timeline-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='best-effects']) .major-timeline__empty,
+  html:not([data-motion='best-effects']) .major-timeline__day,
+  html:not([data-motion='best-effects']) .major-timeline__rail-block,
+  html:not([data-motion='best-effects']) .major-timeline__day li {
+    animation: none;
+  }
 }
 @media (max-width: 800px) {
   .major-timeline__groups {

@@ -43,7 +43,7 @@ export default function MajorTimelinePreview({ items }: { items: ExamItem[] }) {
                       {validRows.map((row, index) => (
                         <span
                           className={`major-timeline__rail-block${row.overlap ? ' is-overlap' : ''}`}
-                          key={`${row.item.id}:${index}`}
+                          key={`${row.item.id}:${row.start}:${row.end}:${index}`}
                           style={{
                             left: `${((row.start - from) / span) * 100}%`,
                             width: `${Math.max(1.5, ((row.end - row.start) / span) * 100)}%`,
@@ -66,7 +66,7 @@ export default function MajorTimelinePreview({ items }: { items: ExamItem[] }) {
               })()}
               <ol>
                 {group.rows.map(({ item, start: rowStart, end: rowEnd, incomplete, overlap }, index) => (
-                  <li key={`${item.id}:${index}`}>
+                  <li key={`${item.id}:${rowStart}:${rowEnd}:${index}`}>
                     <div className="major-timeline__time">
                       {Number.isFinite(rowStart) ? formatClockHm(rowStart) : '--:--'} —{' '}
                       {Number.isFinite(rowEnd) ? formatClockHm(rowEnd) : '--:--'}

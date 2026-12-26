@@ -5,8 +5,9 @@ import TestRenderer, { act } from 'react-test-renderer';
 import NoticeHost from '../src/components/NoticeHost.js';
 import { dismissNotice, notify } from '../src/services/notify.js';
 
-function setup() {
+function setup({ animateExit = false }: { animateExit?: boolean } = {}) {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const listeners = new Map<string, EventListener>();
   const timers = new Map<number, { callback: () => void; durationMs: number }>();
   let nextTimer = 0;
@@ -34,8 +35,17 @@ function setup() {
       clearTimeout(id: number) {
         timers.delete(id);
       },
+      matchMedia() {
+        return { matches: false };
+      },
     },
   });
+  if (animateExit) {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { documentElement: { dataset: {} } },
+    });
+  }
   let renderer!: TestRenderer.ReactTestRenderer;
   const render = async () => {
     await act(async () => {
@@ -46,10 +56,28 @@ function setup() {
     if (renderer) act(() => renderer.unmount());
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else Reflect.deleteProperty(globalThis, 'window');
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else Reflect.deleteProperty(globalThis, 'document');
     Date.now = originalNow;
   };
   return { render, cleanup, renderer: () => renderer, timers, advance: (ms: number) => (now += ms) };
 }
+
+test('visible notices finish their exit animation before removal', async () => {
+  const host = setup({ animateExit: true });
+  try {
+    await host.render();
+    act(() => notify('success', 'saved', undefined, { durationMs: 0 }));
+    const card = host.renderer().root.findByType('article');
+    act(() => card.findByProps({ 'aria-label': '关闭提醒' }).props.onClick());
+    assert.match(host.renderer().root.findByType('article').props.className, /is-closing/);
+    assert.equal(host.renderer().root.findAllByType('article').length, 1);
+    act(() => [...host.timers.values()][0].callback());
+    assert.equal(host.renderer().root.findAllByType('article').length, 0);
+  } finally {
+    host.cleanup();
+  }
+});
 
 test('persistent notifications stay visible until dismissed and omit the countdown', async () => {
   const host = setup();

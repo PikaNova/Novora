@@ -12,9 +12,11 @@ type Notice = {
   updatedAt: number;
   paused?: boolean;
   remainingMs?: number;
+  closing?: boolean;
 };
 type Timer = { timeoutId: number; startedAt: number; remainingMs: number };
 const MAX_VISIBLE = 4;
+const EXIT_DURATION_MS = 180;
 const META = {
   error: { label: '错误提醒', Icon: CircleX },
   warning: { label: '提示', Icon: AlertTriangle },
@@ -28,6 +30,7 @@ export default function NoticeHost() {
   const itemsRef = useRef<Notice[]>([]);
   const queuedRef = useRef<Notice[]>([]);
   const timersRef = useRef(new Map<string, Timer>());
+  const exitTimersRef = useRef(new Map<string, number>());
   const hoveredRef = useRef(new Set<string>());
   const focusedRef = useRef(new Set<string>());
   const revisionRef = useRef(0);
@@ -45,19 +48,18 @@ export default function NoticeHost() {
     timersRef.current.delete(id);
   };
 
-  const clearAll = () => {
-    timersRef.current.forEach((timer) => window.clearTimeout(timer.timeoutId));
-    timersRef.current.clear();
-    queuedRef.current = [];
-    hoveredRef.current.clear();
-    focusedRef.current.clear();
-    setVisible([]);
+  const clearExitTimer = (id: string) => {
+    const timer = exitTimersRef.current.get(id);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    exitTimersRef.current.delete(id);
   };
 
-  const removeVisible = (id: string, updatedAt?: number) => {
+  const finalizeRemoval = (id: string, updatedAt?: number) => {
     const current = itemsRef.current.find((item) => item.id === id);
     if (!current || (updatedAt !== undefined && current.updatedAt !== updatedAt)) return;
     clearTimer(id);
+    clearExitTimer(id);
     hoveredRef.current.delete(id);
     focusedRef.current.delete(id);
     const nextQueued = queuedRef.current.shift();
@@ -68,8 +70,41 @@ export default function NoticeHost() {
     }
   };
 
+  const shouldAnimateExit = () => {
+    if (typeof document === 'undefined') return false;
+    const mode = document.documentElement.dataset.motion;
+    if (mode === 'best-performance') return false;
+    if (mode === 'best-effects') return true;
+    return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  };
+
+  const removeVisible = (id: string, updatedAt?: number) => {
+    const current = itemsRef.current.find((item) => item.id === id);
+    if (!current || current.closing || (updatedAt !== undefined && current.updatedAt !== updatedAt)) return;
+    clearTimer(id);
+    hoveredRef.current.delete(id);
+    focusedRef.current.delete(id);
+    if (!shouldAnimateExit()) {
+      finalizeRemoval(id, updatedAt);
+      return;
+    }
+    setVisible(
+      itemsRef.current.map((item) =>
+        item.id === id ? { ...item, closing: true, paused: true, remainingMs: undefined } : item,
+      ),
+    );
+    const timeoutId = window.setTimeout(() => finalizeRemoval(id, updatedAt), EXIT_DURATION_MS);
+    exitTimersRef.current.set(id, timeoutId);
+  };
+
+  const clearAll = () => {
+    queuedRef.current = [];
+    forceRender((value) => value + 1);
+    for (const item of [...itemsRef.current]) removeVisible(item.id, item.updatedAt);
+  };
+
   const schedule = (item: Notice) => {
-    if (item.durationMs === 0 || item.paused) return;
+    if (item.durationMs === 0 || item.paused || item.closing) return;
     const remainingMs = item.remainingMs ?? item.durationMs ?? defaultDuration(item.tone);
     clearTimer(item.id);
     const startedAt = Date.now();
@@ -80,7 +115,7 @@ export default function NoticeHost() {
   const pause = (id: string) => {
     const item = itemsRef.current.find((value) => value.id === id);
     const timer = timersRef.current.get(id);
-    if (!item || item.durationMs === 0 || item.paused) return;
+    if (!item || item.durationMs === 0 || item.paused || item.closing) return;
     const remainingMs = timer
       ? Math.max(0, timer.remainingMs - (Date.now() - timer.startedAt))
       : (item.durationMs ?? defaultDuration(item.tone));
@@ -90,7 +125,7 @@ export default function NoticeHost() {
 
   const resume = (id: string) => {
     const item = itemsRef.current.find((value) => value.id === id);
-    if (!item?.paused || hoveredRef.current.has(id) || focusedRef.current.has(id)) return;
+    if (!item?.paused || item.closing || hoveredRef.current.has(id) || focusedRef.current.has(id)) return;
     const next = { ...item, paused: false };
     setVisible(itemsRef.current.map((value) => (value.id === id ? next : value)));
     schedule(next);
@@ -98,14 +133,16 @@ export default function NoticeHost() {
 
   useEffect(() => {
     const timers = timersRef.current;
+    const exitTimers = exitTimersRef.current;
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<Notice>).detail;
       if (!detail?.message || !META[detail.tone]) return;
       const updatedAt = ++revisionRef.current;
       const existing = itemsRef.current.find((item) => item.id === detail.id);
       if (existing) {
-        const next = { ...existing, ...detail, updatedAt, remainingMs: undefined };
+        const next = { ...existing, ...detail, updatedAt, remainingMs: undefined, paused: false, closing: false };
         clearTimer(detail.id);
+        clearExitTimer(detail.id);
         setVisible(itemsRef.current.map((item) => (item.id === detail.id ? next : item)));
         schedule(next);
         return;
@@ -141,6 +178,8 @@ export default function NoticeHost() {
       window.removeEventListener(NOTICE_DISMISS_EVENT, dismiss);
       timers.forEach((timer) => window.clearTimeout(timer.timeoutId));
       timers.clear();
+      exitTimers.forEach((timer) => window.clearTimeout(timer));
+      exitTimers.clear();
     };
     // Event handlers use refs so the subscription and active timers survive renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -154,7 +193,7 @@ export default function NoticeHost() {
         const durationMs = item.durationMs ?? defaultDuration(item.tone);
         return (
           <article
-            className={`notice-toast is-${item.tone}${isQueue ? ' is-queue' : ''}`}
+            className={`notice-toast is-${item.tone}${isQueue ? ' is-queue' : ''}${item.closing ? ' is-closing' : ''}`}
             key={item.id}
             role={item.tone === 'error' ? 'alert' : 'status'}
             onMouseEnter={() => {

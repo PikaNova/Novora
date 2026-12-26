@@ -1,5 +1,7 @@
-import React, { useEffect, useState, type ReactNode } from 'react';
+import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
+
+const COLLAPSE_DURATION_MS = 240;
 
 export default function SettingsCollapsibleCard({
   storageKey,
@@ -29,6 +31,20 @@ export default function SettingsCollapsibleCard({
     }
     return defaultOpen;
   });
+  const [rendered, setRendered] = useState(open);
+  const closeTimerRef = useRef<number | null>(null);
+  const setExpanded = useCallback((next: boolean) => {
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
+    if (next) setRendered(true);
+    setOpen(next);
+    if (!next) {
+      closeTimerRef.current = window.setTimeout(() => {
+        setRendered(false);
+        closeTimerRef.current = null;
+      }, COLLAPSE_DURATION_MS);
+    }
+  }, []);
   // 需要「首次进入就展开」的场景（例如平台凭据尚未配置）时，展开条件要等数据加载后才成立，
   // 因此这里补一次自动展开；用户手动收起过（存了 '0'）就不再打扰。
   useEffect(() => {
@@ -38,8 +54,8 @@ export default function SettingsCollapsibleCard({
     } catch {
       /* 忽略存储异常 */
     }
-    setOpen(true);
-  }, [defaultOpen, storageKey]);
+    setExpanded(true);
+  }, [defaultOpen, storageKey, setExpanded]);
   useEffect(() => {
     try {
       localStorage.setItem(storageKey, open ? '1' : '0');
@@ -47,15 +63,16 @@ export default function SettingsCollapsibleCard({
       /* 忽略存储异常 */
     }
   }, [open, storageKey]);
+  useEffect(
+    () => () => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    },
+    [],
+  );
 
   return (
     <section className={'set-card set-collapse' + (danger ? ' set-collapse--danger' : '')}>
-      <button
-        type="button"
-        className="set-collapse__toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
+      <button type="button" className="set-collapse__toggle" aria-expanded={open} onClick={() => setExpanded(!open)}>
         <span className="set-collapse__label">
           {icon}
           <span className="set-collapse__title">{title}</span>
@@ -63,7 +80,11 @@ export default function SettingsCollapsibleCard({
         </span>
         <ChevronDown size={17} className={'set-collapse__chevron' + (open ? ' is-open' : '')} aria-hidden="true" />
       </button>
-      {open && <div className="set-collapse__body">{children}</div>}
+      <div className={`set-collapse__reveal${open ? ' is-open' : ''}`} aria-hidden={!open}>
+        <div className="set-collapse__reveal-inner">
+          {rendered && <div className="set-collapse__body">{children}</div>}
+        </div>
+      </div>
     </section>
   );
 }

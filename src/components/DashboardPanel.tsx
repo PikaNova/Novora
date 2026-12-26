@@ -252,7 +252,7 @@ export default function DashboardPanel() {
             />
             <Kpi icon={<CalendarRange size={20} />} value={displayWeek} label="本周考试" />
           </section>
-          <section className="dashboard-cols">
+          <section className="dashboard-cols dashboard-cols--primary">
             <section className="dashboard-panel">
               <header>
                 <h2>
@@ -280,7 +280,7 @@ export default function DashboardPanel() {
               )}
             </section>
           </section>
-          <section className="dashboard-cols">
+          <section className="dashboard-cols dashboard-cols--secondary">
             <section className="dashboard-panel">
               <header>
                 <h2>
