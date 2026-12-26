@@ -17,7 +17,7 @@ import { NOVORA_SCHEMA_VERSION } from '../_schemaMigration.js';
  */
 
 const DEFAULT_REPOSITORY_URL = 'https://github.com/PikaNova/Novora';
-const DOCS_UPDATE_URL = 'https://docs.pikachu2026.space/guide/12-maintenance';
+const DOCS_UPDATE_URL = 'https://docs.novorahub.top/guide/12-maintenance';
 const CACHE_TTL = 5 * 60 * 1000;
 
 /** 发布渠道：默认 stable，可由 NOVORA_RELEASE_CHANNEL=beta 切到内测渠道。 */

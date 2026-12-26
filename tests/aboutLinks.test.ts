@@ -6,7 +6,7 @@ import test from 'node:test';
  * 「关于」卡片的链接回归。
  *
  * 出过的事：链接文字写着 `PikaNova/Novora`，href 却指向文档站
- * （`https://docs.pikachu2026.space/guide/12-maintenance`）——点开是维护文档，不是仓库。
+ * （`https://docs.novorahub.top/guide/12-maintenance`）——点开是维护文档，不是仓库。
  * 另外公开仓库是 `Novora`，不是内部开发仓库 `Novora-future`，两者别写混。
  */
 

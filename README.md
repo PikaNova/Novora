@@ -7,9 +7,9 @@ Novora 是面向学校教室大屏的考试与周测安排系统，包含客户�
 
 ![项目预览](https://raw.githubusercontent.com/PikaNova/Novora/refs/heads/main/background.png)
 
-完整零基础教程：[Novora 部署文档](https://docs.pikachu2026.space)
+完整零基础教程：[Novora 部署文档](https://docs.novorahub.top)
 
-项目预览:[Novora](https://novora.pikachu2026.space)
+项目预览:[Novora](https://novora.novorahub.top)
 
 考试看板Classisland插件仓库[插件仓库](https://github.com/PikaNova/ClassIsland.ExamReminder)
 
@@ -297,7 +297,7 @@ Vercel Pro 可在控制台挂 Cron 每分钟调用一次 `GET /api/diagnostic-wo
 - SEO 与标题定制：初始化向导第 1 步新增学校图标上传与站点信息（浏览器标题后缀 / SEO 描述 / 关键词 / 站点公开地址），系统设置“学校信息”内可随时修改；浏览器标题 = 校名 · 页面名；首页与登录页显示校名；自托管部署服务端注入 title/description/og/canonical（含 robots.txt 与 sitemap.xml）；搜索引擎结果图标保持 Novora 图标。
 - 初始化流程：新增“分科模式”选择器（默认关闭，新部署生效）；使用文档支持页内嵌预览 + 新窗口兜底，阅读确认可勾选也可跳过。
 - 批量预设：科目组与时间组统一写入数据库（学校云端），取消“本机预设”；旧本机数据弹确认框按名称去重导入后清空本地。
-- 部署与更新：Dockerfile 统一 Node 24，npm ci 固化国内镜像源（默认 registry.npmmirror.com，含重试）；本地/内网部署接入标准 pg 驱动直连 PostgreSQL（Neon 云端路径不变）；更新检查改为 GitHub 优先（8 秒超时）→ 作者端回退；版本与更新界面按部署平台显示（Vercel 步骤 / 本地一键复制命令）；维护文档统一指向 docs.pikachu2026.space，界面不再跳转 GitHub。
+- 部署与更新：Dockerfile 统一 Node 24，npm ci 固化国内镜像源（默认 registry.npmmirror.com，含重试）；本地/内网部署接入标准 pg 驱动直连 PostgreSQL（Neon 云端路径不变）；更新检查改为 GitHub 优先（8 秒超时）→ 作者端回退；版本与更新界面按部署平台显示（Vercel 步骤 / 本地一键复制命令）；维护文档统一指向 docs.novorahub.top，界面不再跳转 GitHub。
 - 班级访客：登录页新增“使用班级访客身份查看”（未登录设备），权限同原巡考员；内置角色“巡考员”改名为“班级访客”；访客令牌按设备绑定班级签发、长期有效，解绑/撤销即失效。
 - 系统设置按权限隐藏不可更改板块，班级访客隐藏“系统设置”入口并提供空态兜底。
 - 导入入口改造：大型考试页新增“AI智能导入考试”（从“我的账户”菜单移出），周测入口更名为“AI智能导入周测”。

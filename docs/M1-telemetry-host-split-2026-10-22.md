@@ -14,7 +14,7 @@
 
 | 文件                          | 改动                                                                                     | 原因                                                                                                                                                                    |
 | ----------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api/_remoteConfig.ts`        | +4 字段 (`updateBaseUrl`/`ingestBaseUrl`/`contentBaseUrl`/`authBaseUrl`)                 | remote_config 的灰度通道，下发即生效、清空即回滚。添加白名单校验：仅允许 `*.pikachu2026.space` 主机列表，拦截子域接管攻击。读取/写入路径都执行过滤（防御人工改坏 DB）。 |
+| `api/_remoteConfig.ts`        | +4 字段 (`updateBaseUrl`/`ingestBaseUrl`/`contentBaseUrl`/`authBaseUrl`)                 | remote_config 的灰度通道，下发即生效、清空即回滚。添加白名单校验：仅允许 `*.novorahub.top` 主机列表，拦截子域接管攻击。读取/写入路径都执行过滤（防御人工改坏 DB）。 |
 | `api/public-announcements.ts` | 将 `?resource=config` 分支改为调用 `configHandler`                                       | **修复线上缺陷**：旧代码对公告设置 CDN 缓存头后直接返回 config JSON → kill switch 被缓存最多 60s+SWR。新实现把 config 提前分流，保证 no-store 生效。                    |
 | `api/release-manifest.ts`     | `Cache-Control: no-store` → `public, max-age=0, s-maxage=30, stale-while-revalidate=120` | 最高 QPS 读路径（学校轮询+Windows 更新器），给共享缓存 30s 吸重复请求，source-only cache + SWR 兜住源站故障。                                                           |
 | `server.ts`                   | 注册 `/api/config` route                                                                 | 暴露新的 config 端点。                                                                                                                                                  |
@@ -42,7 +42,7 @@
 1. **为什么不一次性把所有服务都支持动态下发？**  
    `update` 是 recovery path——当其它服务（公告等）不可达时，更新检查应该依然能工作。如果 update 的 URL 来自公告端点解析（通过 remote_config 获取 base url），就形成循环依赖。所以 **update 只有静态覆盖位（env/REPO\_*）**，没有 dynamic remote-config 层。将来若要支持 dynamic update URL，需要单独做启动顺序保障（先起 update 后端）。
 
-2. **为什么白名单是 exact host list 而不是 `*.pikachu2026.space`？**  
+2. **为什么白名单是 exact host list 而不是 `*.novorahub.top`？**  
    后缀匹配会向全校开放任意一个被遗忘的子域的潜在风险：子域接管即可静默收到上报。精确白名单在迁移域名时只需改一行常数字典，成本可控且安全收益明确。
 
 3. **为什么 `release-manifest` 去 `no-store`？**  

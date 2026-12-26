@@ -10,7 +10,7 @@ import {
 } from '../src/shared/staticAssetPolicy.js';
 
 // 线上实例：旧页面请求已被新版本删除的哈希分包
-// https://dev.pikachu2026.space/assets/LoginPage-0U8YhDpb.js
+// https://dev.novorahub.top/assets/LoginPage-0U8YhDpb.js
 test('missing hashed bundles are reported as missing assets, never as SPA routes', () => {
   assert.equal(resolveStaticRequestKind('/assets/LoginPage-0U8YhDpb.js', false), 'missing-asset');
   assert.equal(resolveStaticRequestKind('/assets/index-DDwhb9kW.js', true), 'file');
