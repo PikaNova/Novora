@@ -182,6 +182,7 @@ export default function AdminPage() {
   const [cloudReadConfirmed, setCloudReadConfirmed] = useState(false);
   const [online, setOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [recoveryConfigured, setRecoveryConfigured] = useState<boolean | null>(null);
+  const [adminNow, setAdminNow] = useState(() => nowMs());
   const [publishBusy, setPublishBusy] = useState(false);
   const [editorPanelOpen, setEditorPanelOpen] = useState(false);
   const returnToEditorAfterSettingsRef = useRef(false);
@@ -193,6 +194,10 @@ export default function AdminPage() {
   /** 第 1 步建出来的那条草稿 id，用于刷新后恢复连续流程。 */
   const wizardDraftIdRef = useRef('');
   const wizardSnapshotRef = useRef<NonNullable<MajorModal> | null>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => setAdminNow(nowMs()), 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
   // ---- 领域 Hook 编排（顺序即依赖顺序）----
   const auth = useAdminAuthSession();
   const {
