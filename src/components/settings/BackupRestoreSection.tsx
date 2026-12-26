@@ -158,6 +158,7 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
   const [automatic, setAutomatic] = useState(false);
+  const [cronSecret, setCronSecret] = useState('');
   const [retention, setRetention] = useState(14);
   const [frequency, setFrequency] = useState<'daily' | 'weekly'>('daily');
   const [historyOffset, setHistoryOffset] = useState(0);
@@ -1159,6 +1160,53 @@ export default function BackupRestoreSection({ onRestored }: { onRestored: () =>
                         : '需配置持久存储和任务运行器'}
                   </span>
                 </div>
+                {status?.mode === 'vercel' && (
+                  <div className="set-fieldset">
+                    <div className="set-row">
+                      <span className="set-label">定时任务密钥</span>
+                      <div className="set-inline-actions">
+                        <button
+                          className="set-btn"
+                          disabled={busy || Boolean(cronSecret)}
+                          onClick={() => {
+                            const bytes = crypto.getRandomValues(new Uint8Array(32));
+                            setCronSecret(Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(''));
+                          }}
+                        >
+                          生成密钥
+                        </button>
+                        <button
+                          className="set-btn"
+                          disabled={busy || !cronSecret}
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(cronSecret);
+                              notify('success', '密钥已复制');
+                            } catch {
+                              notify('error', '复制失败，请选中密钥手动复制');
+                            }
+                          }}
+                        >
+                          复制密钥
+                        </button>
+                      </div>
+                    </div>
+                    {cronSecret && (
+                      <input className="set-input" aria-label="生成的 CRON_SECRET" value={cronSecret} readOnly />
+                    )}
+                    <p className="set-note">
+                      {status.schedulerReady
+                        ? '已检测到 CRON_SECRET，无需替换现有密钥。'
+                        : '点击生成密钥并复制，无需自行填写。'}
+                      在 Vercel 项目的 Settings → Environment Variables 中，将密钥保存为
+                      CRON_SECRET（Production），然后重新部署并刷新此页。
+                    </p>
+                    <p className="set-note">
+                      项目已配置 Vercel Cron：/api/platform-usage-worker，每天 UTC 01:00（北京时间 09:00）检查备份计划。
+                      生成的密钥仅保留在当前页面，不会自动修改 Vercel 配置，也不是备份恢复密钥。
+                    </p>
+                  </div>
+                )}
                 <div className="set-row">
                   <span className="set-label">备份频率</span>
                   <InlineSelect
