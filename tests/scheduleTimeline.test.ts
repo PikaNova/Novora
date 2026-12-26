@@ -37,6 +37,7 @@ function session(patch: Partial<ExamSession> & { key: string; startAt: number; e
     subject: patch.subject ?? '语文',
     sourceId: patch.sourceId ?? 'm1',
     recordId: patch.recordId === undefined ? 'm1' : patch.recordId,
+    createdBy: patch.createdBy ?? null,
     startAt: patch.startAt,
     endAt: patch.endAt,
     examEndAt: patch.examEndAt ?? patch.endAt,
@@ -63,9 +64,11 @@ function record(patch: Partial<ScheduleRecordLike> & { id: string }): ScheduleRe
     startAt: patch.startAt ?? null,
     endAt: patch.endAt ?? null,
     pausedAt: patch.pausedAt ?? null,
+    pausedMs: patch.pausedMs ?? 0,
     targetGradeIds: patch.targetGradeIds ?? ['g1'],
     targetClassIds: patch.targetClassIds ?? [],
     source: patch.source ?? 'regular',
+    createdBy: patch.createdBy ?? null,
   };
 }
 
@@ -272,6 +275,110 @@ test('冲突：同一天、范围有交集、时间重叠才算', () => {
   );
   assert.deepEqual(conflicts[0]?.examNames, ['初二月考', '初二数学周测']);
   assert.equal(conflicts[0]?.status, 'unhandled');
+});
+
+test('冲突：已结束或已归档的考试不参与统计', () => {
+  const board = buildScheduleBoard({
+    sessions: [
+      session({ key: 'ended', recordId: 'ended', startAt: at('10:00'), endAt: at('11:00') }),
+      session({ key: 'active', recordId: 'active', startAt: at('10:15'), endAt: at('11:15') }),
+      session({ key: 'archived', recordId: 'archived', startAt: at('10:30'), endAt: at('11:30') }),
+    ],
+    records: [
+      record({ id: 'ended', displayStatus: 'ended', startAt: at('10:00'), endAt: at('11:00') }),
+      record({ id: 'active', displayStatus: 'published', startAt: at('10:15'), endAt: at('11:15') }),
+      record({ id: 'archived', displayStatus: 'archived', startAt: at('10:30'), endAt: at('11:30') }),
+    ],
+    grades,
+    classes,
+    now: at('09:00'),
+  });
+
+  assert.equal(board.conflicts.length, 0);
+  assert.equal(board.stats.conflicted, 0);
+  assert.ok(board.rows.every((row) => row.conflictKeys.length === 0));
+});
+
+test('冲突：同一考试当天科目之间的空档不算占用时间', () => {
+  const board = buildScheduleBoard({
+    sessions: [
+      session({ key: 'major|a|morning', recordId: 'a', subject: '语文', startAt: at('09:00'), endAt: at('10:00') }),
+      session({ key: 'major|a|afternoon', recordId: 'a', subject: '数学', startAt: at('15:00'), endAt: at('16:00') }),
+      session({ key: 'major|b|noon', recordId: 'b', examName: '午间考试', startAt: at('12:00'), endAt: at('13:00') }),
+    ],
+    grades,
+    classes,
+    now: at('08:00'),
+  });
+
+  assert.equal(board.rows.length, 2, '展示仍按整场考试每天一行合并');
+  assert.equal(board.conflicts.length, 0, '科目之间没有考试的空档不能产生冲突');
+  assert.equal(board.stats.conflicted, 0);
+});
+
+test('冲突：同年级不同班级不冲突，实际重叠片段按并集统计时长', () => {
+  const base: ScheduleRow = {
+    key: 'a',
+    kind: 'major',
+    status: 'scheduled',
+    recordId: 'a',
+    planId: null,
+    title: '考试 A',
+    subject: '',
+    scopeLabel: '1 班',
+    gradeIds: ['g1'],
+    classIds: ['c1'],
+    startAt: at('09:00'),
+    endAt: at('11:00'),
+    itemCount: 1,
+    unscheduled: false,
+    daySubjectCount: 1,
+    conflictKeys: [],
+  };
+  const otherClass: ScheduleRow = {
+    ...base,
+    key: 'b',
+    recordId: 'b',
+    title: '考试 B',
+    scopeLabel: '2 班',
+    classIds: ['c2'],
+  };
+  assert.equal(findScheduleConflicts([base, otherClass]).length, 0);
+
+  const sameDisplayKeySegments = [
+    { ...base, startAt: at('09:00'), endAt: at('10:30') },
+    { ...base, startAt: at('10:00'), endAt: at('11:00') },
+  ];
+  const overlapping = { ...base, key: 'c', recordId: 'c', title: '考试 C', startAt: at('09:30'), endAt: at('10:30') };
+  const conflicts = findScheduleConflicts([...sameDisplayKeySegments, overlapping]);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].overlapMs, 60 * 60_000, '同一对考试的重叠片段不能重复累计');
+});
+
+test('冲突：暂停顺延或考试级延长后的有效结束时间参与检测', () => {
+  const board = buildScheduleBoard({
+    sessions: [
+      session({ key: 'major|paused|i1', recordId: 'paused', startAt: at('10:00'), endAt: at('11:00') }),
+      session({ key: 'major|next|i1', recordId: 'next', examName: '下一场', startAt: at('11:30'), endAt: at('12:30') }),
+    ],
+    records: [
+      record({
+        id: 'paused',
+        displayStatus: 'ongoing',
+        startAt: at('10:00'),
+        endAt: at('11:00'),
+        pausedAt: at('10:20'),
+        pausedMs: 60 * 60_000,
+      }),
+      record({ id: 'next', startAt: at('11:30'), endAt: at('12:30') }),
+    ],
+    grades,
+    classes,
+    now: at('10:30'),
+  });
+
+  assert.equal(board.conflicts.length, 1);
+  assert.equal(board.conflicts[0].overlapMs, 30 * 60_000);
 });
 
 test('按日分组：今天/明天/日期，未排期永远最后', () => {
@@ -567,6 +674,48 @@ test('行级筛选：搜索命中考试名或周测科目，年级按适用范�
     now: at('07:00'),
   });
   assert.equal(schoolWide.rows.filter(makeScheduleRowFilter({ gradeId: 'g2' })).length, 1);
+});
+
+test('行级筛选：来源与创建人同时作用于时间轴和冲突统计', () => {
+  const board = buildScheduleBoard({
+    sessions: [
+      session({ key: 'major|m1|i1', recordId: 'm1', createdBy: 7, startAt: at('10:00'), endAt: at('11:00') }),
+      session({
+        key: 'temporary|q1|i1',
+        kind: 'temporary',
+        recordId: 'q1',
+        sourceId: 'q1',
+        createdBy: 8,
+        examName: '快速考试',
+        startAt: at('10:30'),
+        endAt: at('11:30'),
+      }),
+    ],
+    grades,
+    classes,
+    now: at('09:00'),
+    rowFilter: makeScheduleRowFilter({ source: 'regular', createdBy: '7' }),
+  });
+
+  assert.deepEqual(
+    board.rows.map((row) => row.recordId),
+    ['m1'],
+  );
+  assert.equal(board.conflicts.length, 0);
+  assert.equal(board.stats.conflicted, 0);
+
+  const quickDraft = buildScheduleBoard({
+    sessions: [],
+    drafts: [record({ id: 'quick-draft', displayStatus: 'draft', source: 'quick', createdBy: 8 })],
+    grades,
+    classes,
+    now: at('09:00'),
+    rowFilter: makeScheduleRowFilter({ source: 'quick', createdBy: '8' }),
+  });
+  assert.deepEqual(
+    quickDraft.rows.map((row) => row.recordId),
+    ['quick-draft'],
+  );
 });
 
 test('班级网格：全校/年级/班级三种范围分别落到正确的班', () => {

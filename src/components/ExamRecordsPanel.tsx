@@ -520,10 +520,10 @@ export default function ExamRecordsPanel({
             grades,
             classes,
             now,
-            rowFilter: makeScheduleRowFilter({ query, gradeId, classGradeIds }),
+            rowFilter: makeScheduleRowFilter({ query, gradeId, source, createdBy, classGradeIds }),
           })
         : null,
-    [boardActive, collected, drafts, records, grades, classes, query, gradeId, classGradeIds, now],
+    [boardActive, collected, drafts, records, grades, classes, query, gradeId, source, createdBy, classGradeIds, now],
   );
 
   /** 班级网格的日期列（最多 7 天）与列头文案。 */
