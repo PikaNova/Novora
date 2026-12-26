@@ -25,6 +25,8 @@ const state = {
   statusFails: false,
   identityInvalid: false,
   directResult: null as null | { ok: false; code?: string; uncertain?: boolean; error: string },
+  grades,
+  classes,
   calls: [] as string[],
   settingsUpdates: [] as Array<{ selectedGradeId: string; selectedClassId: string }>,
 };
@@ -39,7 +41,7 @@ registerHooks({
          export const fetchCurrentDeviceBinding=async()=>{if(s.statusFails)throw new Error("offline");return s.binding?{state:"confirmed",binding:s.binding,gradeName:"",className:""}:{state:"unbound",binding:null}};
          export const cacheDeviceBinding=(binding)=>{s.binding=binding};
          export const resetStaleDeviceIdentity=()=>{s.calls.push('reset')};
-         export const fetchDeviceBindingOptions=async()=>({grades:${JSON.stringify(grades)},classes:${JSON.stringify(classes)},occupiedClassIds:s.occupiedClassIds});
+         export const fetchDeviceBindingOptions=async()=>({grades:s.grades,classes:s.classes,occupiedClassIds:s.occupiedClassIds});
          export const saveDeviceBinding=async(gradeId,classId)=>{s.calls.push('direct');if(s.identityInvalid){s.identityInvalid=false;return {ok:false,code:'DEVICE_IDENTITY_INVALID',error:'无法验证此设备身份'}};if(s.statusAfterSave)s.binding=s.statusAfterSave;return s.directResult ?? {ok:true,binding:{gradeId,classId,revoked:false}}};
          export const pairDeviceWithCode=async()=>{s.calls.push('code');return {binding:{gradeId:'g1',classId:'c1',revoked:false}}};`
         : specifier.endsWith('/utils/appSettings') || specifier.endsWith('/utils/appSettings.js')
@@ -153,6 +155,21 @@ test('class selection binds immediately, shows the confirmed binding on failure,
     assert.equal(root.findByProps({ role: 'alert' }).findByType('span').children.join(''), '当前绑定暂时无法确认');
     state.statusFails = false;
     state.directResult = null;
+
+    state.binding = null;
+    state.grades = [grades[0]];
+    state.classes = [classes[0]];
+    root = await render('welcome');
+    assert.equal(
+      root.findByType(ClassMultiPicker).props.gradeId,
+      'g1',
+      'select the only available grade automatically',
+    );
+    assert.deepEqual(
+      root.findByType(ClassMultiPicker).props.options.map((option: { id: string }) => option.id),
+      ['c1'],
+      'show the only grade class choices immediately',
+    );
 
     state.enabled = true;
     await act(async () => {

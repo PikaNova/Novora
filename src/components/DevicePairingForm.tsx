@@ -129,7 +129,10 @@ export default function DevicePairingForm({
             setGrades(options.grades);
             setClasses(options.classes);
             setOccupiedClassIds(options.occupiedClassIds);
-            setGradeId((value) => (options.grades.some((grade) => grade.id === value) ? value : ''));
+            setGradeId((value) => {
+              if (options.grades.some((grade) => grade.id === value)) return value;
+              return options.grades.length === 1 ? options.grades[0].id : '';
+            });
           }
           setRefreshError('');
         } catch (cause) {
