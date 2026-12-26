@@ -210,36 +210,30 @@
 
 @keyframes major-timeline-day-in {
   from {
-    opacity: 0;
     transform: translateY(8px);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
 
 @keyframes major-timeline-block-in {
   from {
-    opacity: 0;
     transform: scaleX(0.25);
   }
 
   to {
-    opacity: 1;
     transform: scaleX(1);
   }
 }
 
 @keyframes major-timeline-row-in {
   from {
-    opacity: 0;
     transform: translateX(-6px);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }

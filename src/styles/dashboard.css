@@ -295,7 +295,7 @@
   text-align: center;
   color: var(--adm-text-3, #5b7185);
   font-size: 12px;
-  animation: dashboard-content-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
+  animation: dashboard-foot-in var(--motion-standard) var(--motion-ease-out-expo) backwards;
   animation-delay: calc(
     var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg) + var(--motion-stagger-lg) +
       var(--motion-stagger-lg)
@@ -404,61 +404,61 @@
 
 @keyframes dashboard-card-in {
   from {
-    opacity: 0;
     transform: translateY(10px) scale(0.985);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
 
 @keyframes dashboard-panel-in {
   from {
-    opacity: 0;
     transform: translateY(12px);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
 
 @keyframes dashboard-row-in {
   from {
-    opacity: 0;
     transform: translateX(-6px);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
 
 @keyframes dashboard-empty-in {
   from {
-    opacity: 0;
     transform: scale(0.98);
   }
 
   to {
-    opacity: 1;
     transform: none;
   }
 }
 
 @keyframes dashboard-bar-in {
   from {
-    opacity: 0;
     transform: scaleX(0);
   }
 
   to {
-    opacity: 1;
     transform: scaleX(1);
+  }
+}
+
+@keyframes dashboard-foot-in {
+  from {
+    transform: translateY(4px);
+  }
+
+  to {
+    transform: none;
   }
 }
 
